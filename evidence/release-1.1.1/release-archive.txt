@@ -1,0 +1,9 @@
+# v1.1.1 릴리스 묶음 확인 — 2026-12-23
+태그: v1.1.1 (annotated, 커밋 634a01c). 릴리스 후보 1.1.1-rc1(c362d6a)과의 코드 차이는 soc/config.py의 VERSION 한 줄
+묶음: hacknyang-soc-sentinel-1.1.1.tar.gz (11771215 bytes, 파일 201개, evidence/ 없음)
+5a94bf89f9207cab37cb336101039bc8364bac0658a75474f70869c29434a8f5  hacknyang-soc-sentinel-1.1.1.tar.gz
+태그를 붙이기 전 저장소에서: 자동 시험 277건 통과, gitleaks 커밋 89개 유출 0
+묶음을 푼 폴더에서: 자동 시험 277건 통과(세 부분으로 나눠 실행: 49 + 127 + 101)
+묶음의 콘솔을 127.0.0.1에 띄워: 첫 로그인과 비밀번호 변경, 메뉴의 화면 30개가 모두 200, 검증 상태 화면이 v1.1.1과 "지금 판에서 다시 하지 않은" 안내를 보임, 서버 로그의 오류 추적 0
+GitHub Release: 공개 주소에서 로그인 없이 내려받아 sha256sum -c 성공, /releases/latest가 v1.1.1을 가리킴
+하지 않은 것: 설치본(/opt, systemd)에 올리는 것(soc-ctl update/verify/rollback, verify_install.sh). 이 VM에 설치본이 없고 root 암호가 필요하다
