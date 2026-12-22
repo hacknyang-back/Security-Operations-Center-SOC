@@ -3,7 +3,6 @@
   python3 scripts/security/report.py [확인한 날]
 값이 실행마다 달라지는 세부 내용(시간·건수)은 문서에 넣지 않고 TSV에 둔다: 문서는 설치본에도 들어가므로 같은 결과면 같은 바이트여야 한다."""
 import collections
-import datetime
 import json
 import os
 import re
@@ -11,7 +10,10 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EV = os.path.join(REPO, "evidence", "step05")
-DAY = sys.argv[1] if len(sys.argv) > 1 else datetime.date.today().isoformat()
+DAY = sys.argv[1] if len(sys.argv) > 1 else "2026-12-15"      # 아래 판을 시험한 날. 문서를 다시 만드는 날이 아니다
+TESTED = "v1.1.0(설치본, 커밋 0ba90ab)"      # evidence/step05의 결과를 얻은 판. 전체를 다시 하면 함께 고친다
+# 그 뒤의 판에서 일부를 다시 한 결과(같은 모양의 TSV). 통과한 행의 '확인한 날'에 재확인 날짜를 적는다
+RECHECK, RECHECK_DAY, RECHECK_ON = os.path.join(REPO, "evidence", "improve-1222", "step05-results.tsv"), "2026-12-23", "v1.1.1 후보(격리된 시험 환경)"
 
 # 분야(로드맵의 10개 + SOC 특화) ← TSV의 묶음 이름, 그 묶음을 만든 명령
 AREAS = [("접근 (권한·세션·로그인·CSRF)", ["권한", "세션", "로그인", "CSRF"]), ("입력 검증", ["입력", "경로", "본문", "SSRF"]),
@@ -39,15 +41,21 @@ UNCHECKED = {"악성코드": [("백신 검사", "clamscan이 설치돼 있지 �
              "로그인": [("여러 주소에서 나눠 보내는 비밀번호 대입", "주소별·계정별 잠금만 있음. 계정 잠금으로 5분간 정상 사용자도 막힘(설계상 절충)")]}
 
 
-def rows():
-    out = collections.defaultdict(list)
-    for line in open(os.path.join(EV, "step05-results.tsv"), encoding="utf-8"):
+def read(path):
+    """TSV 한 줄 → (결과, 묶음, 실행마다 달라지는 수를 뺀 항목)."""
+    for line in open(path, encoding="utf-8"):
         res, group, item = (line.rstrip("\n").split("\t") + ["", ""])[:3]
         if group == "정리" or item.startswith("기록:") or item.startswith("정리:"):
             continue
         item = re.sub(r"\(작업 폴더, HEAD [0-9a-f]+\)", "(작업 폴더)", item).replace("|", "/")
         for pat, word in ((r"증거 스냅샷 \d+건", "증거 스냅샷 전체"), (r"커밋 \d+개", "모든 커밋"), (r"저장소 \d+개 파일", "저장소의 모든 파일")):
             item = re.sub(pat, word, item)  # 사건·커밋이 생길 때마다 느는 수는 문서에 넣지 않는다
+        yield res, group, item
+
+
+def rows():
+    out = collections.defaultdict(list)
+    for res, group, item in read(os.path.join(EV, "step05-results.tsv")):
         fixed = next((why for key, why in FIXED.items() if key in item), None)
         out[group].append((item, "FAIL" if res == "FAIL" else f"수정함 — {fixed}" if fixed else "PASS"))
     audit = json.load(open(os.path.join(EV, "pip-audit.json"), encoding="utf-8"))
@@ -67,7 +75,11 @@ def rows():
 
 def main():
     data, n = rows(), collections.Counter()
-    md = ["# 보안 검사 결과", "", f"STEP 05(Security Assurance)에서 설치된 콘솔과 이 VM에 실제로 해 본 점검의 결과다. 마지막 실행: {DAY}.",
+    again = {(g, item): res for res, g, item in read(RECHECK)} if os.path.exists(RECHECK) else {}
+    known = {(g, item) for _, groups in AREAS for g in groups for item, _ in data.get(g, [])}      # 문서에 실리는 행만 센다
+    redone = {k for k in known if again.get(k) == "PASS"}
+    md = ["# 보안 검사 결과", "", f"STEP 05(Security Assurance)에서 설치된 콘솔과 이 VM에 실제로 해 본 점검의 결과다. 마지막 전체 실행: {DAY}, 시험한 판: {TESTED}.",
+          *([f"그 뒤 {RECHECK_DAY}에 {RECHECK_ON}에서 {len(redone)}행을 다시 확인했고, 그 행의 '확인한 날'에 재확인이라고 적었다. 나머지는 {TESTED[:6]}의 결과다."] if redone else []),
           "결과는 셋 중 하나와 FAIL이다. **PASS** 실제로 확인해 통과 · **수정함** 결함을 찾아 고친 뒤 다시 통과 · **미확인** 확인하지 못함(통과로 세지 않음) · **FAIL** 지금도 통과하지 못함.",
           "세부 값(건수·시간·응답 코드)은 `evidence/step05/step05-results.tsv`, 고치기 전의 결과는 `evidence/step05/first-run/`, 결함과 수정 내용은 `docs/STEP05_REPORT.md`에 있다.",
           "이 문서는 `python3 scripts/security/report.py`가 만든다. 손으로 고치지 않는다.", ""]
@@ -75,14 +87,17 @@ def main():
         md += [f"## {title}", "", "| 항목 | 결과 | 확인한 날 | 근거 |", "|---|---|---|---|"]
         for g in groups:
             for item, res in data.get(g, []):
-                md.append(f"| {item} | {res} | {DAY} | `{STEP[g]}` |")
+                md.append(f"| {item} | {res} | {DAY}{f', 재확인 {RECHECK_DAY}' if (g, item) in redone else ''} | `{STEP[g]}` |")
                 n[res.split(" ")[0]] += 1
             for item, why in UNCHECKED.get(g, []):
                 md.append(f"| {item} | 미확인 — {why} | - | - |")
                 n["미확인"] += 1
         md.append("")
     open(os.path.join(REPO, "docs", "SECURITY_CHECKS.md"), "w", encoding="utf-8").write("\n".join(md))
-    print(dict(n))
+    print(dict(n), "재확인", len(redone))
+    for k, res in again.items():      # 다시 했을 때 실패했거나 예전 문서에 없는 행은 사람이 보고 판단한다
+        if res != "PASS" or k not in known:
+            print(res, *k, sep=" | ")
 
 
 if __name__ == "__main__":

@@ -42,6 +42,7 @@ HNSOC_CONFIG=$PWD/var/dev.yaml .venv/bin/python -m soc.web     # https://127.0.0
 |---|---|
 | `scripts/capture/run.sh actions.js ui <출력 폴더>` | 버튼·폼 동작 회귀(확인 207건): 누른 뒤 응답·DB 변경·감사 기록·화면을 확인 |
 | `scripts/capture/run.sh check.js crawl <출력 폴더> [--shots] [--only=1366-light-en,…]` | 화면 전수 점검: 41개 화면 × 8개 조합에서 넘침·미번역·깨진 링크·콘솔 오류 |
+| `scripts/capture/run.sh ux.js <출력 폴더> [keys] [design]` | 조작감·디자인: 키보드 초점, 늦게 온 응답, 실시간 조건 변경, 끝난 세션, 좁은 화면 메뉴, Ember 디자인의 넘침·미번역·대비. 읽기만 한다 |
 | `scripts/capture/run.sh shot.js <출력 폴더> <light\|dark\|en> <경로>…` | 화면 캡처 |
 | `scripts/capture/run.sh gallery.js docs/screenshots/readme` | README 갤러리 촬영(주소·호스트·계정을 문서용 값으로 바꿈, 원래 값이 남으면 실패) |
 | `scripts/capture/run.sh step05.js <출력 폴더> <단계,…>` | 보안 검사: 설치된 콘솔을 공격자 입장에서 호출. 끝나면 자기가 만든 계정·경보를 지움 |
@@ -52,6 +53,7 @@ HNSOC_CONFIG=$PWD/var/dev.yaml .venv/bin/python -m soc.web     # https://127.0.0
 | `sudo python3 scripts/security/image_checks.py <결과 TSV>` | 추적 중인 그림을 OCR로 읽어 비밀값·토큰·공인 IP·이메일이 찍혔는지 확인(`--selftest`로 검사기 자체 확인). `tesseract-ocr` 필요 |
 | `sudo scripts/security/fw_probe.sh` | 임시 네트워크 이름공간에서 실제 연결로 방화벽 규칙 확인 |
 | `scripts/verify_slice.sh` · `sudo python3 scripts/verify_counts.py` | 로그 한 줄의 끝까지 반입 확인, 원본 줄 수 = DB 건수 대조 |
+| `sudo env HNSOC_SECRETS=/etc/hacknyang-soc/secrets.env .venv/bin/python scripts/verify_detection.py` | 탐지 정확성: 로그 32종 → 실제 규칙 엔진(logtest) → 뽑은 필드와 한 줄 문장. 경보를 남기지 않고 규칙을 바꾸지 않음 |
 | `scripts/loadgen.py` · `scripts/measure` · `scripts/run_measure_1h.sh` · `scripts/workload.py` | 부하 생성, 자원·지연 측정, 1시간 연속 측정, 분석가 작업 부하 |
 | `scripts/bench.py` | 저장·검색 벤치(별도 DB, 합성 데이터) |
 
@@ -90,11 +92,13 @@ python3 -m venv /tmp/pt && /tmp/pt/bin/pip install pip-tools
 ## 7. 릴리스 묶음 만들기
 
 ```bash
-v=1.1.0
+v=1.1.0          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
 git tag -a "v$v" -m "HackNyang SOC Sentinel v$v"
 git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hacknyang-soc-sentinel-$v.tar.gz" "v$v"
 (cd dist && sha256sum "hacknyang-soc-sentinel-$v.tar.gz" > SHA256SUMS)
 ```
+
+릴리스 후보(`1.1.1-rc1`)는 태그 없이 커밋에서 바로 만든다(`git archive … HEAD`). 정식 판은 `VERSION`에서 `-rc1`을 떼고 다시 만든다.
 
 `dist/`는 git이 무시한다. 앞 버전의 `SHA256SUMS`는 덮어쓰기 전에 `SHA256SUMS-<앞 버전>`으로 옮겨 둔다(v1.0.0 묶음과 `SHA256SUMS-1.0.0`이 그렇게 남아 있다).
 
@@ -106,10 +110,11 @@ git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hackn
 |---|---|---|
 | `web/static/hn/` | 공통 디자인 체계 HADS(LAC 저장소의 `packages/hacknyang-design-system`) | **안 된다.** 패키지 원본 그대로다. `tests/test_design_system.py`가 `SHA256SUMS`와 대조한다 |
 | `web/static/brand/sentinel.css` | 이 제품의 브랜드 색(분홍)과 위험도 '높음'의 주황 | 색 값은 여기에만 둔다 |
+| `web/static/brand/ember.css` | 선택 디자인 Ember | 모든 규칙을 `[data-design="ember"]` 안에 둔다. 위험도·상태·브랜드 색은 다시 정하지 않는다. `tests/test_design_system.py`가 범위와 글자 대비를 확인한다 |
 | `web/static/app.css` | SOC 화면 부품 | `--hn-*` 토큰만 쓴다. 색 값을 쓰면 테스트가 실패한다 |
-| `web/static/icons.svg` | 선 아이콘(24 격자, 선 1.75) | 새 아이콘은 같은 규격으로 `<symbol>`을 더한다 |
+| `web/static/icons.svg` | 선 아이콘 54종(24 격자, 선 1.75) | 새 아이콘은 같은 규격으로 `<symbol>`을 더한다 |
 
-- 불러오는 순서: `hn-fonts` → `hn-tokens` → `brand/sentinel` → `hn-components` → `hn-gauge` → `app`.
+- 불러오는 순서: `hn-fonts` → `hn-tokens` → `brand/sentinel` → `hn-components` → `hn-gauge` → `app` → `brand/ember`. 주소 뒤의 `?v=`는 파일 내용의 해시라 파일을 고치고 콘솔을 다시 띄우면 바뀐다.
 - 패키지를 올릴 때: LAC의 새 태그에서 `packages/hacknyang-design-system/{css,js,VERSION,SHA256SUMS,*.md}`를 `web/static/hn/`에 덮어쓰고, 글꼴이 바뀌었으면 `lac/static/vendor/fonts/`에서 다시 복사한 뒤 `NOTICE`의 해시를 고친다. 그다음 화면 동작 점검과 화면 감사를 돌린다.
 - CSP가 인라인 스타일을 막는다. 폭·위치처럼 값이 달라지는 것은 SVG 속성(`width="42%"`)으로 그리거나 클래스로 정한다.
 - 화면 규칙 다섯 가지(면 세 겹, 위험도 표식, 상태 배지, 숫자와 고정폭, 실선과 점선)는 `web/static/app.css` 머리에 있다.

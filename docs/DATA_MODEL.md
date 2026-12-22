@@ -83,9 +83,9 @@
 | `rule_id` / `rule_level` / `rule_desc` | `rule.id` / `rule.level` / `rule.description` |
 | `rule_groups` | `rule.groups`(목록) |
 | `mitre` | `rule.mitre`(객체) |
-| `src_ip` | `data.srcip` → `data.src_ip` → `data.win.eventdata.ipAddress` |
+| `src_ip` | `data.srcip` → `data.src_ip` → `data.win.eventdata.ipAddress`. 단, sshd의 줄은 sshd가 스스로 주소를 적는 자리에서 다시 읽고, 그 자리를 모르는 줄이면 비운다(접속자가 이름이나 종료 사유에 넣은 가짜 주소를 Wazuh 디코더가 `srcip`로 뽑기 때문. `soc/normalize.py`의 `_SSHD_FREE`·`_SSHD_FIXED`). `raw`는 그대로다 |
 | `dst_ip` | `data.dstip` → `data.dest_ip` → `data.win.eventdata.destinationIp` |
-| `user` | `data.dstuser` → `data.srcuser` → `data.win.eventdata.targetUserName` → `data.user` → `syscheck.uname_after` |
+| `user` | `data.dstuser` → `data.srcuser` → `data.win.eventdata.targetUserName` → `data.user` → `syscheck.uname_after`. sshd의 줄은 출발지와 같은 방식(없는 계정은 이름 전체), `groupadd`는 비움(그룹 이름이지 계정이 아니다) |
 | `decoder` / `program` / `location` | `decoder.name` / `predecoder.program_name` / `location` |
 | `message` | `full_log` → `data.win.system.message` → `"<syscheck.event 또는 fim> <syscheck.path>"` |
 | `raw` | 줄 전체 |
@@ -106,7 +106,7 @@
 | `ev_src_ts` | `(src_ip, ts) WHERE src_ip IS NOT NULL` | IP 필터, 상관분석의 출발지 IP 묶음 |
 | `ev_dst_ts` | `(dst_ip, ts) WHERE dst_ip IS NOT NULL` | IP 필터(`src_ip=? OR dst_ip=?`)의 목적지 쪽 |
 | `ev_user_ts` | `(user, ts) WHERE user IS NOT NULL` | 사용자 필터 |
-| `ev_level_ts` | `(rule_level, ts) WHERE kind='alert'` | 레벨 필터, 심각도 분포, 상관분석의 `rule_level>=` 조건 |
+| `ev_level_t` | `(rule_level, ts, test, kind) WHERE rule_level IS NOT NULL` | 레벨 조건 검색·히스토그램·경보 목록. 옛 `ev_level_ts`(경보만)는 반입기를 처음 다시 시작할 때 지운다 |
 
 페이지는 `(ts, id)` 키셋으로 넘긴다(`ORDER BY ts DESC, id DESC`, 커서 `ts,id`). OFFSET은 쓰지 않는다.
 
@@ -124,7 +124,7 @@
 | 컬럼 | 타입 | 의미 |
 |---|---|---|
 | `path` | TEXT PK | 따라 읽는 파일 경로 |
-| `inode` | INTEGER | 그때의 inode. 회전을 감지한 직후에는 0 |
+| `inode` | INTEGER | 그때의 inode. 밀린 회전 파일을 읽는 동안에는 그 파일의 inode |
 | `offset` | INTEGER NOT NULL | 다음에 읽을 바이트 위치 |
 | `head_hash` | TEXT | 파일 정체성(첫 줄 해시). 없으면 NULL |
 | `updated` | INTEGER | 갱신 시각 |
@@ -139,7 +139,7 @@
 | `error` | TEXT | 사유(최대 300자). 파싱 오류, `file truncated`, `rotated file not found` 등 |
 | `line` | TEXT | 원문(최대 20000자) |
 
-**ingest_status** — 파일별 상태. 2초마다 갱신.
+**ingest_status** — 파일별 상태. 2초마다 갱신(들어오는 것이 없으면 6초마다).
 
 | 컬럼 | 타입 | 의미 |
 |---|---|---|
@@ -209,7 +209,7 @@
 | `detail` | TEXT | JSON |
 | `ip` | TEXT | 요청 주소 |
 
-**settings** — `key` TEXT PK, `value` TEXT(JSON). 코드가 쓰는 키: `retention`, `ai`, `ai_last_test`, `corr_cursor`(상관분석이 처리한 마지막 `events.id`), `lab:<username>`(실습 진행 체크).
+**settings** — `key` TEXT PK, `value` TEXT(JSON). 코드가 쓰는 키: `retention`, `ai`, `ai_last_test`, `corr_cursor`(상관분석이 처리한 마지막 `events.id`), `corr_seen_ts`(처리한 경보의 가장 늦은 시각), `lab:<username>`(실습 진행 체크).
 
 ### 3.2 경보 상태·억제
 
@@ -230,7 +230,7 @@
 |---|---|---|
 | `id` | INTEGER PK | |
 | `name`, `reason` | TEXT NOT NULL | 이름, 사유 |
-| `rule_id`, `agent_id`, `src_ip`, `user` | TEXT | 일치 조건(하나 이상 필요) |
+| `rule_id`, `agent_id`, `src_ip`, `user` | TEXT | 일치 조건(하나 이상 필요). `agent_id`에는 에이전트 번호나 자산 이름을 넣는다(에이전트 없는 장비는 번호가 모두 000이라 이름으로만 하나를 가리킬 수 있다) |
 | `created_by` | TEXT NOT NULL | |
 | `approved_by` | TEXT | 승인자. NULL이면 적용되지 않는다 |
 | `created`, `expires` | INTEGER NOT NULL | 만료는 생성 시 1~90일 |
@@ -249,7 +249,7 @@
 | `status` | TEXT DEFAULT 'new' | `new` / `investigating` / `contained` / `closed` |
 | `assignee` | TEXT | |
 | `source` | TEXT NOT NULL | `correlation` / `manual` / `hunt` |
-| `corr_rule`, `corr_key` | TEXT | 상관 규칙 ID와 묶음 키(예: `ip:203.0.113.5`) |
+| `corr_rule`, `corr_key` | TEXT | 상관 규칙 ID와 묶음 키(예: `ip:203.0.113.5`). 에이전트 없는 Syslog 장비는 `agent:000@<보낸 주소>` |
 | `risk_score` | INTEGER DEFAULT 0 | 근거 항목 점수의 합 |
 | `risk_detail` | TEXT | JSON 목록 `[요인, 점수, 이유]` |
 | `classification` | TEXT | `true_positive` / `false_positive` / `benign` / `test`. 종료 때 필수 |

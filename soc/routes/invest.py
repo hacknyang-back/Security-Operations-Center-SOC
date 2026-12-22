@@ -3,6 +3,7 @@ import base64
 import csv
 import io
 import json
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse, Response
@@ -11,11 +12,12 @@ from .. import ai, config, humanize, incidents, soar, store
 from ..db import now_ms
 from ..masking import mask, mask_obj
 from ..webcore import Ctx, cfg, fmt_ts, need, render, state, templates
-from .siem import filters, go
+from .siem import FILTER_KEYS, filters, go
 from ..normalize import fields
 
 router = APIRouter()
 ALERT_STATUS = ("new", "ack", "closed", "false_positive")
+BULK_LIMIT, EVIDENCE_LIMIT = 5000, 200   # 한 번에 바꾸는 경보 수, 한 번에 사건에 붙이는 경보 수. 넘친 만큼은 결과 문구로 알린다
 
 
 # ---- 경보 센터 -------------------------------------------------------------
@@ -28,8 +30,10 @@ def alerts(ctx: Ctx = Depends(need())):
     if q.get("assignee"):
         f["assignee"] = q["assignee"]
     grouped = q.get("view", "group") == "group" and not (f.get("rule") or f.get("q"))
-    err, rows, groups, nxt = None, [], [], None
+    err, rows, groups, nxt, window = None, [], [], None, None
+    seen = store.max_id(ctx.db)   # 목록보다 먼저 읽는다: 그 사이 들어온 경보는 화면에 보여도 일괄 처리에서 빠질 뿐이다
     try:
+        window = store.time_window(f)
         if grouped:
             groups = store.alert_groups(ctx.db, f)
         else:
@@ -37,46 +41,74 @@ def alerts(ctx: Ctx = Depends(need())):
     except store.QueryError as e:
         err = str(e)
     open_inc = ctx.db.execute("SELECT id, title FROM incidents WHERE status!='closed' ORDER BY id DESC LIMIT 50").fetchall()
-    return render(ctx, "alerts.html", f=f, rows=rows, groups=groups, grouped=grouped, nxt=nxt, err=err, open_inc=open_inc)
+    return render(ctx, "alerts.html", f=f, rows=rows, groups=groups, grouped=grouped, nxt=nxt, err=err, open_inc=open_inc,
+                  # 묶음을 일괄 처리할 때 쓸 조건: 화면과 똑같은 필터에, 기간과 마지막 반입 번호를 화면을 연 때로 못박는다(그 뒤에 온 경보는 아직 아무도 보지 않았다)
+                  bulk={**{k: v for k, v in f.items() if k != "range"}, "from": window[0], "to": window[1], "max_id": seen} if window else {})
+
+
+def _many(c, sql, rows):
+    """여러 행을 한 트랜잭션으로. 자동 커밋이면 행마다 디스크에 기록해 수천 건에서 오래 걸리고, 중간에 끊기면 일부만 바뀐다."""
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        c.executemany(sql, rows)
+        c.execute("COMMIT")
+    except BaseException:
+        c.execute("ROLLBACK")
+        raise
 
 
 @router.post("/alerts/bulk")
 async def alerts_bulk(ctx: Ctx = Depends(need("triage"))):
     """선택한 경보(또는 묶음 조건 전체)의 상태 변경·담당자 지정·사건 연결."""
     form = await ctx.request.form()
-    uids = [u for u in form.getlist("uid") if u]
-    for g in form.getlist("group"):  # 묶음: "rule_id|agent_id" → 현재 필터 안의 해당 경보 전체
-        rule, _, agent = g.partition("|")
-        f = {k: ctx.f(k) for k in ("range", "from", "to", "status", "level") if ctx.f(k)}
-        uids += store.alert_uids(ctx.db, dict(f, rule=rule, agent=agent))
-    uids = list(dict.fromkeys(uids))[:1000]
-    op = ctx.f("op")
-    if not uids:
+    uids, left = [u for u in form.getlist("uid") if u], 0
+    f = {k: ctx.f("f_" + k) for k in FILTER_KEYS + ("status", "assignee", "max_id") if ctx.f("f_" + k)}
+    op, iid = ctx.f("op"), ctx.f("incident_id")
+    # 이미 된 것은 빼고 고른다: 그러지 않으면 한도를 넘은 묶음은 되풀이해도 늘 같은 경보만 다시 고른다
+    done = ("status", op) if op in ALERT_STATUS else ("assignee", ctx.name) if op == "assign" else ("incident_id", int(iid)) if op == "incident" and iid.isdigit() else None
+    if form.getlist("group") and not (f.get("from") and f.get("to") and f.get("max_id")):
+        # 화면을 열 때의 범위가 없다(업데이트 전에 열어 둔 화면 등). 그대로 하면 보지 않은 경보까지 바뀐다
+        raise HTTPException(400, "이 화면은 오래됐습니다. 경보 화면을 새로 연 뒤 다시 선택하세요")
+    groups = form.getlist("group")  # 묶음: "rule_id|agent_id|자산 이름" → 화면의 필터 안에 있는 해당 경보 전체
+    try:
+        for g in groups:
+            rule, agent, name = (g.split("|", 2) + ["", ""])[:3]
+            gf = {**f, "rule": rule, "agent": agent, **({"agent_name": name} if name else {})}
+            got = store.alert_uids(ctx.db, gf, max(0, BULK_LIMIT - len(uids)), done)
+            left += store.alert_count(ctx.db, gf, done) - len(got)
+            uids += got
+    except store.QueryError as e:
+        raise HTTPException(400, str(e))
+    uids = list(dict.fromkeys(uids))[:BULK_LIMIT]
+    what = {"count": len(uids), **({"groups": groups[:20], "filter": f} if groups else {"uids": uids[:20]})}
+    if not uids and not groups:
         raise HTTPException(400, "경보를 하나 이상 선택하세요")
     c, now = ctx.db, now_ms()
     if op in ALERT_STATUS:
-        c.executemany("INSERT INTO alert_state(uid,status,updated) VALUES (?,?,?) ON CONFLICT(uid) DO UPDATE SET"
+        _many(c, "INSERT INTO alert_state(uid,status,updated) VALUES (?,?,?) ON CONFLICT(uid) DO UPDATE SET"
                       " status=excluded.status, updated=excluded.updated", [(u, op, now) for u in uids])
     elif op == "assign":
-        c.executemany("INSERT INTO alert_state(uid,assignee,updated) VALUES (?,?,?) ON CONFLICT(uid) DO UPDATE SET"
+        _many(c, "INSERT INTO alert_state(uid,assignee,updated) VALUES (?,?,?) ON CONFLICT(uid) DO UPDATE SET"
                       " assignee=excluded.assignee, updated=excluded.updated", [(u, ctx.name, now) for u in uids])
     elif op == "incident":
-        iid = ctx.f("incident_id")
         if iid:
             if not iid.isdigit() or not c.execute("SELECT 1 FROM incidents WHERE id=?", (iid,)).fetchone():
                 raise HTTPException(404, "사건이 없습니다")
             iid = int(iid)
+        elif not uids:
+            raise HTTPException(400, "경보를 하나 이상 선택하세요")
         else:
             first = store.get(c, uids[0])
             iid = incidents.create(c, ctx.f("title")[:200] or (first["rule_desc"] if first else "수동 생성 사건"), "manual", ctx.name)
             ctx.audit("incident.create", iid, {"source": "alerts"})
-        added, missing = incidents.add_evidence(c, iid, uids[:200], ctx.name)
-        ctx.audit("evidence.add", iid, {"added": added, "missing": len(missing)})
-        return go(f"/incidents/{iid}", f"경보 {added}건을 사건에 연결했습니다")
+        added, missing = incidents.add_evidence(c, iid, uids[:EVIDENCE_LIMIT], ctx.name)
+        left += len(uids[EVIDENCE_LIMIT:])
+        ctx.audit("evidence.add", iid, {**what, "added": added, "missing": len(missing), "left": left})
+        return go(f"/incidents/{iid}", f"경보 {added}건을 사건에 연결했습니다" + (f". 한도({EVIDENCE_LIMIT}건)를 넘은 {left}건은 연결하지 않았습니다" if left else ""))
     else:
         raise HTTPException(400, "알 수 없는 작업")
-    ctx.audit(f"alert.{op}", None, {"count": len(uids)})
-    return go(ctx.back("/alerts"), f"경보 {len(uids)}건 처리: {op}")
+    ctx.audit(f"alert.{op}", None, {**what, **({"left": left} if left else {})})
+    return go(ctx.back("/alerts"), f"경보 {len(uids)}건 처리: {op}" + (f". 조건에 맞는 {left}건은 남아 있습니다" if left else ""))
 
 
 # ---- 사건 센터 -------------------------------------------------------------
@@ -122,13 +154,23 @@ def _incident(ctx, iid):
     return inc
 
 
+EV_PAGE = 500   # 로그가 한꺼번에 몰리면 한 사건의 증거가 수천 건이 된다(3,000건이면 한 화면이 1.8 MiB였다)
+
+
+def _page(rows, asked, last=False):
+    """(이 쪽의 행, 쪽 번호, 전체 쪽 수). 번호가 이상하면 처음(last면 마지막) 쪽."""
+    pages = max(1, -(-len(rows) // EV_PAGE))
+    n = min(max(int(asked), 1), pages) if re.fullmatch(r"[0-9]{1,9}", asked or "") else pages if last else 1
+    return rows[(n - 1) * EV_PAGE:n * EV_PAGE], n, pages
+
+
 @router.get("/incidents/{iid}")
 def incident_detail(iid: int, ctx: Ctx = Depends(need())):
     c, inc = ctx.db, _incident(ctx, iid)
     tab = ctx.request.query_params.get("tab", "overview")
     ev = c.execute("SELECT id,event_uid,kind,event_ts,summary,sha256,added_by,actor_type,added_at,note FROM evidence"
                    " WHERE incident_id=? ORDER BY event_ts", (iid,)).fetchall()
-    first = c.execute("SELECT json_extract(snapshot,'$.agent.name') host, json_extract(snapshot,'$.agent.id') aid FROM evidence"
+    first = c.execute("SELECT ev_host(snapshot) host, json_extract(snapshot,'$.agent.id') aid FROM evidence"
                       " WHERE incident_id=? ORDER BY id LIMIT 1", (iid,)).fetchone()
     host, aid = (first["host"], first["aid"]) if first else (None, None)
     books = {p["id"]: p.get("name") or p["id"] for p in soar.load_playbooks(cfg).values() if not p["_errors"]}
@@ -144,8 +186,9 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
         data["last_ai"] = dict(r, res=json.loads(r["result"]) if r["result"] else None) if r else None
         data["ai"] = ai.settings(c)
     elif tab == "timeline":
-        data["timeline"] = incidents.timeline(c, iid)
+        data["timeline"], data["page"], data["pages"] = _page(incidents.timeline(c, iid), ctx.request.query_params.get("page"), last=True)
     elif tab == "evidence":
+        data["ev_rows"], data["page"], data["pages"] = _page(ev, ctx.request.query_params.get("page"))
         data["iocs"] = c.execute("SELECT * FROM iocs WHERE incident_id=? ORDER BY id", (iid,)).fetchall()
     elif tab == "ai":
         rows = c.execute("SELECT * FROM ai_analyses WHERE incident_id=? ORDER BY id DESC", (iid,)).fetchall()
@@ -173,6 +216,8 @@ def incident_update(iid: int, ctx: Ctx = Depends(need("triage"))):
             ctx.audit("incident.status", iid, {"to": ctx.f("status"), "classification": ctx.f("classification")})
         elif op == "assign":
             who = ctx.f("assignee") or None
+            if who and not c.execute("SELECT 1 FROM users WHERE username=? AND disabled=0 AND role!='viewer'", (who,)).fetchone():
+                raise ValueError("담당자는 사용 중인 분석가 이상 계정이어야 합니다")
             c.execute("UPDATE incidents SET assignee=?, updated=? WHERE id=?", (who, now_ms(), iid))
             incidents.tl(c, iid, "status", ctx.name, f"담당자: {inc['assignee'] or '없음'} → {who or '없음'}")
             ctx.audit("incident.assign", iid, {"assignee": who})
@@ -183,6 +228,8 @@ def incident_update(iid: int, ctx: Ctx = Depends(need("triage"))):
             incidents.tl(c, iid, "analysis" if ctx.f("opinion") else "note", ctx.name, ctx.f("body")[:4000])
             ctx.audit("incident.note", iid)
         elif op == "title":
+            if not ctx.f("title"):
+                raise ValueError("제목이 필요합니다")
             c.execute("UPDATE incidents SET title=?, updated=? WHERE id=?", (ctx.f("title")[:200], now_ms(), iid))
             ctx.audit("incident.title", iid)
         elif op == "ioc":
@@ -286,6 +333,9 @@ def cve_page(ctx: Ctx = Depends(need())):
                   hosts=sorted({h for r in rows for h in r["affected"]}))
 
 
+ENTITY_LIMIT = 24   # 관계도에 유형마다 그리는 수
+
+
 @router.get("/entities")
 def entity_graph(ctx: Ctx = Depends(need())):
     """열린 사건들의 엔터티를 유형별 열로 놓고 사건과 선으로 잇는다(동시 발생 ≠ 인과)."""
@@ -294,22 +344,25 @@ def entity_graph(ctx: Ctx = Depends(need())):
     incs = c.execute("SELECT id, title, severity FROM incidents WHERE " + ("id=?" if iid else "status!='closed' AND is_test=0")
                      + " ORDER BY risk_score DESC LIMIT 12", (iid,) if iid else ()).fetchall()
     cols = {"incident": [], "host": [], "user": [], "ip": []}
-    edges = []
+    edges, found, left_out = [], {"host": {}, "user": {}, "ip": {}}, {}
     for i in incs:
         cols["incident"].append((f"incident:{i['id']}", f"#{i['id']} {i['title'][:28]}", i["severity"]))
         for typ, val, n in incidents.entities(c, i["id"]):
-            if typ in cols:
-                key = f"{typ}:{val}"
-                if key not in [k for k, _, _ in cols[typ]] and len(cols[typ]) < 24:
-                    cols[typ].append((key, val, ""))
-                edges.append((f"incident:{i['id']}", key, n))
+            if typ in found:
+                e = found[typ].setdefault(val, [0, 0]); e[0] += 1; e[1] += n
+                edges.append((f"incident:{i['id']}", f"{typ}:{val}", n))
+    for typ, vals in found.items():   # 다 그릴 수 없으면 여러 사건에 걸친 것, 많이 나온 것부터. 뺀 수는 화면에 적는다
+        top = sorted(vals, key=lambda v: (-vals[v][0], -vals[v][1], v))
+        cols[typ] = [(f"{typ}:{v}", v, "") for v in top[:ENTITY_LIMIT]]
+        if len(top) > ENTITY_LIMIT:
+            left_out[typ] = len(top) - ENTITY_LIMIT
     pos, x = {}, {"incident": 20, "host": 330, "user": 560, "ip": 790}
     for typ, items in cols.items():
         for idx, (key, label, sev) in enumerate(items):
             pos[key] = (x[typ], 40 + idx * 34)
     height = 60 + 34 * max((len(v) for v in cols.values()), default=1)
     edges = [(pos[a], pos[b], n) for a, b, n in edges if a in pos and b in pos]
-    return render(ctx, "entities.html", cols=cols, pos=pos, edges=edges, height=height, single=iid)
+    return render(ctx, "entities.html", cols=cols, pos=pos, edges=edges, height=height, single=iid, left_out=left_out)
 
 
 # ---- 워치리스트 ------------------------------------------------------------

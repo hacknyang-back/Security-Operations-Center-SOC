@@ -15,7 +15,7 @@ ICFG = {"batch_lines": 3, "max_read_bytes": 1 << 20}
 def alert(i, ts="2026-12-10T15:07:08.123+0900", **extra):
     d = {"timestamp": ts, "id": f"1765346828.{i}", "rule": {"id": "5710", "level": 5, "description": "sshd: invalid user",
          "groups": ["syslog", "sshd", "authentication_failed"]}, "agent": {"id": "000", "name": "soc"},
-         "data": {"srcip": "10.0.0.9", "srcuser": "bob"}, "full_log": f"Failed password for invalid user bob {i}",
+         "data": {"srcip": "10.0.0.9", "srcuser": "bob"}, "full_log": f"Failed password for invalid user bob from 10.0.0.9 port {i} ssh2",
          "location": "/var/log/auth.log", "decoder": {"name": "sshd"}}
     d.update(extra)
     return json.dumps(d) + "\n"
@@ -142,7 +142,7 @@ def test_rotation_while_down(env, gz):
     with open(path, "w") as f:
         f.write(alert(12))
     t = Tail(c, path, "alert", {"batch_lines": 3, "max_read_bytes": 300})  # 청크 경계에 줄이 걸리게
-    for _ in range(10):
+    for _ in range(30):  # 회전된 파일도 주기마다 max_read_bytes만큼만 읽는다
         t.poll()
     assert count(c) == 12
     assert c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0

@@ -1,4 +1,5 @@
 """웹 공통: 스레드별 DB 연결, 세션·CSRF·권한 의존성, 템플릿 렌더링."""
+import hashlib
 import json
 import secrets
 import threading
@@ -107,7 +108,12 @@ def need(perm="read"):
         if request.method != "GET":
             ctype = request.headers.get("content-type", "")
             if ctype.startswith("application/json"):
-                form = await request.json()
+                try:
+                    form = await request.json()
+                except (ValueError, RecursionError):
+                    raise HTTPException(400, "JSON 형식이 올바르지 않습니다")
+                if not isinstance(form, dict):
+                    raise HTTPException(400, "JSON 객체가 필요합니다")
                 token = request.headers.get("x-csrf-token", "")
             else:
                 form = dict(await request.form())
@@ -193,13 +199,25 @@ templates.env.filters.update(masked=lambda s: masking.mask(s or '')[0], ts=fmt_t
                              size=lambda n: "-" if n is None else next(
                                  f"{n / 1024 ** i:.1f} {u}" for i, u in ((3, "GiB"), (2, "MiB"), (1, "KiB"), (0, "B"))
                                  if n >= 1024 ** i or i == 0))
-templates.env.globals.update(qs=qs, ranges=list(store.RANGES))
+STATIC = config.ROOT / "web" / "static"
+
+
+def asset_version(root):
+    """정적 파일 주소의 ?v= 값. 내용이 바뀌면 바뀌므로 업데이트 뒤 브라우저가 옛 CSS·JS를 새 화면에 섞어 쓰지 않는다."""
+    h = hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        if p.suffix in (".css", ".js", ".svg", ".png"):
+            h.update(p.name.encode() + p.read_bytes())
+    return h.hexdigest()[:10]
+
+
+templates.env.globals.update(qs=qs, ranges=list(store.RANGES), asset=asset_version(STATIC))
 
 # 상태·심각도 값의 화면 이름. 저장·필터·CSS 클래스는 원래 값을 그대로 쓴다.
 NAMES = {"critical": "치명", "high": "높음", "medium": "중간", "low": "낮음", "new": "신규", "ack": "확인", "investigating": "조사 중",
          "contained": "차단됨", "closed": "종료됨", "false_positive": "오탐", "waiting_approval": "승인 대기", "running": "실행 중",
          "verifying": "검증 중", "succeeded": "성공", "failed": "실패", "interrupted": "중단됨", "cancelled": "취소", "skipped": "건너뜀",
-         "rolled_back": "되돌림", "active": "연결됨", "disconnected": "끊김", "never_connected": "연결 이력 없음", "pending": "대기",
+         "rolled_back": "되돌림", "active": "연결됨", "disconnected": "끊김", "never_connected": "연결 이력 없음", "unknown": "확인 불가", "pending": "대기",
          "ok": "정상", "down": "중지"}
 templates.env.globals.update(names=NAMES)
 
@@ -264,7 +282,7 @@ def render(ctx, name, status_code=200, **kw):
                  key=len, default=path)
     base = dict(ctx=ctx, user=ctx.user, _=ctx._, lang=ctx.lang, csrf=ctx.user["csrf"], can=ctx.can,
                 nav=[(g, i) for g, i in nav if i], active=active, health=health, routes=ROUTES,
-                theme=ctx.request.cookies.get("theme", "light"), flash=ctx.request.query_params.get("m"),
+                theme=ctx.request.cookies.get("theme", "light"), design=ctx.request.cookies.get("design", "classic"), flash=ctx.request.query_params.get("m"),
                 version=config.VERSION, tzname=cfg["timezone"], now=db.now_ms(),
                 csrf_field=Markup(f'<input type="hidden" name="_csrf" value="{ctx.user["csrf"]}">'),
                 js_i18n=i18n.js_dict(ctx.lang))

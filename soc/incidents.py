@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+from datetime import datetime
 
 from . import store
 from .db import now_ms
@@ -11,8 +12,8 @@ from .normalize import fields
 STATUSES = ("new", "investigating", "contained", "closed")
 CLASSIFICATIONS = ("true_positive", "false_positive", "benign", "test")
 SEV_ORDER = ("low", "medium", "high", "critical")
-# 사건의 대표 자산: 처음 연결된 증거의 에이전트 (incidents i 를 조회할 때 SELECT에 붙인다)
-HOST_SQL = "(SELECT json_extract(snapshot,'$.agent.name') FROM evidence e WHERE e.incident_id=i.id ORDER BY e.id LIMIT 1) host"
+# 사건의 대표 자산: 처음 연결된 증거의 자산 (incidents i 를 조회할 때 SELECT에 붙인다)
+HOST_SQL = "(SELECT ev_host(snapshot) FROM evidence WHERE id=(SELECT min(e.id) FROM evidence e WHERE e.incident_id=i.id)) host"   # ORDER BY … LIMIT 1은 정렬 전에 증거 전부의 JSON을 푼다
 
 
 def tl(c, incident_id, type_, actor, body, actor_type="human", ref=None, ts=None):
@@ -28,9 +29,15 @@ def create(c, title, source, actor, actor_type="human", severity="medium", corr_
     return cur.lastrowid
 
 
-def add_evidence(c, incident_id, uids, actor, actor_type="human", note=None):
-    """이벤트 원본을 스냅샷으로 복사한다. 저장이 확인된 것만 연결된 것으로 센다. 반환: (추가 수, 못 찾은 uid 목록)."""
+def add_evidence(c, incident_id, uids, actor, actor_type="human", note=None, rescore=True):
+    """이벤트 원본을 스냅샷으로 복사한다. 저장이 확인된 것만 연결된 것으로 센다. 반환: (추가 수, 못 찾은 uid 목록).
+    rescore=False면 위험 점수를 다시 계산하지 않는다(여러 번 나눠 넣는 쪽이 끝에 한 번 score를 부른다)."""
     uids = list(dict.fromkeys(uids))
+    have = {r[0] for r in c.execute(f"SELECT event_uid FROM evidence WHERE incident_id=? AND event_uid IN ({','.join('?' * len(uids))})",
+                                    [incident_id] + uids)}
+    uids = [u for u in uids if u not in have]
+    if not uids:
+        return 0, []
     rows = {r["uid"]: r for r in store.get_many(c, uids)}
     missing = [u for u in uids if u not in rows]
     added = 0
@@ -54,7 +61,7 @@ def add_evidence(c, incident_id, uids, actor, actor_type="human", note=None):
     except BaseException:
         c.execute("ROLLBACK")
         raise
-    if added:
+    if added and rescore:
         score(c, incident_id)
     return added, missing
 
@@ -85,23 +92,32 @@ def set_status(c, incident_id, status, actor, classification=None, reason=None, 
            + (f" — {reason}" if reason else ""), actor_type)
 
 
+def _dict(v):
+    """로그 내용이 정하는 자리는 문자열이나 목록일 수 있다."""
+    return v if isinstance(v, dict) else {}
+
+
+def _users(data, f):
+    """증거 한 건의 계정. 공통 매핑의 값을 쓰고, Linux 경보에 둘(dstuser·srcuser)이 함께 있으면(sudo·su) 실행한 쪽도 더한다."""
+    return {str(v) for v in (f["user"], data.get("dstuser") and data.get("srcuser")) if v}
+
+
 def score(c, incident_id):
     """설명 가능한 위험 점수 = 근거 항목 점수의 합. 각 항목은 (요인, 점수, 이유)로 저장·표시한다."""
     ev = c.execute("SELECT snapshot, kind FROM evidence WHERE incident_id=?", (incident_id,)).fetchall()
     levels, agents, users, ips, tactics, alerts, cves = [], set(), set(), set(), set(), 0, set()
     for e in ev:
         j = json.loads(e["snapshot"])
-        rule, data = (j.get(k) if isinstance(j.get(k), dict) else {} for k in ("rule", "data"))
+        rule, data, f = _dict(j.get("rule")), _dict(j.get("data")), fields(j)
         if e["kind"] == "alert":
             alerts += 1
             levels.append(rule.get("level") if isinstance(rule.get("level"), int) else 0)
-            tactics.update(t for t in ((rule.get("mitre") or {}).get("tactic") or []) if isinstance(t, str))
-            sca = data.get("sca") if isinstance(data.get("sca"), dict) else {}
-            if (sca.get("check") or {}).get("result") != "passed":  # 통과한 설정 점검이 인용한 CVE는 취약점이 아니다
+            tactic = _dict(rule.get("mitre")).get("tactic")
+            tactics.update(t for t in ([tactic] if isinstance(tactic, str) else tactic if isinstance(tactic, list) else ()) if isinstance(t, str))
+            if _dict(_dict(data.get("sca")).get("check")).get("result") != "passed":  # 통과한 설정 점검이 인용한 CVE는 취약점이 아니다
                 cves.update(CVE_RE.findall(e["snapshot"]))
-        f = fields(j)
         agents.add(str(f["agent_name"]))
-        users.update(v for v in (data.get("dstuser"), data.get("srcuser"), f["user"]) if v and isinstance(v, str))
+        users.update(_users(data, f))
         ips.update(v for v in (f["src_ip"], f["dst_ip"]) if v and isinstance(v, str))
     items = []
     if levels:
@@ -140,22 +156,35 @@ def entities(c, incident_id):
     ent = {}
     for e in c.execute("SELECT snapshot FROM evidence WHERE incident_id=?", (incident_id,)):
         j = json.loads(e["snapshot"])
-        d, f = j.get("data") or {}, fields(j)
-        # 사용자는 Linux 경보에 둘(dstuser·srcuser)이 함께 있을 수 있어 둘 다 보고, 그 밖의 출처는 공통 매핑의 값을 쓴다
+        d, f = _dict(j.get("data")), fields(j)
         for k in {(typ, str(val)) for typ, val in (
-                ("host", f["agent_name"]), ("user", d.get("dstuser")), ("user", d.get("srcuser")), ("user", f["user"]),
-                ("ip", f["src_ip"]), ("ip", f["dst_ip"]), ("rule", (j.get("rule") or {}).get("id"))) if val}:
+                ("host", f["agent_name"]), *(("user", u) for u in _users(d, f)),
+                ("ip", f["src_ip"]), ("ip", f["dst_ip"]), ("rule", _dict(j.get("rule")).get("id"))) if val}:
             ent[k] = ent.get(k, 0) + 1
     return sorted(((t, v, n) for (t, v), n in ent.items()), key=lambda x: (x[0], -x[2]))
 
 
+# 지표에 넣는 사건: 테스트로 만든 것과, 종료할 때 테스트로 분류한 것은 뺀다
+REAL = "is_test=0 AND ifnull(classification,'')!='test'"
+
+
+def daily(c, since_ms, tz):
+    """날짜별 생성·종료 건수. 날짜는 화면의 시간대로 나누고, 종료는 만든 날이 아니라 종료한 날에 센다."""
+    out = {}
+    for col, key in (("created", "n"), ("closed_at", "closed")):
+        for (ms,) in c.execute(f"SELECT {col} FROM incidents WHERE {col}>=? AND {REAL}", (since_ms,)):
+            day = datetime.fromtimestamp(ms / 1000, tz).strftime("%Y-%m-%d")
+            out.setdefault(day, {"d": day, "n": 0, "closed": 0})[key] += 1
+    return [out[k] for k in sorted(out)]
+
+
 def metrics(c, since_ms):
-    """MTTD(첫 이벤트→사건 생성), MTTA(생성→확인), MTTR(생성→종료). 사건 상태 변경 시각에서 계산. 테스트 사건 제외."""
+    """MTTD(첫 이벤트→사건 생성), MTTA(생성→확인), MTTR(생성→종료). 사건 상태 변경 시각에서 계산. 테스트 사건 제외(REAL)."""
     r = c.execute(
         "SELECT count(*) total, sum(status='closed') closed, sum(status!='closed') open,"
         " avg(created-first_event_ts) mttd, avg(acked_at-created) mtta, avg(closed_at-created) mttr"
-        " FROM incidents WHERE created>=? AND is_test=0", (since_ms,)).fetchone()
+        f" FROM incidents WHERE created>=? AND {REAL}", (since_ms,)).fetchone()
     by = c.execute("SELECT ifnull(assignee,'(미배정)') who, count(*) n, sum(status='closed') closed,"
-                   " avg(closed_at-created) mttr FROM incidents WHERE created>=? AND is_test=0 GROUP BY who ORDER BY n DESC",
+                   f" avg(closed_at-created) mttr FROM incidents WHERE created>=? AND {REAL} GROUP BY who ORDER BY n DESC",
                    (since_ms,)).fetchall()
     return dict(r), by

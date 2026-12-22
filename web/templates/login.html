@@ -2,12 +2,12 @@
 <html lang="{{ lang }}" data-theme="{{ theme }}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ _('로그인') }} · HackNyang SOC Sentinel</title>
-<link rel="stylesheet" href="/static/hn/css/hn-fonts.css?v={{ version }}"><link rel="stylesheet" href="/static/hn/css/hn-tokens.css?v={{ version }}">
-<link rel="stylesheet" href="/static/brand/sentinel.css?v={{ version }}"><link rel="stylesheet" href="/static/hn/css/hn-components.css?v={{ version }}">
-<link rel="stylesheet" href="/static/app.css?v={{ version }}"><link rel="icon" type="image/png" href="/static/favicon.png?v={{ version }}"></head>
+<link rel="stylesheet" href="/static/hn/css/hn-fonts.css?v={{ asset }}"><link rel="stylesheet" href="/static/hn/css/hn-tokens.css?v={{ asset }}">
+<link rel="stylesheet" href="/static/brand/sentinel.css?v={{ asset }}"><link rel="stylesheet" href="/static/hn/css/hn-components.css?v={{ asset }}">
+<link rel="stylesheet" href="/static/app.css?v={{ asset }}"><link rel="icon" type="image/png" href="/static/favicon.png?v={{ asset }}"></head>
 <body class="hn login">
 <aside class="login-brand">
-  <p class="login-id"><img src="/static/brand/sentinel-384.png?v={{ version }}" width="64" height="64" alt=""><span class="hn-wordmark"><span>HackNyang</span><b>SOC</b><small>Sentinel · Security Operations Center</small></span></p>
+  <p class="login-id"><img src="/static/brand/sentinel-384.png?v={{ asset }}" width="64" height="64" alt=""><span class="hn-wordmark"><span>HackNyang</span><b>SOC</b><small>Sentinel · Security Operations Center</small></span></p>
   <div>
     <p class="login-lede">{{ _('로그 수집부터 대응까지,') }}<br>{{ _('한 콘솔에서') }}</p>
     <dl class="login-caps">

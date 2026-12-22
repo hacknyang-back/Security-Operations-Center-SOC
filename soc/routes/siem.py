@@ -114,12 +114,12 @@ def rules(ctx: Ctx = Depends(need())):
     w = state["wazuh"]
     hist = {r["rule_id"]: r for r in store.rule_history(ctx.db, now_ms() - 7 * DAY)}
     items, total, err, missing = [], 0, None, []
-    view = q.get("view", "fired")
+    view, offset = q.get("view", "fired"), ctx.qint("offset", 0, 0, 1_000_000)
     if view == "fired" and not q.get("search"):
         ids = ",".join(list(hist)[:100])
         params = {"rule_ids": ids, "limit": 100} if ids else None
     else:
-        params = {"search": q.get("search") or None, "limit": 100, "offset": int(q.get("offset", 0)),
+        params = {"search": q.get("search") or None, "limit": 100, "offset": offset,
                   "relative_dirname": "etc/rules" if view == "custom" else None, "sort": "id"}
     if params and w:
         try:
@@ -136,7 +136,7 @@ def rules(ctx: Ctx = Depends(need())):
     if view == "fired":
         items.sort(key=lambda r: -(hist.get(str(r["id"]), {"n": 0})["n"]))
     return render(ctx, "rules.html", items=items, total=total, err=err, hist=hist, view=view, search=q.get("search", ""),
-                  offset=int(q.get("offset", 0)), test=None, missing=missing)
+                  offset=offset, test=None, missing=missing)
 
 
 @router.post("/rules/logtest")
@@ -201,7 +201,7 @@ async def promote(ctx: Ctx = Depends(need("triage"))):
         raise HTTPException(400, "이벤트를 하나 이상 선택하세요")
     iid = ctx.f("incident_id")
     if iid:
-        iid = int(iid)
+        iid = int(iid) if iid.isascii() and iid.isdigit() else 0
         if not ctx.db.execute("SELECT 1 FROM incidents WHERE id=?", (iid,)).fetchone():
             raise HTTPException(404, "사건이 없습니다")
     else:
@@ -257,4 +257,6 @@ def suppression_op(sid: int, op: str, ctx: Ctx = Depends(need("triage"))):
 @router.get("/mitre")
 def mitre(ctx: Ctx = Depends(need())):
     days = ctx.qint("days", 7, 1, 3650)
-    return render(ctx, "mitre.html", tactics=store.mitre_counts(ctx.db, now_ms() - days * DAY), days=days)
+    w = state["wazuh"]
+    owner = w.technique_tactics() if w else {}
+    return render(ctx, "mitre.html", tactics=store.mitre_counts(ctx.db, now_ms() - days * DAY, owner), days=days, owner=bool(owner))

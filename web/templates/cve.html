@@ -7,18 +7,18 @@
 <div class="kpis">
   <div class="kpi"><span>{{ _('경보에서 나온 CVE') }}</span><b>{{ rows|length }}</b><span>{{ _('최근') }} {{ rng }} · {{ _('고유 CVE 기준') }}</span></div>
   <div class="kpi {{ 'bad' if hosts else '' }}"><span>{{ _('영향 호스트') }}</span><b>{{ hosts|length }}<small> / {{ total_agents }}</small></b><span>{{ _('CVE가 걸린 점검에 실패했거나 공격 경보가 난 자산') }}</span></div>
-  <div class="kpi"><span>{{ _('영향 호스트가 있는 CVE') }}</span><b>{{ rows|selectattr('affected')|list|length }}</b><span>{{ _('나머지는 모든 자산이 점검을 통과') }}</span></div>
+  <div class="kpi"><span>{{ _('영향 호스트가 있는 CVE') }}</span><b>{{ rows|selectattr('affected')|list|length }}</b><span>{{ _('나머지는 실패한 자산이 없음(통과 또는 해당 없음)') }}</span></div>
 </div>
-<table class="grid"><thead><tr><th>CVE</th><th>{{ _('어디서 나왔나') }}</th><th>{{ _('영향 호스트') }}</th><th>{{ _('조치된 호스트') }}</th><th class="r">{{ _('경보') }}</th><th>{{ _('마지막 관측') }}</th></tr></thead>
+<table class="grid"><thead><tr><th>CVE</th><th>{{ _('어디서 나왔나') }}</th><th>{{ _('영향 호스트') }}</th><th>{{ _('실패 없는 호스트') }}</th><th class="r">{{ _('경보') }}</th><th>{{ _('마지막 관측') }}</th></tr></thead>
 {% for r in rows %}<tr><td class="nw"><a class="mono what" href="https://nvd.nist.gov/vuln/detail/{{ r.cve }}" rel="noreferrer noopener" target="_blank">{{ r.cve }}</a>
-  <span class="ident">{% if r.affected %}<span class="lab failed">{{ _('영향 있음') }}</span>{% else %}<span class="lab ok">{{ _('점검 통과') }}</span>{% endif %}{% if r.attack %} <span class="lab warn">{{ _('공격 경보') }}</span>{% endif %}</span></td>
-<td>{% for key, s in r.sources.items() %}<a class="what" href="/alerts?rule={{ s.rule_id }}&status=all&range={{ rng }}&view=list">{{ s.title }}</a><span class="ident">{{ _('보안 설정 점검(SCA)') if s.sca else _('탐지 규칙') }} · <span class="mono">{{ key }}</span>{% if s.sca %} · {{ _('실패한 자산 있음') if s.failed else _('모든 자산 통과') }}{% endif %}</span>{% endfor %}</td>
+  <span class="ident">{% if r.affected %}<span class="lab failed">{{ _('영향 있음') }}</span>{% else %}<span class="lab ok">{{ _('실패 없음') }}</span>{% endif %}{% if r.attack %} <span class="lab warn">{{ _('공격 경보') }}</span>{% endif %}</span></td>
+<td>{% for key, s in r.sources.items() %}<a class="what" href="/alerts?rule={{ s.rule_id }}&status=all&range={{ rng }}&view=list">{{ s.title }}</a><span class="ident">{{ _('보안 설정 점검(SCA)') if s.sca else _('탐지 규칙') }} · <span class="mono">{{ key }}</span>{% if s.sca %} · {{ _('실패한 자산 있음') if s.failed else _('실패한 자산 없음') }}{% endif %}</span>{% endfor %}</td>
 <td>{% for aid, name in r.affected %}<a href="/agents/{{ aid }}">{{ m.host(name) }}</a> {% else %}<span class="hint">{{ _('없음') }}</span>{% endfor %}</td>
 <td>{% for aid, name in r.cleared %}<a href="/agents/{{ aid }}">{{ m.host(name) }}</a> {% else %}<span class="hint">-</span>{% endfor %}</td>
 <td class="r num">{{ r.n }}</td><td class="num">{{ r.last|ts('%m-%d %H:%M') }}</td></tr>{% endfor %}</table>
 {% else %}
 <div class="empty"><h3>{{ _('이 기간의 경보에서 CVE가 나오지 않았습니다') }}</h3><p>{{ _('CVE는 보안 설정 점검(SCA) 항목이나 탐지 규칙이 CVE 번호를 인용할 때만 여기에 나타납니다. 점검 결과는 처음 검사할 때와 결과가 바뀔 때만 경보가 됩니다.') }}</p><p><a href="/cve?range=30d">{{ _('30일로 넓혀 보기') }}</a> · <a href="/agents">{{ _('자산별 점검 결과') }}</a></p></div>
 {% endif %}
-<p class="hint doc">{{ _('영향 여부는 자산·점검 항목별 가장 최근 결과로 정합니다: 점검 실패 = 영향 있음, 통과 = 조치됨. CVSS·KEV·EPSS 점수는 외부 피드가 필요하고 이 판에는 연결되어 있지 않아 표시하지 않습니다. 설치된 패키지와 CVE를 대조하는 취약점 스캔은 Indexer가 필요한 Extended Edition 범위입니다.') }}</p>
+<p class="hint doc">{{ _('영향 여부는 고른 기간의 경보에서 자산·점검 항목별 가장 최근 결과로 정합니다: 점검 실패 = 영향 있음, 통과·해당 없음 = 실패 없음. 결과가 바뀔 때만 경보가 나므로, 기간 전부터 계속 실패하는 점검은 기간을 넓혀야 보입니다. CVSS·EPSS 점수와 KEV 등재 여부는 외부 피드가 필요하고 이 판에는 연결되어 있지 않아 표시하지 않습니다. 설치된 패키지와 CVE를 대조하는 취약점 스캔은 Indexer가 필요한 Extended Edition 범위입니다.') }}</p>
 {{ m.chain([('Wazuh SCA · analysisd', _('점검 항목·규칙이 인용한 CVE')), ('events.db', _("kind='alert', raw에 CVE-…")), (_('이 화면'), _('CVE별 · 자산별 최신 결과'))]) }}
 {% endblock %}

@@ -6,6 +6,7 @@
 <h2>{{ _('보안 검사') }}</h2>
 {% if sec %}{{ m.chain([('docs/SECURITY_CHECKS.md', _('설치된 콘솔에 실제로 보낸 요청과 호스트 점검의 결과')), ('docs/STEP05_REPORT.md', _('찾은 결함과 고친 내용'))], _('PASS는 실제로 확인해 통과한 것, 수정함은 결함을 찾아 고친 뒤 다시 통과한 것, FAIL은 지금도 통과하지 못한 것, 미확인은 확인하지 못한 것입니다. 수정함·FAIL·미확인은 통과로 세지 않습니다.')) }}
 {% set cls = {'PASS': 'verified', '수정함': 'implemented', 'FAIL': 'blocked', '미확인': 'not-tested'} %}
+{% if tested %}<p>{{ _('시험한 판') }}: <b class="num">v{{ tested }}</b>{% if tested != version %} · {{ _('지금 판') }}: <b class="num">v{{ version }}</b> {{ m.label('다른 판', 'warn') }} {{ _("지금 판에서 다시 하지 않은 항목이 있습니다. 다시 확인한 항목은 '확인한 날' 칸에 재확인 날짜가 있습니다.") }}{% endif %}</p>{% endif %}
 <div class="kpis">{% for l in sec_labels %}<div class="kpi"><b>{{ sec_counts.get(l, 0) }}</b><span>{{ m.label(l, cls[l]) }}</span></div>{% endfor %}</div>
 {% for s in sec %}<details class="acc"><summary><b data-raw>{{ s.title }}</b><span class="num">{{ s.rows|length }}</span></summary><table class="grid" data-raw><thead><tr><th>{{ _('항목') }}</th><th>{{ _('결과') }}</th><th>{{ _('확인한 날') }}</th><th>{{ _('근거·비고') }}</th></tr></thead>
 {% for r in s.rows %}<tr><td>{{ r[0] }}</td><td>{% set lab = sec_labels|select('in', r[1])|first %}{% if lab %}{{ m.label(lab, cls[lab]) }} {{ r[1]|replace(lab, '', 1) }}{% else %}{{ r[1] }}{% endif %}</td><td>{{ r[2] }}</td><td>{{ r[3] }}</td></tr>{% endfor %}</table></details>{% endfor %}

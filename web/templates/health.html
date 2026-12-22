@@ -5,7 +5,7 @@
 {{ m.chain([('Wazuh Server API', '/manager/status · /manager/logs'), ('events.db', 'ingest_status · ingest_errors'), ('/proc/meminfo · statvfs', _('RAM · swap · 디스크'))], _('오류를 숨기지 않습니다. Indexer 의존 기능의 경고는 Lab Edition에서 지원하지 않는 기능으로 따로 분류합니다.')) }}
 <div class="kpis">
   <div class="kpi {{ 'ok' if w and w.status == 'ok' else 'bad' }}"><b>{{ (w.info.version if w and w.info else '-') }}</b><span>Wazuh Manager — {{ w.status if w else 'down' }}</span></div>
-  <div class="kpi {{ 'ok' if health.ingest == 'ok' else 'bad' }}"><b>{% if delay %}{{ (delay.p95 / 1000)|round(1) }}s{% else %}-{% endif %}</b><span>{{ _('반입 지연 p95 (최근 15분') }}, n={{ delay.n if delay else 0 }})</span></div>
+  <div class="kpi {{ 'ok' if health.ingest == 'ok' else 'bad' }}"><b>{% if delay %}{{ (delay.p95 / 1000)|round(1) }}s{% else %}-{% endif %}</b><span>{{ _('반입 지연 p95 (최근 15분') }}, n={{ delay.n if delay else 0 }}{% if delay and delay.sampled %}, {{ _('고르게 뽑은 표본') }}{% endif %})</span></div>
   <div class="kpi {{ 'ok' if mem.MemAvailable > 300 * 1048576 else 'bad' }}"><b>{{ mem.MemAvailable|size }}</b><span>MemAvailable / {{ mem.MemTotal|size }}</span></div>
   <div class="kpi {{ 'warn' if mem.SwapTotal - mem.SwapFree > 256 * 1048576 else '' }}"><b>{{ (mem.SwapTotal - mem.SwapFree)|size }}</b><span>{{ _('swap 사용') }} / {{ mem.SwapTotal|size }}</span></div>
   <div class="kpi {{ disk.level }}"><b>{{ disk.pct }}%</b><span>{{ _('디스크 사용 (여유') }} {{ disk.free|size }}) — {{ _('경고 80% / 위험 90%') }}</span></div>
@@ -13,7 +13,7 @@
 {% if w and w.error %}<p class="err">{{ w.error }}</p>{% endif %}{% if wz_err %}<p class="err">{{ wz_err }}</p>{% endif %}
 <div class="cols2">
 <div><h2>{{ _('반입기 (hnsoc-ingest)') }}</h2>
-{% if ingest %}<table class="grid"><thead><tr><th>{{ _('파일') }}</th><th>{{ _('상태') }}</th><th class="r">EPS</th><th class="r">{{ _('미처리') }}</th><th class="r">{{ _('누적') }}</th><th class="r">{{ _('오류') }}</th><th>{{ _('마지막 반입') }}</th></tr></thead>
+{% if ingest %}<table class="grid"><thead><tr><th>{{ _('파일') }}</th><th>{{ _('상태') }}</th><th class="r">EPS</th><th class="r">{{ _('아직 안 읽음') }}</th><th class="r">{{ _('누적') }}</th><th class="r">{{ _('오류') }}</th><th>{{ _('마지막 반입') }}</th></tr></thead>
 {% for r in ingest %}<tr><td>{{ r.path.split('/')[-1] }} <span class="kind {{ r.kind }}">{{ r.kind }}</span></td><td>{{ m.label('ok' if r.state == 'ok' and now - (r.updated or 0) < 15000 else 'failed') }}{% if r.state != 'ok' %} {{ r.state }}{% endif %}</td><td class="r num">{{ r.eps or 0 }}</td><td class="r num">{{ r.lag_bytes|size }}</td><td class="r num">{{ r.total }}</td><td class="r num">{{ r.errors }}</td><td class="num">{{ r.last_ingest_at|ts }}</td></tr>{% endfor %}</table>
 <p class="hint">{{ _('DB 레코드') }}: {{ _('경보') }} {{ totals.get('alert', 0) }}, {{ _('이벤트') }} {{ totals.get('event', 0) }} ({{ _('합산하지 않음') }})</p>
 {% else %}<div class="empty"><h3>{{ _('반입기 상태가 없습니다') }}</h3><p>systemctl status hnsoc-ingest</p></div>{% endif %}

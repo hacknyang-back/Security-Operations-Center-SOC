@@ -1,7 +1,8 @@
 """hnsoc-ingest: Wazuh alerts.json / archives.json을 tail하여 events.db에 반입한다.
 
 - 체크포인트(path, inode, offset, 첫 줄 해시)는 이벤트 INSERT와 같은 트랜잭션에 저장 → kill -9 후 누락·중복 0
-- 회전: 실행 중에는 열린 fd로 이전 inode를 끝까지 읽고, 재시작 시에는 회전 디렉터리에서 inode/첫 줄 해시로 찾는다(.gz 포함)
+- 회전: 실행 중에는 열린 fd로 이전 inode를 끝까지 읽고, 재시작 시에는 회전 디렉터리에서 inode/첫 줄 해시로 찾는다(.gz 포함).
+  그 뒤로 통째로 지나간 날의 파일도 날짜 순서로 모두 읽은 다음 지금 파일로 넘어간다. 진행 위치는 읽는 동안에도 체크포인트에 남는다
 - 역압: 주기당 max_read_bytes만 읽는다(메모리 큐 상한). 남은 양은 lag_bytes로 노출
 """
 import glob
@@ -10,23 +11,35 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
 import sqlite3
 import time
+import zlib
 
 from . import config, db
 from .normalize import INSERT_SQL, normalize
 
 log = logging.getLogger("hnsoc.ingest")
 HEAD_MAX = 65536
+READ_STEP = 256 * 1024          # 회전된 파일을 읽는 단위: 압축이 중간에 깨졌어도 그 앞까지는 살린다
+STATUS_SECONDS, IDLE_STATUS_SECONDS = 2, 6  # 상태 기록 주기(들어오는 것이 없으면 뜸하게). 화면은 15초 넘게 갱신이 없으면 지연으로 본다
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# Wazuh 회전 파일: <연도>/<월>/ossec-alerts-22.json, 크기로 나뉘면 ossec-alerts-22-001.json, 하루 지나면 .gz
+ROTATED = re.compile(r"/(\d{4})/([A-Z][a-z]{2})/ossec-\w+-(\d{2})(?:-(\d+))?\.json(?:\.gz)?$")
+UNREADABLE = (OSError, EOFError, zlib.error)  # 없는 파일·권한, 잘린 gzip, 깨진 압축
 
 
 def head_hash_of(f):
     """파일 정체성: 첫 줄의 sha256 (rename·gzip 후에도 유지됨). 첫 줄이 아직 완성되지 않았으면 None."""
     f.seek(0)
-    head = f.read(HEAD_MAX)
-    nl = head.find(b"\n")
-    return hashlib.sha256(head[:nl]).hexdigest()[:16] if nl >= 0 else None
+    head = f.readline(HEAD_MAX)  # read()는 뒤가 잘린 gzip에서 앞부분까지 못 읽는다
+    return hashlib.sha256(head[:-1]).hexdigest()[:16] if head.endswith(b"\n") else None
+
+
+def same_file(ck, inode, head):
+    """체크포인트가 가리키는 파일인가. inode는 지운 파일의 번호가 새 파일에 다시 쓰이므로 첫 줄을 비교할 수 없을 때만 본다."""
+    return ck["head_hash"] == head if ck["head_hash"] and head else ck["inode"] == inode
 
 
 def loadtest_active(cfg, now_ms):
@@ -53,9 +66,12 @@ class Tail:
         self.last_event_ts = None
         self.last_ingest_at = None
         self.state = "waiting"
-        r = self.c.execute("SELECT total, errors FROM ingest_status WHERE path=?", (path,)).fetchone()
+        self.missed = []             # 지금 파일보다 먼저 읽을 회전된 파일들 [(경로, 시작 위치)]
+        self.old, self.old_buf = None, b""  # 읽고 있는 회전된 파일과, 아직 줄이 끝나지 않은 꼬리
+        self.finished = False        # 실행 중 회전에서 이전 파일을 끝까지 읽었다
+        r = self.c.execute("SELECT total, errors, last_ingest_at, last_event_ts FROM ingest_status WHERE path=?", (path,)).fetchone()
         if r:
-            self.total, self.errors = r["total"], r["errors"]
+            self.total, self.errors, self.last_ingest_at, self.last_event_ts = r
 
     # ---- 열기·회전 처리 -------------------------------------------------
     def _open(self):
@@ -64,51 +80,119 @@ class Tail:
         except OSError as e:
             self.state = f"cannot open: {e.strerror}"
             return False
-        st = os.fstat(f.fileno())
-        ck = self.c.execute("SELECT inode, offset, head_hash FROM checkpoints WHERE path=?", (self.path,)).fetchone()
-        self.f, self.inode, self.offset, self.head = f, st.st_ino, 0, head_hash_of(f)
-        if ck:
-            same = (ck["head_hash"] == self.head) if ck["head_hash"] and self.head else (ck["inode"] == st.st_ino)
-            if same and st.st_size >= ck["offset"]:
-                self.offset = ck["offset"]
-            elif ck["offset"] > 0 or ck["head_hash"]:
-                self._drain_rotated(ck)  # 중단된 동안 회전됨 → 이전 파일 잔여분 먼저
-        self.state = "ok"
+        try:
+            st, head = os.fstat(f.fileno()), head_hash_of(f)
+            ck = self.c.execute("SELECT inode, offset, head_hash, updated FROM checkpoints WHERE path=?", (self.path,)).fetchone()
+            offset, missed = 0, []
+            if ck:
+                if same_file(ck, st.st_ino, head) and st.st_size >= ck["offset"]:
+                    offset = ck["offset"]
+                elif ck["offset"] > 0 or ck["head_hash"]:
+                    missed = self._missed_files(ck, st.st_ino, head)  # 중단된 동안 회전됨 → 그 사이의 파일부터
+        except BaseException:
+            f.close()
+            raise
+        self.f, self.inode, self.head, self.offset, self.missed = f, st.st_ino, head, offset, missed
+        self.state, self.finished = "ok", False
         return True
 
-    def _rotated_candidates(self):
-        d = os.path.dirname(self.path)
-        files = glob.glob(os.path.join(d, "*", "*", "*.json")) + glob.glob(os.path.join(d, "*", "*", "*.json.gz"))
-        return sorted(files, key=lambda p: os.path.getmtime(p), reverse=True)[:12]
+    def _rotated_files(self):
+        """날짜 폴더의 회전 파일을 오래된 것부터. 압축하는 동안에는 .json과 쓰다 만 .gz가 함께 있으므로 .json을 고른다."""
+        found = {}
+        for p in glob.glob(os.path.join(os.path.dirname(self.path), "[0-9]*", "*", "*.json*")):
+            m = ROTATED.search(p)
+            if m and m[2] in MONTHS:
+                key = (int(m[1]), MONTHS.index(m[2]), int(m[3]), int(m[4] or 0))
+                if key not in found or not p.endswith(".gz"):
+                    found[key] = p
+        return [found[k] for k in sorted(found)]
 
-    def _drain_rotated(self, ck):
-        for p in self._rotated_candidates():
+    def _missed_files(self, ck, live_inode, live_head):
+        """체크포인트가 가리키는 파일의 남은 부분과 그 뒤의 파일들. 오늘 파일은 날짜 폴더에도 하드링크로 있으므로 뺀다."""
+        files, start, unreadable = [], None, []
+        for p in map(self._present, self._rotated_files()):
             try:
-                opener = gzip.open if p.endswith(".gz") else open
-                with opener(p, "rb") as f:
-                    if (ck["head_hash"] and head_hash_of(f) == ck["head_hash"]) or (
-                            not p.endswith(".gz") and os.stat(p).st_ino == ck["inode"]):
-                        f.seek(ck["offset"])
-                        off, tail = ck["offset"], b""
-                        while True:  # 줄이 청크 경계에 걸릴 수 있으므로 꼬리를 이어 붙인다
-                            more = f.read(self.max_read)
-                            new = self._ingest_chunk(tail + more, off, ck["head_hash"], final=not more, save_ck=False)
-                            tail, off = (tail + more)[new - off:], new
-                            if not more:
-                                break
-                        log.info("drained rotated %s from offset %d to %d", p, ck["offset"], off)
-                        return
-            except OSError as e:
+                st = os.stat(p)
+                if st.st_ino == live_inode:
+                    continue
+                if start is None:
+                    with self._opener(p) as f:
+                        head = head_hash_of(f)
+                    if live_head and head == live_head:
+                        continue
+                    if same_file(ck, st.st_ino, head):
+                        files, start = [], ck["offset"]   # 이보다 오래된 파일은 이미 읽었다
+                files.append((p, st.st_mtime))
+            except UNREADABLE as e:
                 log.warning("rotated candidate %s: %s", p, e)
-        self._error(ck["offset"], "rotated file not found; events after checkpoint may be lost", "")
-        self._commit_status()
+                unreadable.append(os.path.basename(p))
+                if start is not None:
+                    files.append((p, 0))  # 그 뒤의 파일이면 읽을 차례에 오류로 남는다
+        if start is None:
+            if not self.finished:
+                self._error(ck["offset"], "rotated file not found; events after checkpoint may be lost"
+                            + (f" (unreadable: {', '.join(unreadable[-3:])})" if unreadable else ""), "")
+            return [(p, 0) for p, mtime in files if mtime * 1000 > (ck["updated"] or 0)]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
+        return [(p, start if i == 0 else 0) for i, (p, _) in enumerate(files)]
+
+    @staticmethod
+    def _present(p):
+        """목록을 만든 뒤 Wazuh가 압축했으면 .json 대신 .gz(다 쓴 뒤에 .json을 지운다)."""
+        return p if p.endswith(".gz") or os.path.exists(p) or not os.path.exists(p + ".gz") else p + ".gz"
+
+    @staticmethod
+    def _opener(p):
+        return gzip.open(p, "rb") if p.endswith(".gz") else open(p, "rb")
+
+    def _poll_missed(self):
+        """회전된 파일을 한 주기 분량만 읽는다. 며칠 치가 밀려 있어도 다른 로그와 상태 기록이 멈추지 않는다."""
+        path, offset = self.missed[0]
+        if self.old is None:
+            path = self._present(path)
+        before, end, bad = self.total, False, None
+        try:
+            if self.old is None:
+                f = self._opener(path)
+                try:
+                    self.old_id = (os.fstat(f.fileno()).st_ino, head_hash_of(f))
+                    f.seek(offset)
+                except BaseException:
+                    f.close()
+                    raise
+                self.old, self.old_buf = f, b""
+            while len(self.old_buf) < self.max_read or b"\n" not in self.old_buf:
+                more = self.old.read(min(READ_STEP, self.max_read))
+                if not more:
+                    end = True
+                    break
+                self.old_buf += more
+        except UNREADABLE as e:
+            end, bad = True, e
+        if self.old_buf:
+            new = self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0])
+            self.old_buf = self.old_buf[new - offset:]
+            offset = new
+            self.missed[0] = (path, offset)
+        if bad:
+            self._error(offset, f"rotated file unreadable, rest skipped: {os.path.basename(path)}: {type(bad).__name__}: {bad}"[:300], "")
+        if end:
+            log.info("read rotated %s up to offset %d", path, offset)
+            if self.old:
+                self.old.close()
+            self.old, self.old_buf = None, b""
+            self.missed.pop(0)   # 체크포인트는 다 읽은 이 파일에 둔다: 새 파일의 첫 줄을 읽기 전에 꺼진 채 하루가 지나도 다음 날부터 이어 읽는다
+        return self.total - before
+
+    def _save_checkpoint(self, inode, offset, head):
+        self.c.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)", (self.path, inode, offset, head, db.now_ms()))
 
     # ---- 읽기·반입 -------------------------------------------------------
     def poll(self):
         """한 주기 처리. 반환: 반입한 줄 수."""
         if not self.f and not self._open():
-            self._commit_status()
             return 0
+        if self.missed:
+            return self._poll_missed()
         want = self.max_read
         while True:
             self.f.seek(self.offset)
@@ -143,13 +227,10 @@ class Tail:
             self.offset = self._ingest_chunk(self.f.read(), self.offset, self.head, final=True)
         log.info("rotation detected on %s (inode %s), reopening", self.path, self.inode)
         self.f.close()
-        self.f = None
-        self.c.execute("BEGIN IMMEDIATE")
-        self.c.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)", (self.path, 0, 0, None, db.now_ms()))
-        self.c.execute("COMMIT")
+        self.f, self.finished = None, True  # 체크포인트는 다 읽은 이전 파일을 가리킨다: 다시 열 때 그 뒤로 지나간 파일이 있으면 그것부터 읽는다
 
-    def _ingest_chunk(self, data, base, file_id, final=False, save_ck=True):
-        """data의 완성된 줄을 batch 단위 트랜잭션으로 반입하고 새 offset을 돌려준다."""
+    def _ingest_chunk(self, data, base, file_id, final=False, inode=None):
+        """data의 완성된 줄을 batch 단위 트랜잭션으로 반입하고 새 offset을 돌려준다. inode를 주면 회전된 파일이다(지금 파일의 위치는 그대로)."""
         end = len(data) if final else data.rfind(b"\n") + 1  # 개행 없는 꼬리는 다음 주기에
         pos = 0
         while pos < end:
@@ -163,7 +244,7 @@ class Tail:
                 if raw.strip():
                     try:
                         rows.append(normalize(raw.decode("utf-8", "replace"), self.kind, file_id, base + pos, now, test_ok))
-                    except (ValueError, TypeError, AttributeError) as e:  # 손상 줄: 원문 보존 후 계속
+                    except (ValueError, TypeError, AttributeError, RecursionError) as e:  # 손상 줄: 원문 보존 후 계속
                         errs.append((now, self.path, base + pos, str(e)[:300], raw.decode("utf-8", "replace")[:20000]))
                     n += 1
                 pos = nxt
@@ -177,12 +258,10 @@ class Tail:
                 if rows:
                     self.last_event_ts = rows[-1][2]
                     self.last_ingest_at = now
-                if save_ck:
-                    self.c.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)",
-                                   (self.path, self.inode, base + pos, file_id, now))
+                self._save_checkpoint(inode or self.inode, base + pos, file_id)
                 self._status_row(lag=None)
                 self.c.execute("COMMIT")
-                if save_ck:
+                if inode is None:
                     self.offset = base + pos
             except BaseException:
                 self.total -= inserted
@@ -215,6 +294,8 @@ class Tail:
         if self.f:
             try:
                 lag = max(0, os.fstat(self.f.fileno()).st_size - self.offset)
+                for p, offset in self.missed:  # 압축된 파일은 압축된 크기로 센다(풀어 봐야 아는 값을 지어내지 않는다)
+                    lag += os.path.getsize(p) if p.endswith(".gz") else max(0, os.path.getsize(p) - offset)
             except OSError:
                 pass
         self._status_row(lag, eps)
@@ -228,9 +309,9 @@ def retention(c, soc_db_path, cfg):
         row = s.execute("SELECT value FROM settings WHERE key='retention'").fetchone()
         s.close()
         if row:
-            days.update(json.loads(row[0]))
-    except sqlite3.Error:
-        pass
+            days.update({k: int(v) for k, v in dict(json.loads(row[0])).items() if k in days})
+    except (sqlite3.Error, ValueError, TypeError) as e:
+        log.warning("retention setting ignored, using %s: %s", days, e)
     deleted = 0
     for kind, key in (("event", "event_days"), ("alert", "alert_days")):
         cutoff = db.now_ms() - int(days[key]) * 86400_000
@@ -247,6 +328,10 @@ def retention(c, soc_db_path, cfg):
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
         log.info("retention deleted %d rows (%s)", deleted, days)
     return deleted
+
+
+def status_due(elapsed, idle):
+    return elapsed >= (IDLE_STATUS_SECONDS if idle else STATUS_SECONDS)
 
 
 def run(cfg=None, once=False):
@@ -274,21 +359,33 @@ def run(cfg=None, once=False):
             counts[i] += got
             n += got
         now = time.monotonic()
-        if now - last_status >= 2:
-            for i, t in enumerate(tails):
-                t._commit_status(eps=round(counts[i] / (now - last_status), 1))
-            counts = [0] * len(tails)
-            last_status = now
-        if now - last_ret >= 600:
-            retention(c, cfg["soc_db"], cfg)
-            last_ret = now
+        try:
+            if status_due(now - last_status, idle=not any(counts)):
+                c.execute("BEGIN IMMEDIATE")  # 두 줄을 한 번에 기록
+                try:
+                    for i, t in enumerate(tails):
+                        t._commit_status(eps=round(counts[i] / (now - last_status), 1))
+                    c.execute("COMMIT")
+                except BaseException:
+                    c.execute("ROLLBACK")
+                    raise
+                counts = [0] * len(tails)
+                last_status = now
+            if now - last_ret >= 600:
+                last_ret = now
+                retention(c, cfg["soc_db"], cfg)
+        except sqlite3.OperationalError as e:  # 잠금·디스크 가득 참: 반입기를 죽이지 않고 다음 주기에 다시
+            log.error("housekeeping: %s", e)
         if once:
             if n == 0:
                 break
         elif n == 0:
             time.sleep(icfg["poll_seconds"])
-    for t in tails:
-        t._commit_status(eps=0)
+    try:
+        for t in tails:
+            t._commit_status(eps=0)
+    except sqlite3.OperationalError as e:
+        log.error("final status: %s", e)
     c.close()
 
 

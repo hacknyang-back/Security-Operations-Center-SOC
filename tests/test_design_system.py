@@ -42,3 +42,59 @@ def test_chart_axis_helpers():
     comma = lambda n: f"{n:,}" if isinstance(n, (int, float)) else n
     assert [nice(n) for n in (0, 1, 9, 37, 100, 101, 1234, 9999)] == [2, 2, 10, 40, 100, 200, 2000, 10000]
     assert comma(1234567) == "1,234,567" and comma("-") == "-"
+
+
+# ---- 선택형 디자인 Ember --------------------------------------------------------
+def _tokens(text, selector):
+    """선택자 블록에서 --이름:#색 을 읽는다."""
+    out = {}
+    for body in re.findall(re.escape(selector) + r"\s*\{(.*?)\}", re.sub(r"/\*.*?\*/", "", text, flags=re.S), re.S):
+        out.update(re.findall(r"(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b", body))
+    return out
+
+
+def _contrast(a, b):
+    def lum(h):
+        v = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b_ = (x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in v)
+        return .2126 * r + .7152 * g + .0722 * b_
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + .05) / (lo + .05)
+
+
+def test_ember_only_adds_and_keeps_text_readable():
+    static = ROOT / "web" / "static"
+    ember = (static / "brand" / "ember.css").read_text(encoding="utf-8")
+    code = re.sub(r"/\*.*?\*/", "", ember, flags=re.S)
+    # Classic에 영향을 주지 않는다: 모든 선택자가 [data-design="ember"] 안에 있다
+    for sel in re.findall(r"([^{}]+)\{[^{}]*\}", code):
+        flat = sel
+        while re.search(r"\([^()]*\)", flat):                 # 괄호 안의 쉼표(:is(a,b))는 선택자를 나누지 않는다
+            flat = re.sub(r"\([^()]*\)", "", flat)
+        for one in flat.split(","):
+            assert one.strip().startswith('[data-design="ember"]'), one
+    # 상태·위험도·브랜드 색의 뜻은 디자인이 바꾸지 않는다
+    assert not re.findall(r"--(?:hn-(?:ok|warn|err|info|perm|brand)|sev)[\w-]*\s*:", code)
+    base, brand = ((static / p).read_text(encoding="utf-8") for p in ("hn/css/hn-tokens.css", "brand/sentinel.css"))
+    for theme, sel in (("light", ':root, [data-theme="light"]'), ("dark", '[data-theme="dark"]')):
+        t = {**_tokens(base, sel), **_tokens(brand, sel), **_tokens(ember, f'[data-design="ember"][data-theme="{theme}"]')}
+        low = []
+        for ground in ("page", "bar", "panel", "head", "surface", "hover", "select"):
+            for text in ("text", "text-2", "text-3", "brand-text", "ok", "warn", "err", "info"):
+                r = _contrast(t[f"--hn-{text}"], t[f"--hn-bg-{ground}"])
+                # 상태 낱말은 패널·표 면(panel, surface)과 자기 색 바탕 위에 놓인다
+                if r < 4.5 and not (text in ("ok", "warn", "err", "info", "brand-text") and ground not in ("panel", "surface")):
+                    low.append((theme, text, ground, round(r, 2)))
+        for fg, bg in (("--rail-text", "--rail"), ("--rail-on", "--rail-2"), ("--rail-pink", "--rail"), ("--rail-pink", "--rail-2")):
+            if _contrast(t[fg], t[bg]) < 4.5:
+                low.append((theme, fg, bg))
+        assert not low, low
+
+
+def test_ember_recolours_every_text_in_the_dark_rail():
+    """레일은 라이트 테마에서도 어둡다. 자식 규칙이 제 색을 따로 정한 글자(제품 이름, 역할)가 남으면 어두운 바탕에 어두운 글자가 된다."""
+    static = ROOT / "web" / "static"
+    ember = re.sub(r"/\*.*?\*/", "", (static / "brand" / "ember.css").read_text(encoding="utf-8"), flags=re.S)
+    light = [sel for body in re.findall(r"([^{}]+)\{[^{}]*color:var\(--rail-(?:text|on|pink)\)[^{}]*\}", ember) for sel in body.split(",")]
+    for part in (".hn-wordmark span", ".hn-wordmark small", ".hn-wordmark b", ".who .role", ".who-id a", ".hn-nav summary", ".hn-nav-label"):
+        assert any(s.strip().endswith(part) for s in light), part

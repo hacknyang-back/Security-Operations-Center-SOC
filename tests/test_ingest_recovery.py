@@ -1,0 +1,306 @@
+"""반입 복구 시험: 여러 날 중단, 회전 중 오류, 손상된 압축 파일, 반입기를 멈추게 하는 줄. Fixture는 코드 검증용이다."""
+import gzip
+import json
+import os
+import sqlite3
+
+import pytest
+
+from soc import db, ingest
+from soc.ingest import Tail
+
+from .test_ingest import ICFG, alert, count, env  # noqa: F401
+
+
+def uids(c):
+    return [r[0] for r in c.execute("SELECT uid FROM events ORDER BY ts, id")]
+
+
+def drain(t, n=60):
+    for _ in range(n):
+        t.poll()
+
+
+def rotate(path, day, gz=False, month="Dec", year="2026"):
+    """Wazuh의 일일 회전: 날짜 폴더의 파일로 옮기고(실제로는 하드링크) 하루 지난 것은 gzip으로 압축한다."""
+    d = os.path.join(os.path.dirname(path), year, month)
+    os.makedirs(d, exist_ok=True)
+    dst = os.path.join(d, f"ossec-alerts-{day}.json")
+    os.rename(path, dst)
+    if gz:
+        with open(dst, "rb") as s, gzip.open(dst + ".gz", "wb") as g:
+            g.write(s.read())
+        os.remove(dst)
+    return dst + (".gz" if gz else "")
+
+
+def write(path, *ids):
+    with open(path, "a") as f:
+        f.write("".join(alert(i) for i in ids))
+
+
+def test_outage_over_several_days_reads_every_rotated_file(env):
+    """반입기가 며칠 멈춰 있었다: 체크포인트가 가리키는 날뿐 아니라 그 뒤로 통째로 지나간 날도 읽는다."""
+    c, path, _ = env
+    write(path, 1, 2)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    write(path, 3)
+    rotate(path, "30", gz=True, month="Nov")
+    write(path, 4, 5)
+    rotate(path, "01", gz=True)
+    write(path, 6)
+    rotate(path, "02")
+    write(path, 7)
+    drain(Tail(c, path, "alert", ICFG))
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 8)]
+    assert c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+def test_live_file_hardlinked_into_the_date_folder_is_not_read_twice(env):
+    """Wazuh는 오늘 파일을 날짜 폴더에도 하드링크로 둔다. archives 방식 uid(위치 포함)에서도 중복이 없어야 한다."""
+    c, path, _ = env
+    write(path, 1)
+    drain(Tail(c, path, "event", ICFG), 3)
+    rotate(path, "10")
+    write(path, 2, 3)
+    os.link(path, os.path.join(os.path.dirname(path), "2026", "Dec", "ossec-alerts-11.json"))
+    drain(Tail(c, path, "event", ICFG))
+    assert count(c) == 3
+
+
+def test_drain_interrupted_by_a_locked_database_is_retried(env, monkeypatch):
+    """회전된 파일을 읽는 도중 DB 잠금 오류가 나면 다음 주기에 이어서 읽는다(나머지를 버리고 새 파일로 넘어가지 않는다)."""
+    c, path, _ = env
+    write(path, 1)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    write(path, *range(2, 12))
+    rotate(path, "10")
+    write(path, 12)
+    t = Tail(c, path, "alert", ICFG)
+    calls = []
+
+    class Flaky:
+        def __getattr__(self, k):
+            return getattr(c, k)
+
+        def executemany(self, sql, rows):
+            calls.append(1)
+            if len(calls) == 2:
+                raise sqlite3.OperationalError("database is locked")
+            return c.executemany(sql, rows)
+    t.c = Flaky()
+    for _ in range(30):
+        try:
+            t.poll()
+        except sqlite3.OperationalError:
+            pass
+    assert len(calls) > 2 and count(c) == 12
+
+
+@pytest.mark.parametrize("damage", ["truncated", "garbage"])
+def test_damaged_archive_is_recorded_and_ingest_goes_on(env, damage):
+    c, path, _ = env
+    write(path, 1)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    write(path, *range(2, 40))
+    gz = rotate(path, "10", gz=True)
+    blob = open(gz, "rb").read()
+    with open(gz, "wb") as f:
+        f.write(blob[:len(blob) // 2] if damage == "truncated" else blob[:-40] + b"\xff" * 40)
+    write(path, 50)
+    drain(Tail(c, path, "alert", ICFG))
+    assert "a:1765346828.50" in uids(c)                                        # 새 파일은 계속 읽는다
+    err = c.execute("SELECT error FROM ingest_errors").fetchall()
+    assert len(err) == 1 and "ossec-alerts-10.json.gz" in err[0][0]            # 무엇을 못 읽었는지 남는다
+
+
+def test_half_written_gz_next_to_the_plain_file_is_ignored(env):
+    """wazuh-monitord가 압축하는 동안에는 .json과 쓰다 만 .json.gz가 함께 있다. 온전한 쪽을 읽는다."""
+    c, path, _ = env
+    write(path, 1)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    write(path, 2, 3)
+    plain = rotate(path, "10")
+    with gzip.open(plain + ".gz", "wb") as g:
+        g.write(open(plain, "rb").read())
+    blob = open(plain + ".gz", "rb").read()
+    open(plain + ".gz", "wb").write(blob[:len(blob) // 2])
+    write(path, 4)
+    drain(Tail(c, path, "alert", ICFG))
+    assert count(c) == 4 and c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+def test_missing_checkpoint_file_is_reported_but_later_days_are_still_read(env):
+    c, path, _ = env
+    write(path, 1)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    c.execute("UPDATE checkpoints SET updated=updated-3600000")
+    os.remove(rotate(path, "09"))                                              # 체크포인트가 가리키던 날의 파일이 없어짐
+    write(path, 2)
+    rotate(path, "10")
+    write(path, 3)
+    drain(Tail(c, path, "alert", ICFG))
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)]
+    assert "not found" in c.execute("SELECT error FROM ingest_errors").fetchone()[0]
+
+
+POISON = {
+    "surrogate": alert(1, location="x\ud800"),
+    "object_location": alert(1, location={"a": 1}),
+    "object_description": alert(1, rule={"id": "1", "level": 3, "description": {"a": [1]}}),
+    "huge_level": alert(1, rule={"id": "1", "level": 10 ** 30, "description": "d"}),
+    "deep_nesting": alert(1)[:-2] + ',"deep":' + '{"a":' * 5000 + "1" + "}" * 5000 + "}\n",
+    "mixed_groups": alert(1, rule={"id": "1", "level": 3, "description": "d", "groups": ["a", 1]}),
+}
+
+
+@pytest.mark.parametrize("name", POISON)
+def test_one_odd_line_does_not_stop_ingestion(env, name):
+    """로그 내용은 바깥에서 정한다. 어떤 한 줄도 반입을 멈추게 하면 안 된다: 저장하거나, 오류로 남기고 다음 줄로 간다."""
+    c, path, _ = env
+    with open(path, "w") as f:
+        f.write(POISON[name] + alert(2))
+    drain(Tail(c, path, "alert", ICFG), 4)
+    assert "a:1765346828.2" in uids(c)
+    assert count(c) + c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 2
+
+
+def test_restart_keeps_last_ingest_and_event_time(env):
+    """재시작 직후 상태 화면의 마지막 반입·마지막 이벤트 시각이 비지 않는다."""
+    c, path, _ = env
+    write(path, 1)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    q = "SELECT last_ingest_at, last_event_ts FROM ingest_status"
+    before = c.execute(q).fetchone()[:]
+    t = Tail(c, path, "alert", ICFG)
+    t.poll()
+    t._commit_status()
+    assert before[0] and c.execute(q).fetchone()[:] == before
+
+
+def test_rotation_of_a_file_read_to_the_end_is_not_reported_as_loss(env):
+    """실행 중 회전에서 이전 파일을 끝까지 읽었으면, 그 파일이 바로 치워져도 '유실 가능' 오류를 남기지 않는다."""
+    c, path, _ = env
+    write(path, 1, 2)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 3)
+    os.remove(rotate(path, "10"))
+    write(path, 3)
+    drain(t, 6)
+    assert count(c) == 3 and c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+def test_days_that_passed_while_the_process_was_stalled_are_read(env):
+    """프로세스는 살아 있었지만 DB 잠금 등으로 하루 넘게 진전이 없었다: 다시 움직이면 중간 날짜도 읽는다."""
+    c, path, _ = env
+    write(path, 1)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 3)
+    write(path, 2)
+    rotate(path, "10")
+    write(path, 3, 4)
+    rotate(path, "11", gz=True)
+    write(path, 5)
+    drain(t)
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 6)]
+
+
+def test_restart_in_the_middle_of_catching_up_continues_without_duplicates(env):
+    c, path, _ = env
+    write(path, 0)
+    drain(Tail(c, path, "event", ICFG), 3)
+    write(path, *range(1, 40))
+    rotate(path, "10", gz=True)
+    write(path, *range(40, 80))
+    rotate(path, "11", gz=True)
+    write(path, 80)
+    small = {"batch_lines": 3, "max_read_bytes": 700}
+    for _ in range(80):                      # 두 주기마다 프로세스가 죽었다 다시 뜬다
+        drain(Tail(c, path, "event", small), 2)
+    assert count(c) == 81 and c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+def test_retention_survives_a_broken_setting(tmp_path):
+    ev = db.init_events(str(tmp_path / "events.db"))
+    s = db.open_soc(str(tmp_path / "soc.db"), str(tmp_path / "events.db"))
+    for bad in ("not json", '{"event_days": "x"}', "[]"):
+        s.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('retention', ?)", (bad,))
+        assert ingest.retention(ev, str(tmp_path / "soc.db"), {"retention": {"event_days": 7, "alert_days": 30}}) == 0
+
+
+def test_lag_includes_rotated_files_still_waiting(env):
+    """따라잡는 동안 '밀린 양 0'으로 보이면 안 된다."""
+    c, path, _ = env
+    write(path, 0)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    write(path, *range(1, 60))
+    size = os.path.getsize(rotate(path, "10"))
+    write(path, 60)
+    t = Tail(c, path, "alert", {"batch_lines": 3, "max_read_bytes": 700})
+    t.poll()
+    t.poll()
+    t._commit_status()
+    lag = c.execute("SELECT lag_bytes FROM ingest_status").fetchone()[0]
+    assert size * 0.5 < lag <= size + os.path.getsize(path)
+    drain(t, 100)
+    t._commit_status()
+    assert c.execute("SELECT lag_bytes FROM ingest_status").fetchone()[0] == 0
+
+
+def test_status_is_written_less_often_when_nothing_arrives():
+    """조용할 때는 상태를 뜸하게 쓴다. 다만 화면이 '지연'으로 보는 15초보다는 넉넉히 자주 쓴다."""
+    assert ingest.status_due(2.1, idle=False) and not ingest.status_due(2.1, idle=True)
+    assert ingest.status_due(6.1, idle=True) and ingest.IDLE_STATUS_SECONDS * 2 < 15
+
+
+# ---- 독립 검토가 찾은 것 -------------------------------------------------------
+def compress(p):
+    with open(p, "rb") as s, gzip.open(p + ".gz", "wb") as g:
+        g.write(s.read())
+    os.remove(p)
+
+
+@pytest.mark.parametrize("day", [0, 1])
+def test_file_compressed_while_catching_up_is_still_read(env, day):
+    """밀린 날을 읽는 사이 Wazuh가 다음 차례의 파일을 압축해 .json이 사라진다. 그 하루를 통째로 잃으면 안 된다."""
+    c, path, _ = env
+    write(path, 0)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    write(path, 1, 2, 3)
+    days = [rotate(path, "10")]
+    write(path, 4, 5, 6)
+    days.append(rotate(path, "11"))
+    write(path, 7)
+    t = Tail(c, path, "alert", ICFG)
+    t._open()                                  # 읽을 목록은 이미 정해졌다
+    compress(days[day])
+    drain(t)
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(8)]
+    assert c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_day_that_passes_after_an_empty_new_file_is_not_lost(env, running):
+    """회전 직후 새 파일이 아직 빈 채로 반입기가 꺼지고, 그대로 하루가 지나갔다."""
+    c, path, _ = env
+    write(path, 0)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 3)
+    write(path, 1)
+    rotate(path, "10")
+    open(path, "w").close()
+    drain(t if running else Tail(c, path, "alert", ICFG), 6)
+    write(path, 2, 3)
+    rotate(path, "11")
+    write(path, 4)
+    drain(Tail(c, path, "alert", ICFG), 20)
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(5)]
+    assert c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+def test_number_too_big_for_the_database_does_not_stop_ingestion(env):
+    c, path, _ = env
+    with open(path, "a") as f:
+        f.write(alert(1, location=10 ** 30) + alert(2))
+    drain(Tail(c, path, "alert", ICFG), 3)
+    assert count(c) == 2

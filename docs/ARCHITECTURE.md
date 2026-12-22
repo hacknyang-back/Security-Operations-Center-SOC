@@ -58,11 +58,13 @@
 - **배치와 체크포인트**: 완성된 줄을 `batch_lines`(기본 1000)줄씩 한 트랜잭션으로 넣는다. 같은 트랜잭션에 `checkpoints`(path, inode, offset, 첫 줄 해시)와 `ingest_status`, 손상 줄의 `ingest_errors`가 함께 들어간다. 그래서 강제 종료 뒤에는 마지막 커밋 지점부터 다시 읽는다.
 - **부분 줄**: 개행으로 끝나지 않은 꼬리는 반입하지 않고 다음 주기에 다시 읽는다.
 - **파일 정체성**: 첫 줄의 sha256 앞 16자(`head_hash_of`). 이름이 바뀌거나 gzip으로 압축돼도 같다. 첫 줄이 아직 없으면 inode로 비교한다.
-- **회전(실행 중)**: 진전이 없을 때(읽을 것이 없거나 개행 없는 꼬리만 남았을 때) `_check_rotation`이 경로의 inode를 확인한다. inode가 바뀌었으면 열어 둔 fd의 잔여분을 끝까지 넣고 새 파일을 offset 0부터 연다. 같은 inode가 줄어들었으면(copytruncate) 오류를 기록하고 0부터 다시 읽는다.
-- **회전(중단 중)**: 재시작 때 체크포인트와 현재 파일이 다르면 `_drain_rotated`가 로그 디렉터리의 `*/*/*.json`, `*/*/*.json.gz` 가운데 최근 12개에서 첫 줄 해시(또는 inode)가 같은 파일을 찾아 체크포인트 offset부터 넣는다. 찾지 못하면 `ingest_errors`에 "rotated file not found"를 남기고 새 파일로 넘어간다.
+- **회전(실행 중)**: 진전이 없을 때(읽을 것이 없거나 개행 없는 꼬리만 남았을 때) `_check_rotation`이 경로의 inode를 확인한다. inode가 바뀌었으면 열어 둔 fd의 잔여분을 끝까지 넣고 다시 연다. 체크포인트는 새 파일의 첫 줄을 넣을 때까지 다 읽은 이전 파일을 가리킨다(그 사이에 하루가 지나가도 아래 절차로 이어 읽는다). 같은 inode가 줄어들었으면(copytruncate) 오류를 기록하고 0부터 다시 읽는다.
+- **회전(중단 중)**: 다시 열 때 체크포인트와 현재 파일이 다르면 `_missed_files`가 날짜 폴더(`<연도>/<월>/ossec-*-<일>[-<번호>].json[.gz]`)를 날짜 순서로 보고, 첫 줄 해시가 같은 파일의 남은 부분과 **그 뒤의 모든 날**을 목록으로 만든다. `_poll_missed`가 한 주기에 정해진 양만 읽고, 다 읽으면 현재 파일의 처음으로 넘어간다. 읽는 위치도 같은 트랜잭션으로 체크포인트에 남으므로 도중에 꺼져도 이어 읽는다. 읽는 사이 압축된 파일은 `.gz`로 바꿔 연다. 체크포인트의 파일을 찾지 못하면 `ingest_errors`에 "rotated file not found"를 남기고 체크포인트 뒤에 쓰인 파일은 읽는다. 손상된 압축 파일은 읽히는 데까지 넣고 오류를 남긴다.
+- **읽을 수 없는 줄**: 형이 뜻밖이거나(객체, 깨진 글자, 64비트를 넘는 정수) 중첩이 너무 깊은 줄에도 반입기는 멈추지 않는다. 넣을 수 있으면 글자로 바꿔 넣고, 아니면 원문과 함께 `ingest_errors`에 남긴다.
+- **DB 잠김·디스크 부족**: 그 주기를 되돌리고 다음 주기에 다시 한다. 프로세스는 끝나지 않는다.
 - **중복 방지**: `events.uid`가 UNIQUE이고 `INSERT OR IGNORE`로 넣는다. uid 형식은 `docs/DATA_MODEL.md` 참고.
 - **역압**: 파일당 한 주기에 `max_read_bytes`(기본 8 MiB)만 읽는다. 메모리에 올리는 양은 이 한 덩어리가 상한이다(그보다 긴 한 줄은 줄 끝까지만 늘려 읽는다). 남은 양은 `ingest_status.lag_bytes`로 드러난다.
-- **상태 노출**: 2초마다 `ingest_status`에 state, EPS, 지연 바이트, 누적 건수·오류 수를 쓴다. 웹은 15초 넘게 갱신이 없으면 `down`, `lag_bytes`가 1,000,000을 넘거나 state가 `ok`가 아니면 `warn`으로 표시한다(`soc/webcore.py` `topbar_health`).
+- **상태 노출**: 2초마다(들어오는 것이 없으면 6초마다) `ingest_status`에 state, EPS, 지연 바이트, 누적 건수·오류 수를 쓴다. 웹은 15초 넘게 갱신이 없으면 `down`, `lag_bytes`가 1,000,000을 넘거나 state가 `ok`가 아니면 `warn`으로 표시한다(`soc/webcore.py` `topbar_health`).
 - **보존 삭제**: 10분마다 같은 루프에서 실행한다. 자세한 동작은 `docs/DATA_MODEL.md`의 보존 절.
 - **부하 시험 표식**: `data_dir/loadtest.until`이 유효한 동안에만 `HNSOC-LOADTEST`가 들어 있는 줄을 `test=1`로 저장한다(`docs/DECISIONS.md` 14번).
 
@@ -76,10 +78,12 @@ uvicorn 단일 워커(`workers=1`)로 뜬다. 요청 처리 스레드는 8개로
 
 | 백그라운드 | 주기·동시성 | 하는 일 |
 |---|---|---|
-| `wazuh-poll` | 15초 | `/manager/status`, `/manager/info`, `/agents`를 조회해 메모리에 둔다. 필수 데몬(analysisd, remoted, db, execd) 중 하나라도 running이 아니면 `warn`, 조회 실패면 `down` |
-| `correlate` | 5초(한 번에 2000건을 다 채우면 1초) | `settings.corr_cursor` 뒤의 새 경보를 id 순으로 읽어 억제 규칙 적용 → 상관 규칙 4종 평가 → 사건 생성·증거 추가. 새 사건이면 SOAR·AI의 `on_incident_created`를 부른다 |
-| `soar` 풀 | 워커 2 | 플레이북 실행(`docs/PLAYBOOKS.md`). 시작 시 진행 중이던 실행을 `interrupted`로 바꾼다 |
+| `wazuh-poll` | 15초 | `/manager/status`, `/agents`를 조회해 메모리에 둔다(`/manager/info`는 처음과 끊겼다 돌아왔을 때만). 필수 데몬(analysisd, remoted, db, execd) 중 하나라도 running이 아니면 `warn`, 조회 실패면 `down`이고 에이전트 상태는 `unknown`(확인 불가)으로 바뀐다 |
+| `correlate` | 5초(한 번에 2000건을 다 채우면 1초) | `settings.corr_cursor` 뒤의 새 경보를 id 순으로 읽어 억제 규칙 적용 → 상관 규칙 4종 평가 → 사건 생성·증거 추가. 이미 있던 사건의 위험 점수는 묶음 끝에 한 번 계산한다. 새 사건이면 SOAR·AI의 `on_incident_created`를 부른다 |
+| `soar` 풀 | 워커 최대 8(필요할 때만 생김) | 플레이북 실행(`docs/PLAYBOOKS.md`). 시작 시 진행 중이던 실행을 `interrupted`로 바꾼다 |
 | `ai` 풀 | 워커 1 | 사건 증거를 마스킹해 Provider에 보내고 구조화 응답의 증거 ID를 검증한다. 시작 시 `running`이던 분석을 `failed`로 바꾼다 |
+
+커서가 `events.db`의 마지막 번호보다 앞서 있으면(DB를 복구했거나 새로 만들었을 때) `settings.corr_seen_ts` 뒤의 첫 경보부터 다시 시작하고 감사 기록 `correlation.cursor_reset`을 남긴다. 경보 하나를 처리하지 못해도 그 뒤의 경보는 이어서 처리한다.
 
 상관분석은 Wazuh의 탐지를 바꾸지 않는다. 억제된 경보도 `events.db`에 그대로 남고, `soc.db`의 `alert_state.suppressed_by`에만 표시된다. 로그인 실패 카운터는 프로세스 메모리에 있다. 단일 워커를 전제로 한 구현이다(`soc/auth.py`의 `shortcut:` 주석).
 

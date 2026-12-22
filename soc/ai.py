@@ -88,7 +88,7 @@ def build_context(c, incident_id, max_events=50):
         j = json.loads(e["snapshot"])
         rule = j.get("rule") or {}
         item = {"id": f"E{e['id']}", "kind": e["kind"], "time": j.get("timestamp"),
-                "agent": (j.get("agent") or {}).get("name"), "rule_id": rule.get("id"), "level": rule.get("level"),
+                "agent": fields(j)["agent_name"], "rule_id": rule.get("id"), "level": rule.get("level"),
                 "rule": rule.get("description"), "groups": rule.get("groups"),
                 "mitre": (rule.get("mitre") or {}).get("id"), "data": j.get("data"), "location": j.get("location"),
                 "log": (fields(j)["message"] or "")[:1500]}
@@ -97,13 +97,16 @@ def build_context(c, incident_id, max_events=50):
         # 로그가 </untrusted_log_data>를 흉내 내 블록을 빠져나가지 못하게 꺾쇠를 JSON 이스케이프한다
         lines.append(json.dumps(item, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e"))
         ids.append(f"E{e['id']}")
+    total = c.execute("SELECT count(*) FROM evidence WHERE incident_id=?", (incident_id,)).fetchone()[0]
     title, n = mask(inc["title"])
     masked += n
     prompt = (
         f"사건 #{inc['id']}: {title}\n"
         f"출처: {inc['source']}" + (f" (상관 규칙 {inc['corr_rule']})" if inc["corr_rule"] else "") + "\n"
         f"현재 상태: {inc['status']}, 위험 점수: {inc['risk_score']}\n"
-        f"증거 {len(ids)}건 (최대 {max_events}건, 시간순). 각 줄은 JSON 한 건이며 id가 증거 ID입니다.\n\n"
+        f"증거 {len(ids)}건 (최대 {max_events}건, 시간순)."
+        + (f" 이 사건의 증거는 전체 {total}건이며 여기에는 경보를 우선해 최근 {len(ids)}건만 실었습니다. 전체 횟수·기간을 이 목록만으로 단정하지 마십시오."
+           if total > len(ids) else "") + f" 각 줄은 JSON 한 건이며 id가 증거 ID입니다.\n\n"
         "<untrusted_log_data>\n" + "\n".join(lines) + "\n</untrusted_log_data>\n\n"
         "위 증거만으로 이 사건을 분석하여 지정된 JSON 스키마로 답하십시오.")
     return prompt, ids, masked
@@ -173,6 +176,8 @@ def _anthropic_api(system, prompt, s):
         raise AIError("모델이 요청을 거절했습니다(refusal).")
     if r.stop_reason == "max_tokens":
         raise AIError("응답이 max_tokens에서 잘렸습니다.")
+    if r.stop_reason == "schema_enforcement_failed":
+        raise AIError("응답이 지정한 형식을 끝내 맞추지 못했습니다(schema_enforcement_failed).")
     text = next((b.text for b in r.content if b.type == "text"), None)
     return json.loads(text), {"model": r.model, "tokens_in": r.usage.input_tokens, "tokens_out": r.usage.output_tokens}
 
@@ -209,10 +214,17 @@ def validate(data, sent_ids):
     """스키마 형태 + 근거 ID 범위 검증. 반환: (정리된 결과, 범위 밖/없는 ID 목록)."""
     if not isinstance(data, dict) or any(k not in data for k in SCHEMA["required"]):
         raise AIError("응답이 지정된 JSON 스키마와 다릅니다.")
-    if data["verdict"] not in VERDICTS or not isinstance(data["findings"], list):
+    texts = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
+    items = lambda v, *keys: isinstance(v, list) and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in keys) for x in v)
+    if data["verdict"] not in VERDICTS or not isinstance(data["summary"], str) or not items(data["findings"], "statement") \
+            or not items(data["suggested_actions"], "action", "reason") or not texts(data["missing_info"]) or not texts(data["evidence_ids"]) \
+            or not all(texts(f.get("evidence_ids") or []) for f in data["findings"]):
         raise AIError("응답 값이 스키마의 허용 범위를 벗어났습니다.")
     try:
-        data["confidence"] = max(0.0, min(1.0, float(data["confidence"])))
+        conf = float(data["confidence"])
+        if conf != conf:  # NaN
+            raise ValueError
+        data["confidence"] = max(0.0, min(1.0, conf))
     except (TypeError, ValueError):
         raise AIError("confidence가 숫자가 아닙니다.")
     sent, bad = set(sent_ids), []

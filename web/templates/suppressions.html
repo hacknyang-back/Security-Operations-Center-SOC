@@ -3,7 +3,7 @@
 {% block main %}
 <h1>{{ _('경보 튜닝·억제') }}</h1>
 {{ m.chain([('events.db', _('억제돼도 경보는 그대로 저장')), ('soc.db suppressions', _('조건 · 사유 · 승인자 · 만료')), (_('상관분석'), _('억제된 경보는 사건 근거에서 제외'))],
-   _('억제는 Wazuh의 탐지를 끄지 않습니다. 조건에 맞는 경보를 경보 센터 기본 보기와 사건 근거에서 빼는 것이며, 억제된 경보는 언제든 조회할 수 있습니다. 모든 억제에는 사유·승인자·만료일이 있습니다.')) }}
+   _('억제는 Wazuh의 탐지를 끄지 않습니다. 승인한 뒤에 들어오는 경보 가운데 조건에 맞는 것을 경보 센터 기본 보기와 사건 근거에서 뺍니다. 이미 들어온 경보는 그대로이고, 한 번 억제된 경보는 억제가 끝나도 억제된 상태로 남으며 언제든 조회할 수 있습니다. 모든 억제에는 사유·승인자·만료일이 있습니다.')) }}
 {% if rows %}<table class="grid"><thead><tr><th>{{ _('이름') }}</th><th>{{ _('조건') }}</th><th>{{ _('사유') }}</th><th>{{ _('만든 사람 / 승인자') }}</th><th>{{ _('만료') }}</th><th class="r">{{ _('적용 횟수') }}</th><th>{{ _('상태') }}</th><th></th></tr></thead>
 {% for s in rows %}{% set live = s.enabled and s.approved_by and s.expires > now %}<tr><td><b data-raw>{{ s.name }}</b></td>
 <td>{% for k in ['rule_id', 'agent_id', 'src_ip', 'user'] %}{% if s[k] %}<span class="chip">{{ k }}={{ s[k] }}</span> {% endif %}{% endfor %}</td><td data-raw>{{ s.reason }}</td><td>{{ s.created_by }} / {{ s.approved_by or '-' }}</td><td class="num">{{ s.expires|ts('%Y-%m-%d %H:%M') }}</td>
@@ -15,8 +15,8 @@
 {% if can('triage') %}<h2>{{ _('억제 규칙 만들기') }}</h2>
 <form method="post" action="/suppressions" class="stack narrow">{{ csrf_field }}
 <label>{{ _('이름') }} <input name="name" required maxlength="100"></label>
-<div class="row"><label>rule.id <input name="rule_id" value="{{ pre.rule_id }}" size="8"></label><label>agent.id <input name="agent_id" value="{{ pre.agent_id }}" size="6"></label><label>{{ _('출발지 IP') }} <input name="src_ip" value="{{ pre.src_ip }}" size="14"></label><label>{{ _('사용자') }} <input name="user" value="{{ pre.user }}" size="10"></label></div>
-<p class="hint">{{ _('채운 조건이 모두 맞는 경보만 억제됩니다. 하나 이상 필요합니다.') }}</p>
+<div class="row"><label>rule.id <input name="rule_id" value="{{ pre.rule_id }}" size="8"></label><label>{{ _('agent.id 또는 자산 이름') }} <input name="agent_id" value="{{ pre.agent_id }}" size="14"></label><label>{{ _('출발지 IP') }} <input name="src_ip" value="{{ pre.src_ip }}" size="14"></label><label>{{ _('사용자') }} <input name="user" value="{{ pre.user }}" size="10"></label></div>
+<p class="hint">{{ _('채운 조건이 모두 맞는 경보만 억제됩니다. 하나 이상 필요합니다.') }} {{ _('에이전트가 없는 Syslog 장비는 번호가 모두 000이므로 보낸 주소를 적습니다. 000이라고 적으면 Manager와 그런 장비 전부에 적용됩니다.') }}</p>
 <label>{{ _('사유') }} <input name="reason" required maxlength="500" placeholder="{{ _('예: 백업 계정의 정기 로그인 실패, 2026-12 점검에서 오탐 확인') }}"></label>
 <label>{{ _('기간(일, 최대 90)') }} <input name="days" value="7" size="4" inputmode="numeric"></label>
 <button class="primary">{{ _('억제 규칙 만들기') }}</button>

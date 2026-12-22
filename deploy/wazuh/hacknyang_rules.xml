@@ -1,4 +1,4 @@
-<!-- HackNyang SOC Nexus 사용자 규칙 (ID 100000~120000). 배포: deploy/wazuh/apply-lab-config.sh
+<!-- HackNyang SOC Sentinel 사용자 규칙 (ID 100000~120000). 배포: deploy/wazuh/apply-lab-config.sh
      변경 절차: 이 파일 수정 → wazuh-logtest로 샘플 검증 → 배포 → Manager 재시작 → 실제 이벤트로 확인
 
      일부러 만들지 않은 규칙 두 가지(로그 내용은 공격자가 정할 수 있기 때문):

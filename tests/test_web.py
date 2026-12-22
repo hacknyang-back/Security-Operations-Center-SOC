@@ -16,7 +16,7 @@ def line(i, rule="5710", level=5, groups=("sshd", "authentication_failed"), log=
                        "rule": {"id": rule, "level": level, "description": "sshd: attempt to login using a non-existent user",
                                 "groups": list(groups), "mitre": {"id": ["T1110"], "tactic": ["Credential Access"], "technique": ["Brute Force"]}},
                        "data": {"srcip": "203.0.113.7", "srcuser": "nouser", **data}, "location": "/var/log/auth.log",
-                       "decoder": {"name": "sshd"}, "full_log": log or f"Failed password for invalid user nouser from 203.0.113.7 port {i}"}) + "\n"
+                       "decoder": {"name": "sshd"}, "full_log": log or f"Failed password for invalid user nouser from 203.0.113.7 port {i} ssh2"}) + "\n"
 
 
 @pytest.fixture(scope="module")
@@ -219,7 +219,7 @@ def test_common_word_search_paths_agree(site, monkeypatch):
     monkeypatch.setattr(store, "where", lambda f, **kw: (forms.append(kw), where(f, **kw))[1])
     scanned, nxt = store.search(c, f, 5)
     page2, _ = store.search(c, f, 5, nxt)
-    assert forms == [{"scan": True}] * 2
+    assert [k["scan"] for k in forms] == [True] * 2
     monkeypatch.undo()
     assert [r["uid"] for r in scanned] == [r["uid"] for r in base]
     assert page2 and not {r["uid"] for r in page2} & {r["uid"] for r in scanned}
@@ -414,3 +414,255 @@ def test_admin_deletes_only_disabled_accounts(site):
     assert not c.execute("SELECT 1 FROM sessions WHERE user_id=?", (uid,)).fetchone()
     assert c.execute("SELECT target FROM audit WHERE action='user.delete'").fetchone()[0] == "temp1"
     assert "temp1" not in a.get("/settings").text
+
+
+# ---- v1.1.1 --------------------------------------------------------------------
+def add_alert(uid, ts=None, agent=("001", "db-02"), ip="198.51.100.1", rule="99100", level=3):
+    import sqlite3
+    from soc import db
+    from soc.webcore import cfg
+    ts = ts or db.now_ms()
+    raw = json.dumps({"id": uid[2:], "agent": {"id": agent[0], "name": agent[1]}, "rule": {"id": rule, "level": level, "description": "bulk"}, "data": {"srcip": ip}})
+    ev = sqlite3.connect(cfg["events_db"])
+    ev.execute("INSERT INTO events(uid,kind,ts,ingested_at,agent_id,agent_name,rule_id,rule_level,rule_desc,src_ip,test,raw)"
+               " VALUES (?,'alert',?,?,?,?,?,?,'bulk',?,0,?)", (uid, ts, ts, *agent, rule, level, ip, raw))
+    ev.commit(); ev.close()
+
+
+def test_broken_requests_are_client_errors(site):
+    a, ad = site["analyst"], site["admin"]
+    for body in (b"{", b"[1]", b'"x"', b"null", b"\xff"):
+        r = a.post("/prefs", content=body, headers={"content-type": "application/json", "x-csrf-token": a.csrf})
+        assert r.status_code == 400, body
+    for url in ("/rules?offset=abc", "/rules?view=all&offset=-5"):
+        assert ad.get(url).status_code == 200, url
+    uid = site["db"].execute("SELECT uid FROM ev.events LIMIT 1").fetchone()[0]
+    assert a.post("/explorer/promote", data={"uid": uid, "incident_id": "abc", "_csrf": a.csrf}).status_code == 404
+    assert ad.post("/settings/users", data={"op": "disable", "id": "abc", "_csrf": ad.csrf}).status_code == 404
+
+
+def test_bulk_on_a_group_touches_only_what_the_screen_showed(site):
+    """출발지로 거른 묶음을 종료하면 화면에 없던 다른 출발지의 경보까지 종료됐다."""
+    a, c = site["analyst"], site["db"]
+    for i, ip in enumerate(("198.51.100.1", "198.51.100.1", "198.51.100.2")):
+        add_alert(f"a:bulk.{i}", ip=ip)
+    page = a.get("/alerts?ip=198.51.100.1&level=3").text
+    form = page[page.index('action="/alerts/bulk"'):]
+    hidden = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form[:form.index("<table")]))
+    group = re.search(r'name="group" value="(99100[^"]*)"', form)[1]
+    a.post("/alerts/bulk", data={**hidden, "group": group, "op": "closed"})
+    done = {r["uid"] for r in c.execute("SELECT uid FROM alert_state WHERE status='closed' AND uid LIKE 'a:bulk.%'")}
+    assert done == {"a:bulk.0", "a:bulk.1"}
+    log = json.loads(c.execute("SELECT detail FROM audit WHERE action='alert.closed' ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert log["count"] == 2 and log["groups"] == [group] and log["filter"]["ip"] == "198.51.100.1"   # 무엇을 종료했는지 남는다
+
+
+def test_bulk_says_when_part_of_the_selection_was_left_out(site, monkeypatch):
+    from urllib.parse import unquote
+    from soc.routes import invest
+    a = site["analyst"]
+    monkeypatch.setattr(invest, "BULK_LIMIT", 3)
+    for i in range(5):
+        add_alert(f"a:many.{i}", rule="99200")
+    hidden, group = bulk_form(a.get("/alerts?range=24h").text)
+    go = lambda **d: unquote(a.post("/alerts/bulk", data={**hidden, "group": group("99200"), **d}).headers["location"])
+    assert "3건 처리" in (m := go(op="closed")) and "2건은 남아" in m
+    assert "2건 처리" in (m := go(op="closed")) and "남아" not in m
+
+
+def test_incident_owner_must_be_a_person_who_can_work_on_it(site):
+    a, c = site["analyst"], site["db"]
+    post = lambda **d: a.post("/incidents/1/update", data={"_csrf": a.csrf, **d}).status_code
+    assert post(op="assign", assignee="nobody") == 400 and post(op="assign", assignee="viewer1") == 400
+    assert post(op="assign", assignee="analyst1") == 303
+    assert c.execute("SELECT assignee FROM incidents WHERE id=1").fetchone()[0] == "analyst1"
+    assert post(op="assign", assignee="") == 303
+    title = c.execute("SELECT title FROM incidents WHERE id=1").fetchone()[0]
+    assert post(op="title", title="   ") == 400 and c.execute("SELECT title FROM incidents WHERE id=1").fetchone()[0] == title
+
+
+def test_unreachable_manager_is_one_anomaly_not_one_per_agent():
+    from soc.routes.ops import collection_anomalies
+
+    class W:
+        status = "down"
+        agents = [{"id": "000", "name": "mgr", "status": "unknown"}, {"id": "001", "name": "db", "status": "unknown"}]
+    assert [t for _, t, _, _ in collection_anomalies(W, [], [], None, "ok")] == ["Wazuh Manager API 응답 없음"]
+
+
+def test_stopped_ingest_is_not_shown_as_ok_on_the_sources_page(site):
+    """반입기가 죽으면 마지막에 적은 'ok'가 그대로 남는다. 상태 화면만 이것을 가려냈다."""
+    import sqlite3
+    from soc import db
+    from soc.webcore import cfg
+    ev = sqlite3.connect(cfg["events_db"])
+    ev.execute("INSERT OR REPLACE INTO ingest_status(path,state,lag_bytes,updated) VALUES ('/x/alerts.json','ok',0,?)", (db.now_ms() - 60_000,))
+    ev.commit()
+    try:
+        page = site["admin"].get("/sources").text
+        row = page[page.index("/x/alerts.json"):][:600]
+        assert "정상" not in row and "중지" in row
+    finally:
+        ev.execute("DELETE FROM ingest_status WHERE path='/x/alerts.json'"); ev.commit(); ev.close()
+
+
+def test_live_api_reports_what_it_skipped(site):
+    a = site["analyst"]
+    last = a.get("/api/live").json()["last"]
+    for i in range(120):
+        add_alert(f"a:live.{i}", rule="99300")
+    d = a.get(f"/api/live?after={last}").json()
+    assert len(d["rows"]) == 100 and d["skipped"] == 20 and d["last"] > last
+
+
+def test_design_is_a_preference_and_classic_is_the_default(site):
+    v = site["viewer"]
+    assert "data-design" not in v.get("/").text and "ember.css" not in v.get("/").text
+    r = v.post("/prefs", data={"design": "ember"}, headers={"x-csrf-token": v.csrf})
+    assert "design=ember" in r.headers["set-cookie"]
+    page = v.get("/").text
+    assert 'data-design="ember"' in page and "brand/ember.css" in page
+    v.post("/prefs", data={"design": "../x"}, headers={"x-csrf-token": v.csrf})
+    assert 'data-design="ember"' in v.get("/").text          # 모르는 값은 무시한다
+    v.post("/prefs", data={"design": "classic"}, headers={"x-csrf-token": v.csrf})
+    assert "data-design" not in v.get("/").text
+
+
+def bulk_form(page):
+    form = page[page.index('action="/alerts/bulk"'):]
+    return (dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form[:form.index("<table")])),
+            lambda rule: re.search(rf'name="group" value="({rule}[^"]*)"', form)[1])
+
+
+def test_bulk_leaves_alerts_that_arrived_after_the_page_opened(site):
+    """로그 시각은 이르지만 늦게 반입된 경보: 화면에 없던 것이므로 함께 종료하지 않는다(반입이 밀렸다가 따라잡을 때 생긴다)."""
+    from soc import db
+    a, c = site["analyst"], site["db"]
+    early = db.now_ms() - 60_000
+    add_alert("a:late.0", ts=early, rule="99300")
+    hidden, group = bulk_form(a.get("/alerts?level=3").text)
+    add_alert("a:late.1", ts=early + 1000, rule="99300")
+    a.post("/alerts/bulk", data={**hidden, "group": group("99300"), "op": "closed"})
+    assert [r["uid"] for r in c.execute("SELECT uid FROM alert_state WHERE status='closed' AND uid LIKE 'a:late.%'")] == ["a:late.0"]
+    assert a.post("/alerts/bulk", data={**hidden, "f_max_id": "x", "group": group("99300"), "op": "closed"}).status_code == 400
+
+
+def test_repeating_a_bulk_action_reaches_the_rest(site, monkeypatch):
+    """한도를 넘은 묶음은 같은 작업을 되풀이하면 나머지가 처리돼야 한다. 늘 최신 것부터 다시 골라 영영 남았다."""
+    from urllib.parse import unquote
+    from soc.routes import invest
+    a, c = site["analyst"], site["db"]
+    monkeypatch.setattr(invest, "EVIDENCE_LIMIT", 2); monkeypatch.setattr(invest, "BULK_LIMIT", 2)
+    for i in range(3):
+        add_alert(f"a:rest.{i}", rule="99400")
+    hidden, group = bulk_form(a.get("/alerts?level=3").text)
+    go = lambda **d: unquote(a.post("/alerts/bulk", data={**hidden, "group": group("99400"), **d}).headers["location"])
+    for op, col, val in (("ack", "status", "ack"), ("assign", "assignee", "analyst1")):
+        assert "2건 처리" in (m := go(op=op)) and "1건은 남아" in m
+        assert "1건 처리" in (m := go(op=op)) and "남아" not in m
+        assert c.execute(f"SELECT count(*) FROM alert_state WHERE uid LIKE 'a:rest.%' AND {col}=?", (val,)).fetchone()[0] == 3
+        assert "0건 처리" in go(op=op)                                       # 더 할 것이 없으면 오류가 아니라 0건
+    m = go(op="incident", title="rest")
+    iid = re.match(r"/incidents/(\d+)", m)[1]
+    assert "2건을" in m and "1건은 연결하지" in m
+    assert "1건을" in (m := go(op="incident", incident_id=iid)) and "연결하지" not in m
+    assert c.execute("SELECT count(*) FROM evidence WHERE incident_id=?", (iid,)).fetchone()[0] == 3
+
+
+def test_static_addresses_follow_the_file_contents(site, tmp_path):
+    """화면과 다른 때의 CSS·JS가 브라우저 캐시에서 섞이지 않게, 주소의 v는 제품 버전이 아니라 파일 내용으로 정한다."""
+    from soc import webcore
+    d = tmp_path / "static"; d.mkdir()
+    (d / "app.css").write_text("a{}"); (d / "x.png").write_bytes(b"1")
+    one = webcore.asset_version(d)
+    (d / "app.css").write_text("b{}")
+    assert webcore.asset_version(d) != one
+    for page in (site["admin"].get("/").text, site["anon"].get("/login").text):
+        assert set(re.findall(r"/static/[^\"#]+\?v=([^\"#]+)", page)) == {webcore.asset_version(webcore.STATIC)}
+
+
+def test_entity_map_keeps_the_shared_ones_and_says_what_it_left_out(site):
+    """유형마다 24개까지만 그린다. 여러 사건에 걸친 것을 먼저 남기고, 빠진 수를 화면에 적는다."""
+    from soc import incidents
+    from soc.webcore import get_db
+    a, c = site["analyst"], get_db()
+    ids = []
+    for n in range(2):
+        for i in range(30):
+            add_alert(f"a:ent.{n}.{i}", ip=f"198.51.{100 + n}.{i + 1}", rule="99400")
+        add_alert(f"a:ent.{n}.shared", ip="203.0.113.77", rule="99400")
+        iid = incidents.create(c, f"엔터티 {n}", "manual", "t")
+        incidents.add_evidence(c, iid, [f"a:ent.{n}.{i}" for i in range(30)] + [f"a:ent.{n}.shared"], "t")
+        c.execute("UPDATE incidents SET risk_score=999 WHERE id=?", (iid,))
+        ids.append(iid)
+    page = a.get("/entities").text
+    drawn = re.findall(r'<a class="ip".*?<title>(.*?)</title>', page, re.S)
+    assert len(drawn) == 24 and "203.0.113.77" in drawn
+    from soc.incidents import entities
+    every = {v for (i,) in c.execute("SELECT id FROM incidents WHERE status!='closed' AND is_test=0 ORDER BY risk_score DESC LIMIT 12")
+             for t, v, _ in entities(c, i) if t == "ip"}
+    assert f"IP {len(every) - 24}" in re.search(r'<p class="hint" id="left-out">(.*?)</p>', page, re.S)[1]
+    single = a.get(f"/entities?incident={ids[0]}").text
+    assert "IP 7" in re.search(r'id="left-out">(.*?)</p>', single, re.S)[1]
+    c.execute(f"UPDATE incidents SET status='closed', closed_at=1 WHERE id IN ({ids[0]},{ids[1]})")
+
+
+def test_evidence_and_timeline_are_split_into_pages(site, monkeypatch):
+    import re
+    from soc.routes import invest
+    c = site["db"]
+    iid = c.execute("SELECT id FROM incidents WHERE corr_rule='auth_bruteforce'").fetchone()[0]
+    want = {r[0] for r in c.execute("SELECT id FROM evidence WHERE incident_id=?", (iid,))}
+    get = lambda tab, page="": site["admin"].get(f"/incidents/{iid}?tab={tab}" + (f"&page={page}" if page else "")).text
+    ids = lambda html: [int(x) for x in re.findall(r'data-evidence="(\d+)"', html)]
+    assert set(ids(get("evidence"))) == want and "page=" not in get("evidence")     # 한 쪽에 다 들어가면 쪽 나눔이 없다
+    monkeypatch.setattr(invest, "EV_PAGE", 2)
+    pages = -(-len(want) // 2)
+    seen = [i for n in range(1, pages + 1) for i in ids(get("evidence", n))]
+    assert len(want) > 2 and sorted(seen) == sorted(want)                            # 쪽을 다 넘기면 빠짐도 겹침도 없다
+    assert ids(get("evidence")) == ids(get("evidence", 1)) == ids(get("evidence", "x")) and ids(get("evidence", 999)) == ids(get("evidence", pages))
+    c.execute("INSERT INTO timeline(incident_id,ts,type,actor,actor_type,body) VALUES (?,?,?,?,?,?)", (iid, 4102444800000, "analysis", "admin", "user", "가장 나중 메모"))
+    try:
+        assert "가장 나중 메모" in get("timeline") and "가장 나중 메모" not in get("timeline", 1)   # 방금 남긴 메모가 보이게 마지막 쪽부터 연다
+    finally:
+        c.execute("DELETE FROM timeline WHERE body='가장 나중 메모'")
+
+
+def test_trust_tables_drop_only_the_header_row(tmp_path):
+    from soc.routes.system import feature_inventory
+    p = tmp_path / "x.md"
+    p.write_text("# t\n\n| 밖 | 의 | 표 | - |\n\n## 가\n\n| 기능 | 우선 | 상태 | 근거 |\n|---|---|---|---|\n| 기능 목록 화면 | P0 | VERIFIED | a |\n"
+                 "| 항목별 결과 | P0 | PASS | b |\n| - | P1 | PLANNED | c |\n\n## 나\n\n| 이름 | 결과 | 날 | 근거 |\n| :--- | ---: | --- | --- |\n| z | PASS | d | e |\n", encoding="utf-8")
+    inv = feature_inventory(p)
+    assert [[r[0] for r in s["rows"]] for s in inv] == [["기능 목록 화면", "항목별 결과", "-"], ["z"]]
+
+
+def test_trust_says_which_version_the_security_checks_are_for(site, monkeypatch):
+    from soc import config
+    from soc.routes import system
+    tested = system.tested_version()
+    assert tested                                        # 문서에 확인한 판이 적혀 있다
+    monkeypatch.setattr(config, "VERSION", tested)
+    same = site["admin"].get("/trust").text
+    assert f"v{tested}" in same and "지금 판에서 다시 하지 않은" not in same
+    monkeypatch.setattr(config, "VERSION", "9.9.9")
+    other = site["admin"].get("/trust").text
+    assert "지금 판에서 다시 하지 않은" in other and "9.9.9" in other
+
+
+def test_group_action_from_a_page_of_the_old_version_is_refused(site):
+    c, a = site["db"], site["admin"]
+    before = c.execute("SELECT count(*) FROM alert_state WHERE status='closed'").fetchone()[0]
+    # v1.1.0의 화면은 필터를 f_ 없이 보냈다. 그대로 받으면 필터가 없는 것으로 보고 24시간치를 모두 닫는다
+    r = a.post("/alerts/bulk", data={"_csrf": a.csrf, "group": "5710|001", "range": "15m", "level": "12", "op": "closed"})
+    assert r.status_code == 400 and "새로" in r.text
+    assert c.execute("SELECT count(*) FROM alert_state WHERE status='closed'").fetchone()[0] == before
+
+
+def test_every_fixed_error_message_has_an_english_text():
+    import glob
+    import json
+    d = json.load(open("soc/i18n_en.json", encoding="utf-8"))
+    found = {m[1] for p in glob.glob("soc/**/*.py", recursive=True)
+             for m in re.finditer(r'(?:HTTPException\(\d+, |ActionError\()"((?:[^"\\]|\\.)*)"(?! *\+)', open(p, encoding="utf-8").read())}
+    assert len(found) > 20 and [x for x in found if re.search("[가-힣]", x) and x not in d] == []

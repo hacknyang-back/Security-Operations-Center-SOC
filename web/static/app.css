@@ -32,7 +32,7 @@ kbd{font-family:var(--hn-font-mono);font-size:var(--hn-fs-2xs);color:var(--hn-te
 .hn-nav summary::after{content:"";width:5px;height:5px;margin-right:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);opacity:.7}
 .hn-nav details[open]>summary::after{transform:rotate(45deg)}
 .hn-nav ul{list-style:none;margin:0;padding:0}
-.hn-nav a:hover{text-decoration:none}
+.hn-nav a:hover{text-decoration:none}.hn-nav :focus-visible{outline-offset:-2px}  /* 메뉴는 넘치면 스크롤하는 칸이라 바깥쪽 테두리는 좌우가 잘린다 */
 .hn-nav a>span:first-of-type,.hn-nav .soon>span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hn-nav .soon{display:flex;align-items:center;gap:10px;height:var(--hn-h-nav);padding:0 8px;margin:1px 0;color:var(--hn-text-3);cursor:default}.hn-nav .soon .hn-i{opacity:.6}
 .who{gap:8px}.who-id{flex:1;min-width:0;display:grid;line-height:1.3}.who-id a{color:var(--hn-text);font-weight:600;overflow:hidden;text-overflow:ellipsis}
@@ -74,7 +74,7 @@ kbd{font-family:var(--hn-font-mono);font-size:var(--hn-fs-2xs);color:var(--hn-te
 /* ── 폼 ──────────────────────────────────────────────────────────────── */
 input,select,textarea{height:var(--hn-h-control);min-width:0;max-width:100%;padding:0 10px;border:1px solid var(--hn-line-strong);border-radius:var(--hn-r-btn);background:var(--hn-bg-surface);color:var(--hn-text);font:inherit;font-size:13px}
 textarea{width:100%;height:auto;min-height:84px;padding:8px 10px;line-height:1.5}
-input[type=checkbox],input[type=radio]{width:16px;height:16px;margin:0;padding:0;accent-color:var(--hn-ink);vertical-align:-3px}
+input[type=checkbox],input[type=radio]{flex:none;width:16px;height:16px;margin:0;padding:0;accent-color:var(--hn-ink);vertical-align:-3px}
 input[type=file]{height:auto;padding:5px}
 input::placeholder,textarea::placeholder{color:var(--hn-text-3)}
 /* size 속성: 한글 글꼴은 평균 글자 폭이 넓어 브라우저 기본 계산이 두 배쯤 넓게 나온다. 숫자 폭(ch)으로 다시 정한다 */
@@ -93,7 +93,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:var(--hn-r-chip);background:var(--hn-brand-soft);color:var(--hn-text);font-size:var(--hn-fs-xs);font-weight:600}
 .stack{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.stack+.stack{margin-top:16px;padding-top:16px;border-top:1px solid var(--hn-line-soft)}
 .stack label,.login label{display:grid;gap:5px;font-size:var(--hn-fs-sm);font-weight:600;color:var(--hn-text-2)}.stack label>input,.stack label>select{width:100%}
-.stack label.chk{display:inline-flex}.stack>button{justify-self:start}.narrow{max-width:420px}
+.stack label.chk{display:inline-flex;white-space:normal}.stack label.chk>input{width:16px}.stack>button{justify-self:start}.narrow{max-width:420px}
 .inline{display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .hint,.meta{color:var(--hn-text-2);font-size:var(--hn-fs-sm)}p.hint,p.meta{margin:6px 0}
@@ -167,7 +167,7 @@ table.grid{width:100%;border-collapse:separate;border-spacing:0;background:var(-
   background:var(--hn-bg-head);border-bottom:1px solid var(--hn-line);font-size:var(--hn-fs-lg);font-weight:650;letter-spacing:-.01em}
 .panel-head h2,.panel-head h3{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--hn-fs-lg);font-weight:650;letter-spacing:-.01em}
 .panel-head h2 .hn-i,.panel>h2 .hn-i,.panel>h3 .hn-i{color:var(--hn-text-3)}
-.panel-head>:last-child:not(:first-child){margin-left:auto}.panel-head .hint,.panel-head .tag,.panel-head a{font-size:var(--hn-fs-xs);font-weight:600}
+.panel-head>:last-child:not(:first-child,h2,h3){margin-left:auto}.panel-head .hint,.panel-head .tag,.panel-head a{font-size:var(--hn-fs-xs);font-weight:600}
 .panel>:last-child{margin-bottom:0}.panel>p:last-child,.panel>form:last-child{margin-bottom:0}
 .panel.opinion{border-style:dashed;border-color:var(--hn-line-strong)}  /* 의견(AI·분석가)은 점선 */
 .split{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;align-items:start}
@@ -332,13 +332,18 @@ body.login{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-
 }
 
 /* ── 좁은 화면: HADS는 메뉴를 숨기지만 이 콘솔은 메뉴가 유일한 이동 수단이라 위에 펼쳐 둔다 ── */
+.nav-toggle{display:none}
+.gap td{color:var(--hn-text-2);background:var(--hn-bg-head);text-align:center}
 @media (max-width:860px){
+  .nav-toggle{display:inline-flex;align-self:flex-start}.nav-toggle[aria-expanded="false"]+.hn-nav{display:none}
   .hn-shell{display:block;height:auto;min-height:100vh}
   .hn-side{display:flex;overflow:visible;padding:8px 12px}.hn-side .hn-nav{overflow:visible}.hn-nav ul{display:flex;flex-wrap:wrap;gap:0 4px}
   .hn-frame{display:block;margin:0 8px 8px;overflow:visible}
   .hn-topbar{flex-wrap:wrap;gap:8px;padding:8px 12px}.gsearch{order:9;flex-basis:100%;max-width:none;margin-left:0}
   .hn-main{overflow:visible}.hn-statusbar{flex-wrap:wrap;gap:4px 12px;padding:8px 12px;white-space:normal}
   .grid th{position:static}.split,.cols2,.todo{grid-template-columns:minmax(0,1fr)}
+  .hn-main :is(button,.btn){max-width:100%;padding-top:5px;padding-bottom:5px;white-space:normal}.chk{white-space:normal}.stack,.inline,.row{min-width:0;max-width:100%}.inline{flex-wrap:wrap}
+  .hn-main .grid{display:block;overflow-x:auto}  /* 열이 많은 표는 화면을 밀지 않고 제 칸 안에서 옆으로 넘긴다 */
 }
 @media print{
   .hn-side,.hn-topbar,.hn-statusbar,.filters,.actions,#drawer{display:none}

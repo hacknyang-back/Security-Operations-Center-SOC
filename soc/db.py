@@ -1,4 +1,5 @@
 """SQLite 연결과 스키마. events.db(반입기 단일 writer, 보존 삭제 대상)와 soc.db(제품 상태, 삭제 대상 아님)를 분리한다."""
+import json
 import sqlite3
 import time
 
@@ -30,7 +31,9 @@ CREATE INDEX IF NOT EXISTS ev_agent_t ON events(agent_id, ts, test, kind);
 CREATE INDEX IF NOT EXISTS ev_rule_t ON events(rule_id, ts, test, kind) WHERE rule_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ev_src_ts ON events(src_ip, ts) WHERE src_ip IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ev_user_ts ON events(user, ts) WHERE user IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ev_level_ts ON events(rule_level, ts) WHERE kind='alert';
+-- 레벨 조건: 경보만 담던 예전 색인은 kind를 정하지 않은 검색에 쓰이지 않아 기간 전체를 읽었다(100만 건, 7일: 768 ms → 1 ms 미만)
+DROP INDEX IF EXISTS ev_level_ts;
+CREATE INDEX IF NOT EXISTS ev_level_t ON events(rule_level, ts, test, kind) WHERE rule_level IS NOT NULL;
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
   message, rule_desc, content='events', content_rowid='id', tokenize='{tokenizer}');
 CREATE TRIGGER IF NOT EXISTS events_ai AFTER INSERT ON events BEGIN
@@ -164,12 +167,22 @@ def init_events(path, tokenizer="unicode61"):
     return c
 
 
+def _ev_host(snapshot):
+    """증거 스냅샷(원본 JSON) → 자산 이름. 반입과 같은 매핑을 써야 에이전트 없는 장비가 Manager로 나오지 않는다."""
+    from .normalize import fields
+    try:
+        return fields(json.loads(snapshot))["agent_name"]
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def open_soc(path, events_path=None):
     """웹 프로세스 연결: soc.db RW(synchronous=FULL — 증거·감사·대응 상태 내구성), events.db는 읽기 전용 ATTACH."""
     c = _connect(path, sync="FULL")
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
     c.executescript(SOC_SCHEMA)
+    c.create_function("ev_host", 1, _ev_host, deterministic=True)
     if events_path:
         c.execute("ATTACH DATABASE ? AS ev", (f"file:{events_path}?mode=ro",))
     return c

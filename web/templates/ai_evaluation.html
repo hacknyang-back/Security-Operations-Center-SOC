@@ -2,7 +2,7 @@
 {% block title %}{{ _('분석 평가') }}{% endblock %}
 {% block main %}
 <h1>{{ _('분석 평가') }}</h1>
-{{ m.chain([('soc.db ai_analyses', _('AI의 판단')), ('soc.db ai_evaluations', _('분석가의 채택·수정·거부, 근거 적합성')), ('soc.db incidents', _('사건의 최종 분류'))], _('사람의 판단과 AI의 판단을 나란히 놓고, 근거가 맞았는지와 오탐·누락을 기록합니다. 일치율은 사람이 분류를 남긴 건만으로 계산합니다.')) }}
+{{ m.chain([('soc.db ai_analyses', _('AI의 판단')), ('soc.db ai_evaluations', _('분석가의 채택·수정·거부, 근거 적합성')), ('soc.db incidents', _('사건의 최종 분류'))], _('사람의 판단과 AI의 판단을 나란히 놓고, 근거가 맞았는지와 오탐·누락을 기록합니다. 일치율은 최근 평가 200건 가운데 사람이 분류를 남겼고 AI의 판단이 \'추가 정보 필요\'가 아닌 것만으로 계산합니다.')) }}
 <div class="kpis"><div class="kpi ok"><b>{{ summary.get('adopt', 0) }}</b><span>{{ _('채택') }}</span></div><div class="kpi warn"><b>{{ summary.get('modify', 0) }}</b><span>{{ _('수정해서 사용') }}</span></div><div class="kpi bad"><b>{{ summary.get('reject', 0) }}</b><span>{{ _('거부') }}</span></div>
 <div class="kpi"><b>{% if comparable %}{{ (agree / comparable * 100)|round|int }}%{% else %}-{% endif %}</b><span>{{ _('사람·AI 판단 일치') }} ({{ agree }}/{{ comparable }})</span></div></div>
 {% if rows %}<table class="grid"><thead><tr><th>{{ _('분석') }}</th><th>{{ _('사건') }}</th><th>{{ _('AI 판단') }}</th><th>{{ _('사람의 판단') }}</th><th>{{ _('일치') }}</th><th>{{ _('평가') }}</th><th>{{ _('근거 적합성') }}</th><th>{{ _('근거 불일치') }}</th><th>{{ _('메모') }}</th><th>{{ _('분석가') }}</th></tr></thead>

@@ -1,0 +1,13 @@
+# before = v1.1.0, soc = 1.1.1-rc1
+== 유휴 90초 (번갈아 두 번)
+before: web cpu=27e-2% write=5KiB/min rss=56MiB | ingest cpu=2e-2% write=317KiB/min rss=50MiB | api_requests=12/min
+soc: web cpu=26e-2% write=8KiB/min rss=56MiB | ingest cpu=2e-2% write=64KiB/min rss=18MiB | api_requests=8/min
+before: web cpu=33e-2% write=2KiB/min rss=56MiB | ingest cpu=3e-2% write=264KiB/min rss=50MiB | api_requests=12/min
+soc: web cpu=33e-2% write=5KiB/min rss=56MiB | ingest cpu=2e-2% write=72KiB/min rss=18MiB | api_requests=8/min
+== 수집 속도 (원본 2만 줄, 번갈아 세 번)
+before   20000 rows   2.8 s =   7033/s  cpu   2.5 s
+soc      20000 rows   3.1 s =   6523/s  cpu   2.7 s
+before   20000 rows   2.8 s =   7209/s  cpu   2.5 s
+soc      20000 rows   3.1 s =   6539/s  cpu   2.7 s
+before   20000 rows   2.7 s =   7287/s  cpu   2.4 s
+soc      20000 rows   3.1 s =   6540/s  cpu   2.7 s

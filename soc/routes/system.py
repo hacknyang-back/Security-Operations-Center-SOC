@@ -61,7 +61,8 @@ def user_save(ctx: Ctx = Depends(need("admin"))):
         except sqlite3.IntegrityError:
             raise HTTPException(400, "이미 있는 아이디입니다")
     else:
-        u = c.execute("SELECT * FROM users WHERE id=?", (int(ctx.f("id") or 0),)).fetchone()
+        uid = str(ctx.f("id"))
+        u = c.execute("SELECT * FROM users WHERE id=?", (int(uid) if uid.isascii() and uid.isdigit() else 0,)).fetchone()
         if not u:
             raise HTTPException(404, "사용자가 없습니다")
         username = u["username"]
@@ -146,7 +147,9 @@ def feature_inventory(path=None):
         if line.startswith("## "):
             cur = {"title": line[3:].strip(), "rows": []}
             sections.append(cur)
-        elif cur is not None and line.startswith("|") and not re.match(r"^\|\s*(-|기능|항목)", line):
+        elif cur is not None and re.fullmatch(r"\|(\s*:?-{3,}:?\s*\|)+\s*", line):
+            del cur["rows"][-1:]        # 구분선 바로 위의 줄이 머리글이다
+        elif cur is not None and line.startswith("|"):
             cells = [x.strip() for x in line.strip("|").split("|")]
             if len(cells) >= 4:
                 cur["rows"].append(cells)
@@ -163,11 +166,18 @@ def tally(inv, labels, col):
     return counts
 
 
+def tested_version():
+    """보안 검사 문서가 어느 판의 결과인지(문서 머리의 '시험한 판: v…'). 없으면 None."""
+    path = config.ROOT / "docs" / "SECURITY_CHECKS.md"
+    m = re.search(r"시험한 판: v([\w.+-]*\w)", path.read_text(encoding="utf-8")) if path.exists() else None
+    return m and m[1]
+
+
 @router.get("/trust")
 def trust(ctx: Ctx = Depends(need())):
     inv, sec = feature_inventory(), feature_inventory(config.ROOT / "docs" / "SECURITY_CHECKS.md")
     return render(ctx, "trust.html", inv=inv, counts=tally(inv, LABELS, 2), labels=LABELS,
-                  sec=sec, sec_counts=tally(sec, SEC_LABELS, 1), sec_labels=SEC_LABELS)
+                  sec=sec, sec_counts=tally(sec, SEC_LABELS, 1), sec_labels=SEC_LABELS, tested=tested_version())
 
 
 # ---- 학습 센터·실습 랩·보고서 ----------------------------------------------

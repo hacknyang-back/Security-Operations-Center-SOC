@@ -22,7 +22,14 @@ from .db import now_ms
 
 log = logging.getLogger("hnsoc.soar")
 ACTIVE = ("pending", "running", "waiting_approval", "verifying")
-_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="soar")
+
+
+def new_pool():
+    """해제 확인은 한 건에 몇 분씩 기다린다. 스레드는 필요할 때만 생기므로 상한을 넉넉히 두어 승인된 다른 차단이 밀리지 않게 한다."""
+    return ThreadPoolExecutor(max_workers=8, thread_name_prefix="soar")
+
+
+_pool = new_pool()
 _state = {}
 
 
@@ -93,6 +100,9 @@ def _notify_note(ctx, p):
 
 
 def _incident_update(ctx, p):
+    now = ctx["db"].execute("SELECT status FROM incidents WHERE id=?", (ctx["incident_id"],)).fetchone()[0]
+    if now == "closed":  # 기다리는 동안 사람이 닫은 사건은 다시 열지 않는다(분류·종료 시각 보존)
+        return {"status": now, "kept": "사람이 종료한 사건이라 상태를 바꾸지 않음"}
     incidents.set_status(ctx["db"], ctx["incident_id"], p["status"], ctx["actor"], actor_type=ctx["actor_type"],
                          reason=f"플레이북 실행 #{ctx['run_id']}")
     return {"status": p["status"]}
@@ -403,22 +413,32 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
     current = _hash(json.loads(run["definition"]), json.loads(run["params"]), run["target"])
     if seen_hash != run["params_hash"] or current != run["params_hash"]:
         raise ActionError("승인 화면의 내용과 실행 내용이 다릅니다(승인 후 파라미터 변경 불가). 다시 확인하세요.")
-    step = c.execute("SELECT * FROM run_steps WHERE run_id=? AND status='waiting_approval'", (run_id,)).fetchone()
     now = now_ms()
-    if not approve_it:
-        c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE id=?", (f"거부: {reason}", now, step["id"]))
-        c.execute("UPDATE run_steps SET status='skipped' WHERE run_id=? AND status='pending'", (run_id,))
-        c.execute("UPDATE playbook_runs SET status='cancelled', error=?, finished=? WHERE id=?",
-                  (f"{approver}가 승인 거부: {reason}", now, run_id))
-        auth.audit(c, approver, "soar.reject", f"run:{run_id}", {"reason": reason})
-        incidents.tl(c, run["incident_id"], "response", approver, f"대응 승인 거부 (#{run_id}): {reason}", ref=f"run:{run_id}")
-        return
-    c.execute("UPDATE run_steps SET status='succeeded', response=?, finished=? WHERE id=?",
-              (json.dumps({"approved_by": approver, "hash": seen_hash, "reason": reason}, ensure_ascii=False), now, step["id"]))
-    c.execute("UPDATE playbook_runs SET status='running', approved_by=?, approved_at=? WHERE id=?", (approver, now, run_id))
-    auth.audit(c, approver, "soar.approve", f"run:{run_id}", {"hash": seen_hash, "reason": reason})
-    incidents.tl(c, run["incident_id"], "response", approver, f"대응 승인 (#{run_id})", ref=f"run:{run_id}")
-    _pool.submit(_safe_execute, run_id)
+    c.execute("BEGIN IMMEDIATE")  # 두 사람이 동시에 누르거나 중지와 엇갈려도 먼저 바꾼 한 쪽만 유효하다
+    try:
+        won = c.execute("UPDATE playbook_runs SET status=? WHERE id=? AND status='waiting_approval'",
+                        ("running" if approve_it else "cancelled", run_id)).rowcount
+        if not won:
+            raise ActionError("다른 사람이 먼저 처리했습니다. 실행 화면을 다시 확인하세요.")
+        if approve_it:
+            c.execute("UPDATE run_steps SET status='succeeded', response=?, finished=? WHERE run_id=? AND status='waiting_approval'",
+                      (json.dumps({"approved_by": approver, "hash": seen_hash, "reason": reason}, ensure_ascii=False), now, run_id))
+            c.execute("UPDATE playbook_runs SET approved_by=?, approved_at=? WHERE id=?", (approver, now, run_id))
+        else:
+            c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE run_id=? AND status='waiting_approval'",
+                      (f"거부: {reason}", now, run_id))
+            c.execute("UPDATE run_steps SET status='skipped' WHERE run_id=? AND status='pending'", (run_id,))
+            c.execute("UPDATE playbook_runs SET error=?, finished=? WHERE id=?", (f"{approver}가 승인 거부: {reason}", now, run_id))
+        auth.audit(c, approver, "soar.approve" if approve_it else "soar.reject", f"run:{run_id}",
+                   {"hash": seen_hash, "reason": reason} if approve_it else {"reason": reason})
+        incidents.tl(c, run["incident_id"], "response", approver,
+                     f"대응 승인 (#{run_id})" if approve_it else f"대응 승인 거부 (#{run_id}): {reason}", ref=f"run:{run_id}")
+        c.execute("COMMIT")
+    except BaseException:
+        c.execute("ROLLBACK")
+        raise
+    if approve_it:
+        _pool.submit(_safe_execute, run_id)
 
 
 def cancel(c, run_id, actor):
@@ -427,7 +447,8 @@ def cancel(c, run_id, actor):
     if not run or run["status"] not in ACTIVE:
         raise ActionError("진행 중인 실행이 아닙니다.")
     c.execute("UPDATE playbook_runs SET cancel_requested=1 WHERE id=?", (run_id,))
-    if run["status"] in ("waiting_approval", "pending"):
+    # 아직 실행기가 잡고 있지 않을 때만 여기서 끝낸다. 그사이 승인돼 실행 중이면 실행기가 다음 단계 전에 멈춘다
+    if c.execute("UPDATE playbook_runs SET status='cancelled' WHERE id=? AND status IN ('waiting_approval','pending')", (run_id,)).rowcount:
         _finish(c, run, "cancelled", f"{actor}가 중지")
     auth.audit(c, actor, "soar.cancel", f"run:{run_id}")
 
@@ -439,7 +460,7 @@ def _finish(c, run, status, error=None):
               ("cancelled" if status == "cancelled" else "skipped", run["id"]))
     c.execute("UPDATE playbook_runs SET status=?, error=?, finished=? WHERE id=?", (status, error, now, run["id"]))
     applied = c.execute("SELECT count(*) FROM run_steps WHERE run_id=? AND action='wazuh.ar.firewall_drop'"
-                        " AND status IN ('succeeded','verifying','failed') AND response IS NOT NULL", (run["id"],)).fetchone()[0]
+                        " AND status IN ('succeeded','verifying','failed','cancelled') AND response IS NOT NULL", (run["id"],)).fetchone()[0]
     note = " — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음" if applied and status != "succeeded" else ""
     incidents.tl(c, run["incident_id"], "response", "soar", f"플레이북 실행 #{run['id']} 종료: {status}"
                  + (f" ({error})" if error else "") + note, "automation", ref=f"run:{run['id']}")
@@ -455,6 +476,9 @@ def _safe_execute(run_id):
         log.exception("run %s crashed", run_id)
         run = c.execute("SELECT * FROM playbook_runs WHERE id=?", (run_id,)).fetchone()
         if run and run["status"] in ACTIVE:
+            _unknown_block(c, run_id)
+            c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE run_id=? AND status IN ('running','verifying')",
+                      (f"실행기 오류: {type(e).__name__}: {e}"[:300], now_ms(), run_id))
             _finish(c, run, "failed", f"실행기 오류: {type(e).__name__}: {e}")
 
 
@@ -465,7 +489,9 @@ def execute(c, cfg, run_id, sleep=time.sleep):
     definition, target = json.loads(run["definition"]), json.loads(run["params"])
     if _hash(definition, target, run["target"]) != run["params_hash"]:
         return _finish(c, run, "failed", "실행 내용이 요청·승인된 내용과 다릅니다(무결성 검사 실패).")
-    c.execute("UPDATE playbook_runs SET status='running', started=ifnull(started,?) WHERE id=?", (now_ms(), run_id))
+    if not c.execute("UPDATE playbook_runs SET status='running', started=ifnull(started,?) WHERE id=? AND status IN ('pending','running')",
+                     (now_ms(), run_id)).rowcount:
+        return  # 읽고 나서 바뀌었다(방금 중지됨)
     inc = dict(c.execute("SELECT * FROM incidents WHERE id=?", (run["incident_id"],)).fetchone())
     scope = {"target": target, "incident": inc, "run": {"id": run_id}}
     ctx = {"db": c, "cfg": cfg, "run_id": run_id, "incident_id": run["incident_id"],
@@ -485,7 +511,8 @@ def execute(c, cfg, run_id, sleep=time.sleep):
             continue
         if s.get("type") == "approval":
             c.execute("UPDATE run_steps SET status='waiting_approval', started=? WHERE id=?", (now_ms(), st["id"]))
-            c.execute("UPDATE playbook_runs SET status='waiting_approval' WHERE id=?", (run_id,))
+            if not c.execute("UPDATE playbook_runs SET status='waiting_approval' WHERE id=? AND cancel_requested=0", (run_id,)).rowcount:
+                return _finish(c, run, "cancelled", "사용자 중지")   # 위에서 확인한 뒤에 중지가 들어왔다
             incidents.tl(c, run["incident_id"], "response", "soar", f"플레이북 실행 #{run_id}: 승인 대기", "automation", ref=f"run:{run_id}")
             return
         act = ACTIONS[s["action"]]
@@ -506,12 +533,19 @@ def execute(c, cfg, run_id, sleep=time.sleep):
                 break
             except Exception as e:
                 err = f"{type(e).__name__}: {e}"
+                if getattr(e, "unknown", False):  # 보냈지만 답을 못 받음: 실행됐을 수 있으므로 다시 보내지 않고 그렇게 남긴다
+                    c.execute("UPDATE run_steps SET response=? WHERE id=?",
+                              (json.dumps({"requested_at": now_ms(), "result": "unknown"}), st["id"]))
+                    break
                 if isinstance(e, ActionError) and "서버 측 차단" in str(e):
                     break
                 sleep(2)
+                if cancelled():      # 중지한 뒤에는 다시 시도하지 않는다
+                    break
         if err:
             c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE id=?", (err, now_ms(), st["id"]))
-            return _finish(c, run, "failed", f"{s['id']}: {err}")
+            stop = cancelled()
+            return _finish(c, run, "cancelled" if stop else "failed", f"{'사용자 중지, ' if stop else ''}{s['id']}: {err}")
         c.execute("UPDATE run_steps SET response=? WHERE id=?", (json.dumps(resp, ensure_ascii=False, default=str), st["id"]))
         if act.get("verify"):
             c.execute("UPDATE run_steps SET status='verifying' WHERE id=?", (st["id"],))
@@ -537,10 +571,17 @@ def execute(c, cfg, run_id, sleep=time.sleep):
     _finish(c, run, "succeeded")
 
 
+def _unknown_block(c, run_id):
+    """차단 요청의 응답을 기록하기 전에 끊겼으면 대상에서 실행됐는지 모른다. 모름으로 적어 종료 문구가 남은 차단을 알리게 한다."""
+    c.execute("UPDATE run_steps SET response=? WHERE run_id=? AND status='running' AND response IS NULL AND action='wazuh.ar.firewall_drop'",
+              (json.dumps({"result": "unknown"}), run_id))
+
+
 def mark_interrupted(c):
     """서비스 시작 시: 실행 중이던 작업을 interrupted로. 자동 재실행하지 않는다(승인 대기는 그대로 둔다)."""
     rows = c.execute("SELECT * FROM playbook_runs WHERE status IN ('pending','running','verifying')").fetchall()
     for run in rows:
+        _unknown_block(c, run["id"])
         c.execute("UPDATE run_steps SET status='failed', error='서비스 재시작으로 중단됨' WHERE run_id=? AND status IN ('running','verifying')",
                   (run["id"],))
         _finish(c, run, "interrupted", "서비스 재시작으로 중단됨 — 대상의 실제 상태를 다시 확인해야 함")

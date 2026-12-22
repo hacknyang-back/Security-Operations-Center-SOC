@@ -1,0 +1,34 @@
+# 32종을 실제 Wazuh 4.14.11 규칙 엔진(logtest)에 넣은 결과
+✓ | 없는 계정 SSH | 규칙 5710 | {'src_ip': '192.0.2.10', 'user': 'oracle'} | 192.0.2.10에서 web-01에 없는 계정(oracle)으로 SSH 로그인을 시도했습니다
+✓ | 없는 계정 비밀번호 실패 | 규칙 5710 | {'src_ip': '192.0.2.10', 'user': 'admin'} | 192.0.2.10에서 web-01에 없는 계정(admin)으로 SSH 로그인을 시도했습니다
+✓ | 있는 계정 비밀번호 실패 | 규칙 5760 | {'src_ip': '192.0.2.11', 'user': 'alice'} | 192.0.2.11에서 web-01에 계정(alice)으로 SSH 로그인하려다 실패했습니다
+✓ | SSH 성공(키) | 규칙 5715 | {'src_ip': '192.0.2.12', 'user': 'alice'} | 192.0.2.12에서 web-01에 계정(alice)으로 SSH 로그인에 성공했습니다
+✓ | SSH 성공(비밀번호, IPv6) | 규칙 5715 | {'src_ip': '2001:db8::7', 'user': 'bob'} | 2001:db8::7에서 web-01에 계정(bob)으로 SSH 로그인에 성공했습니다
+✓ | 없는 계정 무차별(8회) | 규칙 5712 | {'src_ip': '192.0.2.13', 'user': 'u7'} | 192.0.2.13에서 web-01에 없는 계정으로 SSH 로그인을 반복 시도했습니다 (무차별 대입 의심)
+✓ | 있는 계정 무차별(8회) | 규칙 5763 | {'src_ip': '192.0.2.14', 'user': 'alice'} | 192.0.2.14에서 web-01에 SSH 로그인 실패가 반복됐습니다 (무차별 대입 의심)
+✓ | su 실패(일반) | 규칙 5301 | {'user': 'bob'} | web-01에서 계정(bob)으로 전환(su)하려다 실패했습니다
+✓ | su 실패(root) | 규칙 5301 | {'user': 'root'} | web-01에서 계정(root)으로 전환(su)하려다 실패했습니다
+✓ | PAM 세션 열림 | 규칙 5501 | {'user': 'root'} | web-01에서 계정(root)의 로그인 세션이 열렸습니다
+✓ | PAM 세션 닫힘 | 규칙 5502 | {'user': 'root'} | web-01에서 로그인 세션이 닫혔습니다
+✓ | sudo root | 규칙 5403 | {'user': 'root'} | web-01에서 처음 보는 사용자가 sudo를 실행했습니다
+✓ | sudo 다른 계정 | 규칙 5403 | {'user': 'postgres'} | web-01에서 처음 보는 사용자가 sudo를 실행했습니다
+✓ | 새 그룹 | 규칙 5901 | {} | web-01에 새 그룹이 만들어졌습니다
+✓ | 새 사용자 | 규칙 5902 | {'user': 'mallory'} | web-01에 새 사용자 계정(mallory)이 만들어졌습니다
+✓ | UFW 차단 | 규칙 100200 | {'src_ip': '192.0.2.20', 'dst_ip': '192.0.2.1'} | 192.0.2.20에서 web-01에 들어오려던 접속을 방화벽이 차단했습니다
+✓ | UFW 반복(12회) | 규칙 100201 | {'src_ip': '192.0.2.21', 'dst_ip': '192.0.2.1'} | 192.0.2.21에서 web-01에 들어오려던 접속이 방화벽에서 반복 차단됐습니다 (포트 스캔 의심)
+✓ | AppArmor | 규칙 52002 | {} | web-01에서 AppArmor가 프로그램 동작을 막았습니다
+✓ | 검증 표식 | 규칙 100100 | {} | HackNyang SOC 검증 표식 이벤트
+✓ | 평범한 로그 | 규칙 None | {} | Dec 23 06:32:27 web-01 app[1]: request 1 handled in 12 ms
+✓ | 원문 속 가짜 필드 | 규칙 None | {} | Unknown problem somewhere in the system.
+✓ | 사용자 이름에 넣은 가짜 출발지 | 규칙 5710 | {'src_ip': '192.0.2.15', 'user': 'x from 198.51.100.9'} | 192.0.2.15에서 web-01에 없는 계정(x from 198.51.100.9)으로 SSH 로그인을 시도했습니다
+✓ | 사용자 이름 속 가짜 출발지(포트까지) | 규칙 5710 | {'src_ip': '192.0.2.16', 'user': 'y from 198.51.100.9 port 22 ssh2'} | 192.0.2.16에서 web-01에 없는 계정(y from 198.51.100.9 port 22 ssh2)으로 SSH 로그인을 시도했습니다
+✓ | 이름 속 성공 줄 흉내 | 규칙 5710 | {'src_ip': '192.0.2.17', 'user': 'a]: Accepted x from 198.51.100.9'} | 192.0.2.17에서 web-01에 없는 계정(a]: Accepted x from 198.51.100.9)으로 SSH 로그인을 시도했습니다
+✓ | 시도 초과로 끊긴 줄 속 가짜 출발지 | 규칙 5710 | {'src_ip': '192.0.2.18', 'user': 'x 198.51.100.9 port 1'} | 192.0.2.18에서 web-01에 없는 계정(x 198.51.100.9 port 1)으로 SSH 로그인을 시도했습니다
+✓ | 끊긴 줄 속 가짜 출발지 | 규칙 5710 | {'src_ip': '192.0.2.19', 'user': 'x 198.51.100.9 port 1'} | 192.0.2.19에서 web-01에 없는 계정(x 198.51.100.9 port 1)으로 SSH 로그인을 시도했습니다
+✓ | 협상 실패 줄 끝의 가짜 출발지 | 규칙 None | {'src_ip': '192.0.2.22'} | sshd: Client did not offer an acceptable key exchange method.
+✓ | 이름 속 rhost= | 규칙 5758 | {'src_ip': '192.0.2.23', 'user': 'rhost=198.51.100.9 user=a'} | 192.0.2.23에서 web-01에 계정(rhost=198.51.100.9 user=a)으로 로그인하려다 실패했습니다
+✓ | 되풀이 묶음 속 rhost= | 규칙 5710 | {'src_ip': '192.0.2.24', 'user': 'rhost=198.51.100.9 user=a'} | 192.0.2.24에서 web-01에 없는 계정(rhost=198.51.100.9 user=a)으로 SSH 로그인을 시도했습니다
+✓ | 종료 사유 속 rhost= | 규칙 None | {'src_ip': '192.0.2.25'} | sshd: System disconnected from sshd.
+✓ | sshd가 주소를 적지 않은 줄 속 rhost= | 규칙 None | {} | sshd: Useless SSHD message without an user/ip and context.
+✓ | cron이 연 세션 | 규칙 None | {'user': 'root'} | PAM: Ignoring Annoying Ubuntu/debian cron login events.
+확인 32건: 통과 32, 실패 0

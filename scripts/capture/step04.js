@@ -145,7 +145,7 @@ const steps = {
     const dur = ms => { if (ms === null) return '-'; const x = Math.trunc(ms / 1000); return x >= 3600 ? `${Math.floor(x / 3600)}시간 ${Math.floor(x % 3600 / 60)}분` : x >= 60 ? `${Math.floor(x / 60)}분 ${x % 60}초` : `${x}초`; };
     const mean = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : null;
     const calc = () => {
-      const rows = db('soc', 'SELECT id, status, created, first_event_ts, acked_at, closed_at FROM incidents WHERE created>=? AND is_test=0', Date.now() - 30 * 86400000);
+      const rows = db('soc', 'SELECT id, status, created, first_event_ts, acked_at, closed_at FROM incidents WHERE created>=? AND is_test=0 AND ifnull(classification,\'\')!=\'test\'', Date.now() - 30 * 86400000);
       return { rows, exp: [dur(mean(rows.filter(r => r.first_event_ts !== null).map(r => r.created - r.first_event_ts))),
         dur(mean(rows.filter(r => r.acked_at !== null).map(r => r.acked_at - r.created))), dur(mean(rows.filter(r => r.closed_at !== null).map(r => r.closed_at - r.created)))] };
     };
@@ -214,11 +214,15 @@ const steps = {
 
   // MITRE 화면의 전술·기법과 경보 수를 경보 원문에서 따로 집계해 맞춰 본다(관측된 것만 나오는가)
   async mitre(s) {
+    // 기법이 속한 전술은 Manager의 ATT&CK DB에서 직접 읽는다(콘솔은 API로 읽는다). 모르는 기법은 경보에 적힌 전술 모두에 둔다
+    const own = {};
+    for (const r of JSON.parse(sh('sudo', ['-n', 'python3', '-c', "import sqlite3,json; c=sqlite3.connect('file:/var/ossec/var/db/mitre.db?mode=ro',uri=True); print(json.dumps(c.execute(\"SELECT r.external_id, t.name FROM phase p JOIN tactic t ON t.id=p.tactic_id JOIN reference r ON r.id=p.tech_id WHERE r.source='mitre-attack'\").fetchall()))"]))) (own[r[0]] = own[r[0]] || []).push(r[1]);
     const calc = () => {
       const exp = {};
       for (const r of db('events', "SELECT mitre, count(*) n FROM events WHERE kind='alert' AND test=0 AND mitre IS NOT NULL AND ts>=? GROUP BY mitre", Date.now() - 7 * 86400000)) {
         const m = JSON.parse(r.mitre);
-        for (const id of m.id || []) for (const tac of (m.tactic && m.tactic.length ? m.tactic : ['(전술 미지정)'])) exp[`${tac}|${id}`] = (exp[`${tac}|${id}`] || 0) + r.n;
+        const tacs = m.tactic && m.tactic.length ? m.tactic : ['(전술 미지정)'], mine = id => tacs.filter(t => (own[id] || []).includes(t));
+        for (const id of m.id || []) for (const tac of (mine(id).length ? mine(id) : tacs)) exp[`${tac}|${id}`] = (exp[`${tac}|${id}`] || 0) + r.n;
       }
       return exp;
     };
@@ -246,8 +250,10 @@ const steps = {
     }
     await s.page.goto(base + '/entities');
     const shown = new Set(await s.page.locator('svg.graph a:not(.incident)').evaluateAll(a => a.map(x => x.getAttribute('class') + ':' + x.querySelector('title').textContent)));
-    const missing = [...exp].filter(k => !shown.has(k)), extra = [...shown].filter(k => !exp.has(k));
-    note('엔터티 관계', `열린 사건 ${incs.length}건의 증거에서 따로 뽑은 엔터티 ${exp.size}개가 화면에 모두 있음`, exp.size > 0 && missing.length === 0, missing.join(', '));
+    // 유형마다 24개까지 그리고 뺀 수를 화면에 적는다: 그린 수 + 적은 수 = 따로 뽑은 수
+    const left = (await s.page.locator('#left-out').allTextContents()).join('');
+    const missing = ['host', 'user', 'ip'].filter((t, i) => { const of = set => [...set].filter(k => k.startsWith(t + ':')).length, said = +((left.match([/호스트 (\d+)/, /사용자 (\d+)/, /IP (\d+)/][i]) || [0, 0])[1]); return of(shown) + said !== of(exp) || of(shown) < Math.min(24, of(exp)); }), extra = [...shown].filter(k => !exp.has(k));
+    note('엔터티 관계', `열린 사건 ${incs.length}건의 증거에서 따로 뽑은 엔터티 ${exp.size}개가 화면에 있거나 뺀 수로 적혀 있음`, exp.size > 0 && missing.length === 0, missing.join(', '));
     note('엔터티 관계', '증거에 없는 엔터티는 그리지 않음', extra.length === 0, extra.join(', '));
     note('엔터티 관계', '"동시 발생이지 인과가 아님" 안내', /인과/.test(await text(s)));
     await s.page.screenshot({ path: `${out}/entities.png`, fullPage: true });

@@ -9,8 +9,8 @@ STEP	단계	상태
 02	Development Environment	✅ 완료 (화면 동작 검증 + 12-14 보완: 의존성 버전·해시 고정, docs/DEVELOPMENT.md. CI는 없음)
 03	Enterprise UI/UX Redesign	✅ 완료 (2026-12-14: 로그인 재설계, 화면 감사, 브랜드 통일, 개요 화면 재배치, 커밋 56a9fb1. STEP 03 이름으로 먼저 한 수집 확장도 완료)
 04	Deep Functional Audit & Remediation	✅ 완료 (기능 56/67 VERIFIED, 결함 4건 수정, 커밋 ef5092f)
-05	Security Assurance & Trust Center	✅ 완료 (176항목: PASS 153, 수정함 15, FAIL 0, 미확인 8, 커밋 9c2b2dc·d963c40)
-06	Stable Baseline Release (v1.0.0)	✅ 완료 (2026-12-15, docs/STEP06_REPORT.md)
+05	Security Assurance & Trust Center	✅ 완료 (당시 176항목: PASS 153, 수정함 15, FAIL 0, 미확인 8, 커밋 9c2b2dc·d963c40. v1.1.0 재실행: PASS 152, 수정함 17, FAIL 0, 미확인 7)
+06	Stable Baseline Release	✅ 완료 (2026-12-15, docs/STEP06_REPORT.md. 게시할 기준선은 v1.1.0이고 v1.0.0은 게시하지 않음)
 07	GitHub 공개 & README 꾸미기	✅ 완료 (2026-12-14, 06보다 먼저 수행)
 08	HackNyang 제품군 연동	예정
 09	Detection Engineering	예정
@@ -18,6 +18,7 @@ STEP	단계	상태
 11	Soak & Scale (운영 내구성)	예정
 12	Red Team / Blue Team 통합 실증	예정
 13	Final Security & Regression → AI-Integrated Release (v2.0)	예정
+단계 밖에서 한 일: 안정화·경량화·디자인 개선(2026-12-22~23, 기능 확장 없음, `SOC-RESULT.md`). 완료 단계 수는 7/13 그대로다. 11단계의 항목(8시간 연속, 보존 실삭제, 노드 5~10대)을 대신하지 않는다.
 진행 순서: 05 → 03(UI/UX) → 07(먼저 수행) → 02 보완 → 06 → 08 → 09 → 10 → 11 → 12 → 13 (상태 갱신 2026-12-15)
 
 STEP별 범위
@@ -32,14 +33,14 @@ SOC 사용성·디자인 집중 개선, 화면 감사(경로 × 한/영 × Light
 재설계 뒤 화면 회귀 207건 재실행
 참고: STEP 03 이름으로 수행한 수집 확장 작업(Windows 에이전트, Syslog·JSON, 새 설치, 3노드 측정)은 완료
 04 · Deep Functional Audit & Remediation ✅
-66행 중 55행 VERIFIED, 결함 4건 수정, 실검증 57건 + 화면 회귀 207건 + 자동 테스트 55건 통과
+당시 66행 중 55행 VERIFIED(지금은 67행 중 56행), 결함 4건 수정, 실검증 57건 + 화면 회귀 207건 + 자동 테스트 55건 통과
 남은 11행: 외부 Connector, FAC Aegis 연동, AI Provider(Anthropic·OpenAI 호환), Scenario 02 실제 센서 / 한 줄 문장·위험 점수 일부 / PLANNED 4개
 05 · Security Assurance & Trust Center ✅
 공통 검사: 경로 약 70개 역할별 호출, 세션·CSRF·로그인 제한·헤더·입력 검증·SSRF·비밀값·의존성 (FAC처럼 SAST/SCA/비밀/DAST/악성코드/네트워크/행위/무결성/입력/접근 10개 분야)
 SOC 특화: 승인·요청 분리, 마스킹·원본 열람 감사, AI 프롬프트 인젝션이 대응을 일으키지 못하는지, SOAR 보호 대상·승인 뒤 파라미터 고정
 Trust Center: 기존 /trust 화면에 결과·증거 추가
 산출물: docs/STEP05_REPORT.md
-06 · Stable Baseline Release (v1.0.0)
+06 · Stable Baseline Release (v1.1.0) ✅
 설치본, SHA-256 무결성, 업그레이드·롤백, README, GitHub Release, AI 연동 이전으로 돌아올 수 있는 기준 태그.
 
 07 · GitHub 공개 & README 꾸미기 ✅

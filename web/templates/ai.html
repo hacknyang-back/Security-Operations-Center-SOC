@@ -2,7 +2,7 @@
 {% block title %}{{ _('AI 분석 센터') }}{% endblock %}
 {% block main %}
 <h1>{{ _('AI 분석 센터') }}</h1>
-{{ m.chain([(_('사건 증거'), _('최대 N건, 마스킹')), (_('신뢰할 수 없는 데이터 블록'), _('로그 속 지시는 따르지 않음')), ('AI Provider', s.provider), (_('서버 검증'), _('구조화 응답 · 근거 ID 범위')), (_('분석가'), _('채택 · 수정 · 거부'))], _('AI는 판단을 돕습니다. 탐지는 Wazuh가, 결정은 사람이 합니다. AI는 도구를 실행할 수 없고, 제안은 승인 전까지 아무것도 바꾸지 않습니다.')) }}
+{{ m.chain([(_('사건 증거'), _('최대 N건, 마스킹')), (_('신뢰할 수 없는 데이터 블록'), _('로그 속 지시는 따르지 않음')), ('AI Provider', s.provider), (_('서버 검증'), _('구조화 응답 · 근거 ID 범위')), (_('분석가'), _('채택 · 수정 · 거부'))], _('AI는 판단을 돕습니다. 탐지는 Wazuh가, 결정은 사람이 합니다. AI는 도구를 실행할 수 없고, 제안은 기록으로만 남습니다. 조치는 사람이 따로 요청합니다.')) }}
 <section class="panel strip"><dl class="facts"><div><dt>Provider</dt><dd>{{ _(providers[s.provider].title) if s.provider in providers else _('미연결') }}</dd></div>{% if s.provider in providers %}<div><dt>{{ _('모델') }}</dt><dd>{{ s.model or 'default' }}</dd></div>
 <div><dt>AI Monitoring</dt><dd>{{ m.label('켜짐 (level ≥ ' ~ s.monitoring_min_level ~ ')' if s.monitoring else '꺼짐', 'ok' if s.monitoring else 'planned') }}</dd></div>{% endif %}</dl><a class="btn" href="/ai/provider">{{ m.ic('plug') }}{{ _('Provider 설정') }}</a></section>
 {% if s.provider not in providers %}<div class="empty"><h3>{{ _('AI Provider가 연결되지 않았습니다') }}</h3><p>{{ _('수동 분석(타임라인·증거·메모·보고서)과 탐지·대응은 AI 없이 그대로 동작합니다.') }}</p><p><a href="/ai/provider">{{ _('Provider 연결하기') }}</a></p></div>{% endif %}

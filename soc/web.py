@@ -137,6 +137,8 @@ def prefs(ctx: Ctx = Depends(need())):
     resp = RedirectResponse(ctx.back("/"), 303)
     if ctx.f("lang") in ("ko", "en"):
         resp.set_cookie("lang", ctx.f("lang"), max_age=31536000, samesite="strict", secure=True)
+    if ctx.f("design") in ("classic", "ember"):
+        resp.set_cookie("design", ctx.f("design"), max_age=31536000, samesite="strict", secure=True)
     if ctx.f("theme") in ("light", "dark"):
         resp.set_cookie("theme", ctx.f("theme"), max_age=31536000, samesite="strict", secure=True)
     return resp
@@ -205,7 +207,8 @@ def main():
                          "평문 HTTP로는 시작하지 않습니다 (scripts/gen-tls.sh).")
     uvicorn.run(app, host=w["host"], port=w["port"], ssl_certfile=w["tls_cert"] or None,
                 ssl_keyfile=w["tls_key"] or None, workers=1, access_log=False, server_header=False,
-                proxy_headers=False)
+                proxy_headers=False,
+                timeout_graceful_shutdown=5)  # 열어 둔 브라우저 연결을 끝없이 기다리면 재시작이 늦어진다(실측: 유휴 연결 하나로 30초 넘게 안 꺼짐)
 
 
 if __name__ == "__main__":

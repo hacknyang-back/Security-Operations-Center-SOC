@@ -47,7 +47,8 @@ function inspect(lang) {
   // 화면 밖으로 잘리는 요소(가로)
   for (const e of main.querySelectorAll('.panel, table, form, .kpi, .cols2 > *')) {
     if (!vis(e)) continue; const r = e.getBoundingClientRect();
-    if (r.right > innerWidth + 2 && getComputedStyle(e.parentElement).overflowX === 'visible') { out.issues.push('가로로 잘림: ' + e.tagName + '.' + e.className + ' right=' + Math.round(r.right)); break; }
+    let x = e.parentElement; while (x && x !== main && !/auto|scroll/.test(getComputedStyle(x).overflowX)) x = x.parentElement;   // 옆으로 넘기는 칸 안이면 잘린 것이 아니다
+    if (r.right > innerWidth + 2 && (!x || x === main)) { out.issues.push('가로로 잘림: ' + e.tagName + '.' + e.className + ' right=' + Math.round(r.right)); break; }
   }
   // 표가 들어 있는 칸보다 넓어 오른쪽이 잘리는 경우(화면 폭 안이라 위 검사에 안 걸린다)
   for (const t of main.querySelectorAll('table')) {
@@ -60,6 +61,11 @@ function inspect(lang) {
   for (const b of document.querySelectorAll('button, a.btn')) if (vis(b) && !b.innerText.trim() && !b.getAttribute('aria-label') && !b.title) out.issues.push('이름 없는 버튼: ' + b.outerHTML.slice(0, 80));
   for (const i of main.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea'))
     if (vis(i) && !i.getAttribute('aria-label') && !i.placeholder && !i.title && !(i.id && document.querySelector('label[for="' + i.id + '"]')) && !i.closest('label')) out.issues.push('이름 없는 입력: ' + (i.name || i.outerHTML.slice(0, 60)));
+  // 글자는 보이는데 정작 누를 칸이 눌려 사라졌거나 줄 전체로 늘어난 입력(일반 입력칸의 폭 규칙이 체크 상자에 걸린 경우)
+  for (const i of document.querySelectorAll('input:not([type=hidden]), select, textarea, button')) {
+    const r = i.getBoundingClientRect();
+    if (i.parentElement && vis(i.parentElement) && getComputedStyle(i).display !== 'none' && (r.width < 8 || r.height < 8 || (/checkbox|radio/.test(i.type) && r.width > 32))) out.issues.push('크기가 잘못된 입력: ' + (i.name || i.outerHTML.slice(0, 60)) + ' ' + Math.round(r.width) + '×' + Math.round(r.height));
+  }
   for (const i of document.images) if (i.complete && !i.naturalWidth) out.issues.push('깨진 이미지: ' + i.src);
   if (lang === 'en') {
     // 영어 화면에 남은 한글. 저장된 원문(사건 메모·AI 결과·로그·플레이북 이름 등)은 data-raw로 표시된 영역이라 제외한다.

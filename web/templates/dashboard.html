@@ -1,11 +1,11 @@
 {% extends "base.html" %}{% import "_macros.html" as m with context %}
 {% block title %}{{ _('보안 개요') }}{% endblock %}
 {% block main %}
-<div class="page-head"><div><p class="meta">{{ now|ts('%Y-%m-%d %H:%M') }} {{ tzname }} {{ _('기준') }} · {{ _('지난 24시간') }}</p><h1>{{ _('보안 개요') }}</h1></div>
+<div class="page-head"><div><p class="meta">{{ now|ts('%Y-%m-%d %H:%M') }} {{ tzname }} {{ _('시각 기준') }} · {{ _('지난 24시간') }}</p><h1>{{ _('보안 개요') }}</h1></div>
   <div class="row"><a class="btn" href="/alerts">{{ m.ic('bell') }}{{ _('경보 센터') }}</a><a class="btn primary" href="/explorer?range=24h">{{ m.ic('search') }}{{ _('로그 검색 열기') }}</a></div></div>
 {% set total_agents = agents.values()|sum %}{% set active = agents.get('active', 0) %}{% set waiting = (todo.approvals or 0) + (todo.unassigned or 0) + (todo.critical or 0) %}
 {# 분석가가 보는 순서: 지금 처리할 일 → 열린 사건·수집 이상 → 숫자 → 추이. 1366×768 첫 화면에 앞의 둘이 들어온다 #}
-<section class="now hn-hero"><img class="hn-mascot" src="/static/brand/sentinel-384.png?v={{ version }}" alt="" width="72" height="72">
+<section class="now hn-hero"><img class="hn-mascot" src="/static/brand/sentinel-384.png?v={{ asset }}" alt="" width="72" height="72">
     <div><h2>{{ _('지금 처리할 일') }}</h2>
     <p class="hint">{% if waiting %}{{ _('기다리는 일') }} <b class="num">{{ waiting }}</b>{{ _('건') }} · {{ _('숫자를 누르면 해당 목록이 열립니다') }}{% else %}{{ _('지금 기다리는 일이 없습니다.') }}{% endif %}</p></div>
     <ul class="todo">

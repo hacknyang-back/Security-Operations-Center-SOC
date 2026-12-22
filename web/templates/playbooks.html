@@ -5,7 +5,7 @@
 {{ m.chain([('playbooks/*.yaml', _('정의 (트리거·조건·승인·Action·검증)')), (_('검증'), _('등록된 Action · 승인 선행 · 입력 스키마')), (_('실행기'), _('상태 머신')), ('soc.db', _('실행·단계 이력'))], _('아래 흐름도는 YAML 정의와 같은 데이터에서 그립니다. 범용 셸 실행은 없으며 등록된 Action만 쓸 수 있습니다.')) }}
 <div class="cols2">
 <div>
-<nav class="tabs">{% for id, p in pbs.items() %}<a href="/playbooks?id={{ id }}" {{ 'aria-current=page' if sel and sel.id == id }}>{{ _(p.name or id) }}{% if p._errors %} ⚠{% endif %}</a>{% endfor %}</nav>
+<nav class="tabs">{% for id, p in pbs.items() %}<a href="/playbooks?id={{ id }}" {{ 'aria-current=page' if sel and sel.id == id }} {{ 'data-raw' if not p._builtin }}>{{ _(p.name or id) }}{% if p._errors %} ⚠{% endif %}</a>{% endfor %}</nav>
 {% if sel %}
 <p data-raw>{{ sel.description }}</p>
 <p class="row"><span>{{ _('트리거') }}: <b>{{ (sel.trigger or {}).get('on', 'manual') }}</b>{% if (sel.trigger or {}).get('when') %} <code>{{ sel.trigger.when }}</code>{% endif %}</span>{% if sel.target %}<span>{{ _('대상') }}: <code>{{ sel.target|join(', ') }}</code></span>{% endif %}<span class="lab">{{ _('기본 제공') if sel._builtin else _('사용자 정의') }}</span></p>

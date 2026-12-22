@@ -9,7 +9,7 @@ from .. import humanize, incidents, store
 from ..db import now_ms
 from ..wazuh import WazuhError
 from ..masking import mask
-from ..webcore import Ctx, ago, cfg, fmt_iso, need, render, sev_of_level, state, topbar_health
+from ..webcore import Ctx, ago, cfg, fmt_iso, need, render, sev_of_level, state, topbar_health, tz
 
 router = APIRouter()
 DAY = 86400_000
@@ -30,10 +30,11 @@ def dashboard(ctx: Ctx = Depends(need())):
     runs = {r["status"]: r["n"] for r in c.execute(  # 열린 사건 수와 같은 기준: 테스트 사건의 실행은 세지 않는다
         "SELECT status, count(*) n FROM playbook_runs WHERE created>=? AND ifnull(incident_id,0) NOT IN"
         " (SELECT id FROM incidents WHERE is_test=1) GROUP BY status", (now - 7 * DAY,))}
-    w = wz()
+    w, top = wz(), store.alert_summary(c, now - DAY)
     agents = {}
     for a in (w.agents if w else []):
-        agents[a["status"]] = agents.get(a["status"], 0) + 1
+        if a["status"] != "unknown":  # Manager에 물어볼 수 없으면 '연결 없음'이 아니라 '모름'이다
+            agents[a["status"]] = agents.get(a["status"], 0) + 1
     delay, ingest, sources = store.ingest_delay(c), store.ingest_status(c), store.sources(c, now)
     todo = c.execute("SELECT (SELECT count(*) FROM playbook_runs WHERE status='waiting_approval') approvals,"
                      " sum(status!='closed' AND assignee IS NULL) unassigned,"
@@ -42,10 +43,7 @@ def dashboard(ctx: Ctx = Depends(need())):
                   anomalies=collection_anomalies(w, sources, ingest, delay, topbar_health(c)["ingest"]),
                   open_inc=c.execute(f"SELECT i.*, {incidents.HOST_SQL} FROM incidents i WHERE is_test=0 AND status!='closed'"
                                      " ORDER BY risk_score DESC, id DESC LIMIT 6").fetchall(),
-                  sev=store.severity_distribution(c, now - DAY), f=f,
-                  top_rules=store.top(c, {"range": "24h", "kind": "alert"}, "rule_id", 8),
-                  rule_names={r["rule_id"]: r["d"] for r in store.rule_history(c, now - DAY, 50)},
-                  top_agents=store.top(c, {"range": "24h", "kind": "alert"}, "agent_name", 8),
+                  sev=top["sev"], f=f, top_rules=top["rules"], rule_names=top["names"], top_agents=top["agents"],
                   recent=c.execute("SELECT * FROM incidents WHERE is_test=0 ORDER BY id DESC LIMIT 8").fetchall(),
                   ingest=ingest, delay=delay)
 
@@ -68,7 +66,7 @@ def collection_anomalies(w, sources, ingest, delay, ingest_state):
     for a in agents:
         if a["status"] == "active":
             active.add(a["id"])
-        elif a["id"] != "000":
+        elif a["id"] != "000" and a["status"] != "unknown":  # 모르는 이유(API 응답 없음)는 위에서 한 번만 알린다
             seen = fmt_iso(a.get("lastKeepAlive"))
             out.append(("bad", f"{a['name']} 에이전트 응답 없음",
                         f"마지막 연결 {seen}" if seen != "-" else "연결된 적이 없습니다", f"/agents/{a['id']}"))
@@ -97,13 +95,13 @@ def api_live(ctx: Ctx = Depends(need())):
         after = int(q.get("after") or 0)
         if after == 0:  # 첫 조회는 최근 50건만
             after = max(0, store.max_id(ctx.db) - 50)
-        rows = store.live(ctx.db, after, q)
+        rows, skipped = store.live(ctx.db, after, q)
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     st = store.ingest_status(ctx.db)
     newest = max((r["last_event_ts"] or 0 for r in st), default=0)
     lagb = sum(r["lag_bytes"] or 0 for r in st)
-    return {"last": rows[-1]["id"] if rows else after, "lag_bytes": lagb,
+    return {"last": rows[-1]["id"] if rows else after, "skipped": skipped, "lag_bytes": lagb,
             "lag_s": round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
             "rows": [dict(uid=r["uid"], ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
                           rule_desc=r["rule_desc"], agent_name=r["agent_name"], message=mask(r["message"] or "")[0][:300],
@@ -145,10 +143,8 @@ def agent_detail(agent_id: str, ctx: Ctx = Depends(need())):
 def metrics(ctx: Ctx = Depends(need())):
     days = ctx.qint("days", 30, 1, 3650)
     m, by = incidents.metrics(ctx.db, now_ms() - days * DAY)
-    daily = ctx.db.execute("SELECT strftime('%Y-%m-%d', created/1000, 'unixepoch', 'localtime') d, count(*) n,"
-                           " sum(status='closed') closed FROM incidents WHERE created>=? AND is_test=0 GROUP BY d ORDER BY d",
-                           (now_ms() - days * DAY,)).fetchall()
-    cls = ctx.db.execute("SELECT ifnull(classification,'(미분류)') k, count(*) n FROM incidents WHERE created>=? AND is_test=0"
+    daily = incidents.daily(ctx.db, now_ms() - days * DAY, tz())
+    cls = ctx.db.execute("SELECT ifnull(classification,'(미분류)') k, count(*) n FROM incidents WHERE created>=? AND " + incidents.REAL +
                          " AND status='closed' GROUP BY k", (now_ms() - days * DAY,)).fetchall()
     return render(ctx, "metrics.html", mx=m, by=by, days=days, daily=daily, cls=cls)
 

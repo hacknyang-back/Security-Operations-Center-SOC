@@ -2,7 +2,7 @@
 {% block title %}{{ _('실시간 이벤트') }}{% endblock %}
 {% block main %}
 <h1>{{ _('실시간 이벤트') }}</h1>
-{{ m.chain([('alerts.json / archives.json', _('Manager가 기록')), ('hnsoc-ingest', _('1초 주기 tail')), ('events.db', _('반입 순서(id)')), ('/api/live', _('3초 주기 조회'))], _('표시되는 지연은 Manager 기록 시각과 SOC 반입 시각의 차이입니다.')) }}
+{{ m.chain([('alerts.json / archives.json', _('Manager가 기록')), ('hnsoc-ingest', _('1초 주기 tail')), ('events.db', _('반입 순서(id)')), ('/api/live', _('3초 주기 조회'))], _('반입 지연은 아직 읽지 못한 로그가 있을 때 마지막으로 반입한 이벤트가 몇 초 전 것인지이고, 밀린 로그가 없으면 0초입니다.')) }}
 <form id="live-form" class="filters">
   <input class="q" name="q" placeholder="{{ _('전문 검색 필터') }}">
   <select name="kind" aria-label="{{ _('종류') }}"><option value="">{{ _('경보+이벤트') }}</option><option value="alert">{{ _('경보만') }}</option><option value="event">{{ _('이벤트만') }}</option></select>
@@ -10,7 +10,7 @@
   <input name="level" placeholder="level ≥" size="6" inputmode="numeric">
   <label class="chk"><input type="checkbox" name="test" value="1"> {{ _('부하·합성 포함') }}</label>
   <button type="button" id="live-pause" data-pause="{{ _('일시정지') }}" data-resume="{{ _('다시 시작') }}">{{ _('일시정지') }}</button>
-  <span id="live-stat" class="meta" role="status"></span>
+  <span id="live-stat" class="meta" role="status" aria-live="off"></span>
 </form>
 <div id="live"><table class="grid rows-click"><thead><tr><th>{{ _('시각') }}</th><th>{{ _('유형') }}</th><th>Lv</th><th>{{ _('자산') }}</th><th>{{ _('규칙 / 메시지') }}</th></tr></thead><tbody></tbody></table></div>
 {% endblock %}

@@ -10,9 +10,9 @@
 <h2>Scenario 01A — {{ _('반복 인증 실패 관제') }}</h2>
 <p class="hint">{{ _('필요: Manager, 반입기. 에이전트가 없으면 SOC VM 자신의 SSH(agent 000)로 진행합니다.') }}</p>
 <ol class="steps">
-{% call step('01a.1', _('인증 실패를 만든다')) %}{{ _('실습 대상 VM에 없는 계정으로 SSH 로그인을 8회 이상 시도합니다.') }}<pre>for i in $(seq 1 8); do ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no nouser-hnsoc@&lt;{{ _('대상 IP') }}&gt; true; done</pre>{% endcall %}
+{% call step('01a.1', _('인증 실패를 만든다')) %}{{ _('실습 대상 VM에 없는 계정으로 SSH 로그인을 8회 이상 시도합니다. 암호를 물으면 아무 값이나 넣습니다. 01B에서 차단까지 해 보려면 SOC VM도 에이전트도 아니고 보호 목록에도 없는 다른 실습 PC에서 시도하세요.') }}<pre>for i in $(seq 1 8); do ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 nouser-hnsoc@&lt;{{ _('대상 IP') }}&gt; true; done</pre>{% endcall %}
 {% call step('01a.2', _('이벤트와 경보를 확인한다')) %}<a href="/explorer?q=nouser-hnsoc&range=15m">{{ _('로그 탐색에서 nouser-hnsoc 검색') }}</a> — {{ _('이벤트(archives)와 경보(규칙 5710/5712 등)가 따로 보이는지, 원본 JSON에 srcip가 있는지 봅니다.') }}{% endcall %}
-{% call step('01a.3', _('상관분석이 만든 사건을 연다')) %}<a href="/incidents">{{ _('사건 센터') }}</a> — {{ _('"반복 인증 실패" 사건의 타임라인에서 어떤 기준(같은 출발지, 10분, 5회)이 충족됐는지 확인합니다.') }}{% endcall %}
+{% call step('01a.3', _('상관분석이 만든 사건을 연다')) %}<a href="/incidents">{{ _('사건 센터') }}</a> — {{ _('"반복 인증 실패" 사건의 타임라인에서 어떤 기준(같은 출발지, 10분 안에 인증 실패 경보 5건)이 충족됐는지 확인합니다.') }}{% endcall %}
 {% call step('01a.4', _('증거와 위험 점수를 읽는다')) %}{{ _('증거 탭에서 원본 스냅샷과 해시를, 오른쪽에서 위험 점수의 근거 항목을 확인합니다.') }}{% endcall %}
 {% call step('01a.5', _('AI 분석을 요청하고 근거를 대조한다 (선택)')) %}{{ _('AI 분석 탭에서 요청한 뒤, 인용된 증거 ID를 눌러 결론과 맞는지 직접 비교하고 채택·수정·거부를 기록합니다.') }}{% endcall %}
 {% call step('01a.6', _('사건을 분류해 종료하고 보고서를 만든다')) %}{{ _('상태를 closed로 바꾸며 분류와 사유를 적고, 보고서를 HTML로 내보냅니다.') }} <a href="/reports">{{ _('보고서') }}</a>{% endcall %}
@@ -27,8 +27,8 @@
 </ol>
 <h2>Scenario 02 — {{ _('경보가 아닌 이벤트 헌팅') }}</h2>
 <ol class="steps">
-{% call step('02.1', _('표식이 있는 로그를 남긴다')) %}<pre>logger "HNSOC-TEST-$(uuidgen) lab hunting practice"</pre>{% endcall %}
-{% call step('02.2', _('이벤트 검색으로 찾고 검색을 저장한다')) %}<a href="/explorer?kind=event&q=HNSOC-TEST&range=15m">{{ _('HNSOC-TEST 검색') }}</a> — {{ _('경보가 없어도 archives에서 찾을 수 있습니다. "이 검색 저장"으로 헌팅 목록에 넣습니다.') }}{% endcall %}
+{% call step('02.1', _('표식이 있는 로그를 남긴다')) %}<pre>logger "HNSOC-HUNT-$(uuidgen) lab hunting practice"</pre>{% endcall %}
+{% call step('02.2', _('이벤트 검색으로 찾고 검색을 저장한다')) %}<a href="/explorer?kind=event&q=HNSOC-HUNT&range=15m">{{ _('HNSOC-HUNT 검색') }}</a> — {{ _('이 표식에 맞는 규칙은 없으므로 경보는 생기지 않지만 archives에서 찾을 수 있습니다. "이 검색 저장"으로 헌팅 목록에 넣습니다.') }}{% endcall %}
 {% call step('02.3', _('찾은 이벤트를 사건의 증거로 승격한다')) %}{{ _('결과를 선택해 "사건의 증거로 승격"을 누릅니다.') }}{% endcall %}
 </ol>
 <h2>Scenario 03 — Windows {{ _('계정 이벤트') }} {{ m.label('VERIFIED') }}</h2>

@@ -90,6 +90,50 @@ def test_multi_signal_ignores_configuration_checks(env):
     assert c.execute("SELECT count(*) FROM evidence").fetchone()[0] == 3   # SCA 경보는 증거로 딸려 오지 않는다
 
 
+def test_multi_signal_is_found_behind_a_noisy_rule(env):
+    """한 규칙이 수백 건 쏟아져도 그 앞에 있던 다른 규칙을 잊지 않는다."""
+    c, alert = env
+    alert(["a"], level=8, rule="900001", ip=None, sec=0)
+    for i in range(249):
+        alert(["c"], level=8, rule="900003", ip=None, sec=1 + i)
+    correlate.run_once(c)
+    assert incidents_of(c) == []
+    alert(["b"], level=8, rule="900002", ip=None, sec=300)
+    correlate.run_once(c)
+    assert incidents_of(c) == [("host_multi_signal", "agent:001")]
+    got = {r[0] for r in c.execute("SELECT DISTINCT json_extract(snapshot,'$.rule.id') FROM evidence")}
+    assert got == {"900001", "900002", "900003"}
+
+
+@pytest.mark.parametrize("twins, suppressed", [(2, False), (1, True)])
+def test_multi_signal_behind_noise_with_a_twin_or_a_suppressed_alert(env, twins, suppressed):
+    """세 번째 규칙이 같은 순간에 두 건 오거나, 같은 규칙의 억제된 경보가 먼저 있어도 놓치지 않는다."""
+    c, alert = env
+    if suppressed:
+        c.execute("INSERT INTO suppressions(name,reason,src_ip,created_by,created,expires,enabled,approved_by) VALUES ('s','r','203.0.113.1','a',1,?,1,'b')", (db.now_ms() + 10 ** 9,))
+    alert(["a"], level=8, rule="900001", ip=None, sec=0)
+    for i in range(250):
+        alert(["c"], level=8, rule="900003", ip=None, sec=1 + i)
+    if suppressed:
+        alert(["b"], level=8, rule="900002", ip="203.0.113.1", sec=299)
+    for _ in range(twins):
+        alert(["b"], level=8, rule="900002", ip="198.51.100.7", sec=300)
+    correlate.run_once(c)
+    assert ("host_multi_signal", "agent:001") in incidents_of(c)
+
+
+def test_noise_does_not_make_every_alert_read_the_whole_window(env):
+    """창 전체를 읽는 것은 최근 200건에 없던 규칙이 처음 왔고 아직 기준에 못 미칠 때뿐이다."""
+    c, alert = env
+    for i in range(600):                       # 열 건 중 하나는 21종이 돌아가며 온다: 저마다 최근 200건 안에 한 번뿐이다
+        alert(["c"], level=8, rule=f"9001{i // 10 % 21 if i % 10 == 0 else 99:02d}", ip=None, sec=i)
+    seen = []
+    c.set_trace_callback(lambda q: seen.append(q) if "GROUP BY rule_id" in q else None)
+    correlate.run_once(c)
+    c.set_trace_callback(None)
+    assert len(seen) <= 2 and len(incidents_of(c)) == 1
+
+
 def test_suppressed_alerts_are_kept_but_not_used(env):
     c, alert = env
     c.execute("INSERT INTO suppressions(name,rule_id,reason,created_by,approved_by,created,expires) VALUES (?,?,?,?,?,?,?)",
