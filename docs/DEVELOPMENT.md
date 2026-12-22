@@ -92,13 +92,13 @@ python3 -m venv /tmp/pt && /tmp/pt/bin/pip install pip-tools
 ## 7. 릴리스 묶음 만들기
 
 ```bash
-v=1.1.0          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
+v=1.1.1          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
 git tag -a "v$v" -m "HackNyang SOC Sentinel v$v"
 git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hacknyang-soc-sentinel-$v.tar.gz" "v$v"
 (cd dist && sha256sum "hacknyang-soc-sentinel-$v.tar.gz" > SHA256SUMS)
 ```
 
-릴리스 후보(`1.1.1-rc1`)는 태그 없이 커밋에서 바로 만든다(`git archive … HEAD`). 정식 판은 `VERSION`에서 `-rc1`을 떼고 다시 만든다.
+릴리스 후보(예: `1.1.1-rc1`)는 태그 없이 커밋에서 바로 만든다(`git archive … HEAD`). 정식 판은 `VERSION`에서 `-rc1`을 떼고 다시 만든다.
 
 `dist/`는 git이 무시한다. 앞 버전의 `SHA256SUMS`는 덮어쓰기 전에 `SHA256SUMS-<앞 버전>`으로 옮겨 둔다(v1.0.0 묶음과 `SHA256SUMS-1.0.0`이 그렇게 남아 있다).
 

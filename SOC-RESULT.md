@@ -1,8 +1,8 @@
 # SOC-RESULT — HackNyang SOC Sentinel 종합 개선 결과
 
-기간 2026-12-22 ~ 23 · 기준 v1.1.0(`fab05bb`) · 브랜치 `improvement/hkc-20261222` · 버전 **1.1.1-rc1**(릴리스 후보)
+기간 2026-12-22 ~ 23 · 기준 v1.1.0(`fab05bb`) · 브랜치 `improvement/hkc-20261222` · 버전 **1.1.1**
 
-커밋과 push는 이 브랜치에만 했다. **main 병합, 태그, GitHub Release는 하지 않았다**(사용자 확인 뒤 결정).
+2026-12-23에 사용자 지시로 main에 병합하고 v1.1.1로 릴리스했다. 아래 검사는 릴리스 후보 1.1.1-rc1에서 한 것이고, 1.1.1은 거기서 판 번호와 문서만 바꿨다.
 
 새 엔진이나 새 기능 영역은 더하지 않았다. 제품 이름, 브랜드, 마스코트, 로드맵(7/13)은 그대로다.
 검사 방법과 원본 기록은 `VERIFICATION.md`, 다시 시작하는 방법은 `NEXT.md`, 결정의 이유는 `docs/DECISIONS.md` 29번에 있다.
@@ -232,8 +232,8 @@ SSH 출발지 수정은 검토할 때마다 뚫렸으므로 마지막에는 사�
 
 ## 9. 권장 후속 순서
 
-1. 이 브랜치를 확인하고 main 병합을 정한다. 병합하면 `NEXT.md`의 순서로 1.1.1을 만든다.
-2. 병합 전에 설치본에 올려 `soc-ctl verify`, `verify_install.sh`, `host_checks.py`를 돌린다.
+1. ~~main 병합과 1.1.1 릴리스~~ (2026-12-23 완료)
+2. 설치본에 1.1.1을 올려 `soc-ctl verify`, `verify_install.sh`, `host_checks.py`를 돌린다.
 3. 실제 AI Provider로 분석 한 건을 확인한다(증거가 상한을 넘는 사건으로).
 4. 개요 화면의 데이터 소스 요약을 시간별 집계로 바꾼다. 로그가 많은 곳에서 가장 먼저 느려질 화면이다(7절).
 5. 로드맵 11의 8시간 연속 실행과 보존 실삭제. **최종 코드로** 돌리고, 호스트 PC의 절전을 끈 상태에서 한다. 이번에 79분에서 끝난 이유가 그것으로 보인다.
@@ -255,7 +255,7 @@ SSH 출발지 수정은 검토할 때마다 뚫렸으므로 마지막에는 사�
 
 ## 11. Git 상태
 
-- 브랜치 `improvement/hkc-20261222`에 커밋하고 `origin`에 push했다. 기준은 `fab05bb`(main)이다. 커밋 번호는 `git log -1 improvement/hkc-20261222`로 본다.
-- **하지 않은 것**: main 병합, 태그, GitHub Release.
-- 릴리스 후보: `dist/hacknyang-soc-sentinel-1.1.1-rc1.tar.gz`, `dist/SHA256SUMS`. 변경 패치: `dist/improve-1222/soc-improve-1222.patch`. `dist/`는 git이 무시하므로 이 PC에만 있다.
+- `improvement/hkc-20261222`(기준 `fab05bb`)를 main에 이어 붙였다(fast-forward, 병합 커밋 없음). 개선 내용은 커밋 `c362d6a`, 판 번호와 문서는 태그 `v1.1.1`의 커밋이다. 브랜치는 지우지 않았다.
+- 태그 `v1.1.1`과 GitHub Release를 냈다. 묶음과 `SHA256SUMS`는 Release에 있다.
+- 이 PC의 사본: `dist/hacknyang-soc-sentinel-1.1.1.tar.gz`, `dist/SHA256SUMS`. 변경 패치: `dist/improve-1222/soc-improve-1222.patch`. `dist/`는 git이 무시하므로 이 PC에만 있다.
 - 다른 제품 저장소와 HKC는 고치지 않았다.

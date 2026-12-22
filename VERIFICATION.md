@@ -1,7 +1,7 @@
-# VERIFICATION — 검사 기록 (2026-12-22 ~ 23, v1.1.1-rc1)
+# VERIFICATION — 검사 기록 (2026-12-22 ~ 23, v1.1.1)
 
 이 파일은 이번에 새로 만들었다. v1.1.0까지의 기록은 README의 "검증 기록", `docs/TEST_REPORT.md`, `docs/STEP0*_REPORT.md`에 있다.
-대상은 브랜치 `improvement/hkc-20261222`의 1.1.1-rc1(기준 `fab05bb`)이다. 결과의 해석은 `SOC-RESULT.md`, 원본 수치는 `evidence/improve-1222/`.
+아래 검사의 대상은 릴리스 후보 1.1.1-rc1(커밋 `c362d6a`, 기준 `fab05bb`)이다. 정식 1.1.1은 거기서 판 번호(`soc/config.py`의 `VERSION`)와 문서만 바꾼 것이라, 자동 시험과 묶음 확인만 다시 했다(`evidence/release-1.1.1/`). 결과의 해석은 `SOC-RESULT.md`, 원본 수치는 `evidence/improve-1222/`.
 
 ## 1. 환경
 

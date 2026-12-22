@@ -12,7 +12,7 @@ STEP 01~13. **진행 순서: 05 → 03(UI/UX) → 02 보완 → 06 → 07 → 08
 | 03 | Enterprise UI/UX Redesign | 완료 (12-14: 로그인 재설계, 화면 감사, 재설계 B, 개요 화면 재배치. 커밋 `56a9fb1`) |
 | 04 | Deep Functional Audit & Remediation | 완료 (당시 55/66, 지금 56/67 VERIFIED, 커밋 ef5092f) |
 | 05 | Security Assurance & Trust Center | 완료 (당시 176항목: PASS 153, 수정함 15, FAIL 0, 미확인 8. v1.1.0 재실행: PASS 152, 수정함 17, FAIL 0, 미확인 7. 결함 7건 수정) |
-| 06 | Stable Baseline Release (v1.1.0) | 완료 (12-15). v1.0.0은 `docs/STEP06_REPORT.md`, 태그와 묶음은 로컬에만 두고 **게시하지 않음**(사용자 결정). 게시할 기준선은 v1.1.0: 태그·묶음·SHA256SUMS를 로컬에 만들었고 push·GitHub Release는 사용자 확인 대기 |
+| 06 | Stable Baseline Release (v1.1.0) | 완료 (12-15). v1.0.0은 `docs/STEP06_REPORT.md`, 태그와 묶음은 로컬에만 두고 **게시하지 않음**(사용자 결정). 게시할 기준선은 v1.1.0: 12-15에 태그를 push하고 GitHub Release로 게시했다 |
 | 07 | GitHub 공개 & README | 완료 (12-14, 06보다 먼저 수행) |
 | 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | 예정 — 04의 "대상 없음" 항목 해소 |
 | 09 | Detection Engineering | 예정 — PLANNED 4개, 위험 점수 실증, Linux 에이전트 설치 스크립트의 비밀번호 인자, 방화벽 꺼진 Windows의 차단 오판 |
@@ -21,15 +21,15 @@ STEP 01~13. **진행 순서: 05 → 03(UI/UX) → 02 보완 → 06 → 07 → 08
 | 12 | Red Team / Blue Team 통합 실증 | 예정 |
 | 13 | Final Security & Regression → v2.0 | 예정 |
 
-## 안정화·경량화·정확성 개선 (2026-12-22~23, v1.1.1-rc1. **main 병합·태그·릴리스는 사용자 확인 대기**)
+## 안정화·경량화·정확성 개선 (2026-12-22~23, 완료. v1.1.1 릴리스)
 
-사용자 지시 두 건: v1.1.0을 새 기능 없이 전반 개선, 이어서 장시간 수집·복구·성능·탐지·SOAR·교육·Trust Center 검증과 릴리스 후보 준비. 브랜치 `improvement/hkc-20261222`에 커밋하고 push했다.
+사용자 지시 두 건: v1.1.0을 새 기능 없이 전반 개선, 이어서 장시간 수집·복구·성능·탐지·SOAR·교육·Trust Center 검증과 릴리스 후보(1.1.1-rc1) 준비. 12-23에 사용자 지시로 `improvement/hkc-20261222`를 main에 병합하고 v1.1.1 태그와 GitHub Release를 냈다. 1.1.1-rc1과 다른 것은 판 번호와 문서뿐이다.
 
 - 결과와 수치 `SOC-RESULT.md`, 검사 기록 `VERIFICATION.md`, 결정 `docs/DECISIONS.md` 29번, 이어서 할 일 `NEXT.md`, 증거 `evidence/improve-1222/`.
 - 확인은 이 VM의 격리된 시험 환경(실제 Wazuh Manager 4.14.11과 Linux 에이전트 1대)에서 했다. **설치본(`/opt`), systemd, Windows 에이전트, 실제 AI Provider는 다시 확인하지 않았다.**
 - 로드맵 진행도는 7/13 그대로다. STEP 11의 일부(연속 수집 79분, 100만 건 성능)를 미리 확인했을 뿐 완료 조건(8시간, 7일 보존 실삭제, 노드 5~10대)은 채우지 않았다.
 
-## v1.1.0 릴리스 준비 (2026-12-15, 태그·묶음까지 완료. **push와 GitHub Release는 사용자 확인 대기**)
+## v1.1.0 릴리스 준비 (2026-12-15, 완료. 같은 날 GitHub Release로 게시)
 
 사용자 지시: 보안 점검 176항목 전체 재실행, gitleaks, README 개편과 시스템 요구 사항 표(실측·추정 구분, 디스크 실측), 화면 개편 뒤 메모리·화면 로딩 측정, v1.1.0 태그·묶음·SHA256SUMS. v1.0.0 Release는 게시하지 않는다. 결정은 `docs/DECISIONS.md` 28번, 증거는 `evidence/release-1.1.0/`.
 

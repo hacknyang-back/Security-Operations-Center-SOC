@@ -4,7 +4,7 @@
   <p><strong>Security Operations Center · SIEM + SOAR + AI Analysis</strong></p>
   <p>실제 Wazuh Manager 위에서, RAM 4 GiB VM 한 대로 로그 수집부터 탐지·사건 조사·승인 대응·AI 분석까지 한 콘솔에서 하는 보안 관제 콘솔 겸 실습 환경</p>
   <p>
-    <img src="https://img.shields.io/badge/version-v1.1.1--rc1_Lab_Edition-E6218F" alt="v1.1.1-rc1 Lab Edition (릴리스 후보)">
+    <img src="https://img.shields.io/badge/version-v1.1.1_Lab_Edition-E6218F" alt="v1.1.1 Lab Edition">
     <img src="https://img.shields.io/badge/Ubuntu-22.04_LTS-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 LTS">
     <img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
     <img src="https://img.shields.io/badge/FastAPI-server_rendered-009688?logo=fastapi&logoColor=white" alt="FastAPI, 서버 렌더링">
@@ -23,7 +23,7 @@ HackNyang SOC Sentinel(센티넬)은 Wazuh 에이전트·Syslog·JSON 파일로 
 > [!NOTE]
 > **v1.1.0 Lab Edition은 안정 기준선(Stable Baseline)입니다.** 기능 검증과 보안 검증을 마친 독립형 제품이고, 화면은 HackNyang 공통 디자인 체계(HADS 1.0.0) 위에 있으며, 의존성은 버전과 해시로 고정돼 있습니다. 제품군 연동과 AI 에이전트 연동(로드맵 08·10)은 이 기준선 위에서 진행합니다. 아래 수치는 실습망의 VM 3대에서 잰 값이고, 운영 환경을 보증하지 않습니다.
 >
-> 이 브랜치의 코드는 그 위에 결함 수정을 더한 **릴리스 후보 v1.1.1-rc1**입니다. 아직 설치본으로 확인하지 않았고 정식 릴리스가 아닙니다. 무엇이 달라졌는지는 [CHANGELOG](CHANGELOG.md), 어디까지 확인했는지는 [VERIFICATION](VERIFICATION.md)에 있습니다.
+> **v1.1.1은 그 위에 결함 수정을 더한 판입니다**(새 기능 없음). 격리된 시험 환경의 실제 Wazuh로 확인했고, 설치본(`/opt`, systemd)에 올려 보지는 않았습니다. 올린 뒤 `sudo soc-ctl verify`로 확인하고, 문제가 있으면 `sudo soc-ctl rollback`으로 되돌리세요. 무엇이 달라졌는지는 [CHANGELOG](CHANGELOG.md), 어디까지 확인했는지는 [VERIFICATION](VERIFICATION.md)에 있습니다.
 
 ![보안 개요 화면. 마스코트가 있는 "지금 처리할 일" 카드와 세 칸, 열린 사건 목록, 수집 이상, 연결 비율 고리와 경보 추이 선이 든 숫자 타일](docs/screenshots/readme/dashboard.png)
 
@@ -131,7 +131,7 @@ flowchart LR
 | 릴리스 점검 | 2026-12-15 · `v1.0.0` | 실제 0.1.0 설치본을 1.0.0으로 올림 → 무결성 확인(166개 파일) → 되돌리기. 고친 파일·낯선 파일 감지. 동작 회귀 207/207, 화면 감사 결함 0, 자동 테스트 80건 |
 | Sentinel 화면 회귀 | 2026-12-15 · `286345a` | 공통 디자인 체계(HADS 1.0.0)로 화면을 바꾼 설치본 v1.1.0에서 동작 회귀 207/207, 화면 감사(41개 화면 × 8개 조합) 지적 0, 자동 테스트 84건, 설치 점검 14 PASS. 회귀가 찾은 결함 3건(탐지 규칙 화면이 비던 것 등) 수정 |
 | v1.1.0 릴리스 점검 | 2026-12-15 · `0ba90ab` | 동작 회귀 207/207과 화면 감사 지적 0을 다시 확인(`7d72e7c`, 제품 코드는 같음). 보안 176항목 재실행, 자동 테스트 84건, 무결성 확인(195개 파일), 전체 이력 gitleaks 유출 0. 디스크·메모리·화면 로딩 실측([시스템 요구 사항](#시스템-요구-사항)) |
-| 안정화·정확성 (v1.1.1-rc1) | 2026-12-23 · 릴리스 후보 | 격리된 시험 환경의 실제 Wazuh에서 로그인·차단·승인 흐름 85/85, 동작 회귀 207/207, 탐지 정확성 32/32, 자동 테스트 277건. 연속 수집은 **79분만** 측정(가상 머신이 멈춰 중단, 앞선 후보 판): 193,291줄에서 유실·중복 0. 설치본에서는 확인하지 않음([기록](VERIFICATION.md)) |
+| 안정화·정확성 (v1.1.1) | 2026-12-23 | 격리된 시험 환경의 실제 Wazuh에서 로그인·차단·승인 흐름 85/85, 동작 회귀 207/207, 탐지 정확성 32/32, 자동 테스트 277건. 연속 수집은 **79분만** 측정(가상 머신이 멈춰 중단, 앞선 후보 판): 193,291줄에서 유실·중복 0. 설치본에서는 확인하지 않음([기록](VERIFICATION.md)) |
 
 **검증하지 않은 것**: 실제 외부 센서(Suricata·방화벽 장비), Sysmon 이벤트 수집(설치 부담만 측정), 외부 제품 연동, Anthropic API·OpenAI 호환 Provider, 8시간 연속 실행, 보존 기한이 지난 실제 로그의 삭제, 재부팅 뒤 복원, 3노드 부하 한계, 방화벽이 꺼진 Windows에서의 차단 판정, 수동 침투 테스트·외부 감사.
 
@@ -173,7 +173,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | **12-14** GitHub 공개 | gitleaks로 전체 이력 검사 뒤 공개, README 정리 | 유출 0 |
 | **12-15** 안정 기준선 v1.0.0 | 무결성 목록과 `soc-ctl verify`, 직전 코드 보관과 `soc-ctl rollback`, 릴리스 전 전체 재점검 | 실제 0.1.0 → 1.0.0 업그레이드, 보안 176항목 FAIL 0 (게시하지 않음) |
 | **12-15** Sentinel v1.1.0 | Sentinel 브랜드 전환(분홍, 새 마스코트), 공통 디자인 체계 HADS 1.0.0으로 전체 UI 재설계, 글꼴 내장, 회귀·감사가 찾은 결함 3건 수정, 시스템 요구 사항 실측 | 회귀 207/207, 화면 감사 지적 0, 보안 176항목 재실행 FAIL 0 |
-| **12-22~23** 안정화·정확성 (v1.1.1-rc1, 릴리스 후보) | 새 기능 없이 수집 복구, SSH 출발지 위조, 상관분석, SOAR 상태, 화면 정확성의 결함 수정, 조회·유휴 부담 감소, 선택 디자인 Ember | 자동 테스트 84 → 277건, 실제 Wazuh로 회전 중 강제 종료·DB 잠금·79분 연속 수집(앞선 후보 판)에서 유실·중복 0 ([결과](SOC-RESULT.md)) |
+| **12-22~23** 안정화·정확성 (v1.1.1) | 새 기능 없이 수집 복구, SSH 출발지 위조, 상관분석, SOAR 상태, 화면 정확성의 결함 수정, 조회·유휴 부담 감소, 선택 디자인 Ember | 자동 테스트 84 → 277건, 실제 Wazuh로 회전 중 강제 종료·DB 잠금·79분 연속 수집(앞선 후보 판)에서 유실·중복 0 ([결과](SOC-RESULT.md)) |
 
 개발 중 단계 이름과 실제 작업이 어긋난 적이 있습니다. "STEP 02"와 "STEP 03"이라는 이름으로 한 일은 각각 화면 동작 검증과 수집 범위 확장이었고, 지시서의 STEP 03(UI/UX 재설계)은 STEP 05 뒤에 했습니다. 위 표와 아래 로드맵은 지시서의 단계 이름을 기준으로 적었습니다. 날짜별 기록은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
 
@@ -199,7 +199,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | 12 | Red Team / Blue Team 통합 실증 | Planned |
 | 13 | Final Security & Regression → AI-Integrated Release (v2.0) | Planned |
 
-단계 밖에서 한 일: 수집 범위 확장(Windows, Syslog·JSON, 새 설치, 3노드 측정) — Completed, 안정화·경량화·디자인 개선(12-22~23) — Completed(릴리스 후보 v1.1.1-rc1, 정식 릴리스 전). 단계별 범위는 [ROADMAP](docs/ROADMAP.md)에 있습니다. SOC는 다른 HackNyang 제품의 로그와 경보를 모으는 허브라서, AI를 붙이기 전에 제품군 연동(08)이 먼저입니다.
+단계 밖에서 한 일: 수집 범위 확장(Windows, Syslog·JSON, 새 설치, 3노드 측정) — Completed, 안정화·경량화·디자인 개선(12-22~23) — Completed(v1.1.1). 단계별 범위는 [ROADMAP](docs/ROADMAP.md)에 있습니다. SOC는 다른 HackNyang 제품의 로그와 경보를 모으는 허브라서, AI를 붙이기 전에 제품군 연동(08)이 먼저입니다.
 
 ## 시스템 요구 사항
 

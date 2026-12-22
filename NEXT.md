@@ -4,20 +4,15 @@
 
 ## 지금 상태
 
-- v1.1.0 위에 안정화·경량화·정확성 개선을 마쳤다. 버전 **1.1.1-rc1**. 브랜치 `improvement/hkc-20261222`에 커밋하고 push했다. **main 병합·태그·GitHub Release는 하지 않았다.**
+- **v1.1.1을 릴리스했다**(2026-12-23, 사용자 지시). `improvement/hkc-20261222`를 main에 병합했고 태그 `v1.1.1`과 GitHub Release가 있다. v1.1.0 위에 안정화·경량화·정확성 개선을 더한 판이고 새 기능은 없다.
+- **설치본에는 아직 올려 보지 않았다.** 아래 1번이 먼저다.
 - 결과 `SOC-RESULT.md` · 검사 기록 `VERIFICATION.md` · 결정 `docs/DECISIONS.md` 29번 · 변경 기록 `CHANGELOG.md` 맨 위.
-- 릴리스 후보 묶음: `dist/hacknyang-soc-sentinel-1.1.1-rc1.tar.gz`와 `dist/SHA256SUMS`(`dist/`는 git에 넣지 않는다).
-- 변경 전체의 사본: `dist/improve-1222/soc-improve-1222.patch`. 되살리기: 커밋 `fab05bb`에서 `git apply dist/improve-1222/soc-improve-1222.patch`.
-
-## 사용자가 정할 것
-
-1. main에 병합할지.
-2. 정식 1.1.1로 낼지. 내기로 하면 `soc/config.py`의 `VERSION`, `CHANGELOG.md`의 제목, README의 배지와 안내 문단에서 `-rc1`을 떼고, `docs/DEVELOPMENT.md` 5절(점검)과 7절(묶음)을 따른다.
-3. 태그와 GitHub Release.
+- 묶음은 GitHub Release와 이 PC의 `dist/`에 있다(`dist/`는 git에 넣지 않는다).
+- 변경 전체의 사본(후보 1.1.1-rc1까지): `dist/improve-1222/soc-improve-1222.patch`. 되살리기: 커밋 `fab05bb`에서 `git apply dist/improve-1222/soc-improve-1222.patch`.
 
 ## 그다음 할 일
 
-1. 설치본에 올리기: `sudo soc-ctl update $PWD` → `sudo bash scripts/verify_install.sh` → `sudo soc-ctl verify`. 이어서 `docs/DEVELOPMENT.md` 5절의 릴리스 전 점검.
+1. 설치본에 1.1.1 올리기: `sudo soc-ctl update $PWD` → `sudo bash scripts/verify_install.sh` → `sudo soc-ctl verify`. 문제가 있으면 `sudo soc-ctl rollback`. 이어서 `docs/DEVELOPMENT.md` 5절의 릴리스 전 점검.
 2. 실제 AI Provider로 사건 한 건 분석.
 3. 개요 화면의 데이터 소스 요약(`soc/store.py`의 `sources`)을 시간별 집계로 바꾸기. 지금은 최근 24시간의 이벤트를 매번 모두 읽어 24만 건에 약 0.3초가 걸리고 로그 양에 비례해 늘어난다.
 4. 로드맵 11: 8시간 연속 실행(이번 연속 수집은 79분만 쟀고 최종 코드가 아니었다. 호스트 PC의 절전을 끄고 돌린다), 보존 기한이 지난 실제 로그의 삭제, 노드 5~10대.
