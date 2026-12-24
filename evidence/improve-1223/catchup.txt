@@ -1,0 +1,14 @@
+# 8시간 시험 뒤(2026-12-24 07:26), 꺼 두었던 본 콘솔의 반입기를 켜 밀린 로그를 따라잡음: 늘어난 행 1,383,258, 338초, 밀린 양 0, 반입기 RSS 62MiB
+# 빠진 2줄은 12-22 시험 때 일부러 넣은 깊게 중첩된 JSON이며 반입 오류로 기록돼 있다
+alert: 파일 65개 줄 173881 | DB 173881 | 첫 시작 전 줄 0 | 빠짐 0 (오류로 기록된 줄 0) | 중복 0 | 순서 뒤바뀜 0 | 원본에 없는 행 0
+event: 파일 65개 줄 1449756 | DB 1449754 | 첫 시작 전 줄 0 | 빠짐 2 (오류로 기록된 줄 2) | 중복 0 | 순서 뒤바뀜 0 | 원본에 없는 행 0
+  빠진 줄: {"timestamp":"2026-12-22T23:43:02.345+0900","agent":{"id":"000","name":"soc-lab"},"manager":{"name":"soc-lab"},"id":"1797950582.17833","full_log":"{\"tag\":\"NESTTESTobj990x\",\"n\":{\"a
+  빠진 줄: {"timestamp":"2026-12-22T23:43:10.345+0900","agent":{"id":"000","name":"soc-lab"},"manager":{"name":"soc-lab"},"id":"1797950590.17833","full_log":"{\"tag\":\"NESTTESTarr990x\",\"n\":[[[[
+반입 오류: [('maximum recursion depth exceeded while decoding a JSON array from a unicode stri', 1), ('maximum recursion depth exceeded while decoding a JSON object from a unicode str', 1)]
+소스별 시간 집계의 합 (1623635, 173881) | 로그 (1623635, 173881)
+데이터 소스 요약: 시각 12곳에서 집계와 로그 전체 세기가 같음 12/12, 마지막 시각의 24시간 1383467건
+대조 도구의 최대 메모리 538 MiB
+
+real	1m24.296s
+user	0m33.454s
+sys	0m46.780s

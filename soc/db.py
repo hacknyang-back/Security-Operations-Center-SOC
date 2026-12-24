@@ -52,6 +52,24 @@ CREATE TABLE IF NOT EXISTS ingest_status(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 """
 
+# 데이터 소스(자산 × 위치)별 한 시간 집계. 개요·데이터 소스 화면이 하루 치 로그를 매번 다 세지 않게 한다(store.sources).
+# 트리거라서 로그와 같은 트랜잭션에 들어가고, 이 표를 모르는 예전 판으로 되돌려도 계속 맞게 쌓인다.
+# 테스트 로그(test=1)는 세지 않는다. 기본 키에는 NULL을 둘 수 없어 값이 없는 자산·위치는 빈 blob(x'')으로 적는다(빈 문자열과 다르다).
+# 이름과 디코더는 그 시간의 가장 늦은 로그의 것이다(같은 ms에 여럿이면 어느 것인지 정하지 않는다).
+SOURCE_HOURS_DAYS = 2
+SOURCE_HOURS = (
+    """CREATE TABLE source_hours(
+  hour INTEGER NOT NULL, agent_id TEXT NOT NULL, location TEXT NOT NULL,   -- hour = ts/3600000 (UTC)
+  agent_name TEXT, decoder TEXT, last_ts INTEGER NOT NULL, n INTEGER NOT NULL, alerts INTEGER NOT NULL,
+  PRIMARY KEY(hour, agent_id, location)) WITHOUT ROWID""",
+    """CREATE TRIGGER events_sh AFTER INSERT ON events WHEN new.test=0 BEGIN
+  INSERT INTO source_hours VALUES (new.ts/3600000, ifnull(new.agent_id,x''), ifnull(new.location,x''),
+    new.agent_name, new.decoder, new.ts, 1, new.kind='alert')
+  ON CONFLICT(hour, agent_id, location) DO UPDATE SET n=n+1, alerts=alerts+excluded.alerts, last_ts=max(last_ts, excluded.last_ts),
+    agent_name=iif(excluded.last_ts>last_ts, excluded.agent_name, agent_name), decoder=iif(excluded.last_ts>last_ts, excluded.decoder, decoder);
+END""",
+)
+
 SOC_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL,
@@ -164,7 +182,32 @@ def init_events(path, tokenizer="unicode61"):
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(EVENTS_SCHEMA.replace("{tokenizer}", tokenizer))
     c.execute("INSERT OR IGNORE INTO meta VALUES('fts_tokenizer', ?)", (tokenizer,))
+    _init_source_hours(c)
     return c
+
+
+def recount_source_hours(c):
+    """집계를 최근 로그로 다시 센다. 부르는 쪽의 트랜잭션 안에서 돈다."""
+    c.execute("DELETE FROM source_hours")
+    c.execute("INSERT INTO source_hours SELECT ts/3600000 h, ifnull(agent_id,x'') a, ifnull(location,x'') l, agent_name, decoder, max(ts), count(*),"
+              " sum(kind='alert') FROM events INDEXED BY ev_ts WHERE ts>=? AND test=0 GROUP BY h, a, l", (now_ms() - SOURCE_HOURS_DAYS * 86400_000,))
+
+
+def _init_source_hours(c):
+    """집계 표가 없으면(새 DB, 예전 판의 DB) 만들고 최근 로그로 한 번 채운다. 한 트랜잭션이라 덜 찬 표가 보이는 때는 없다."""
+    has = "SELECT 1 FROM sqlite_master WHERE name='source_hours'"
+    if c.execute(has).fetchone():
+        return
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        if not c.execute(has).fetchone():
+            for sql in SOURCE_HOURS:
+                c.execute(sql)
+            recount_source_hours(c)
+        c.execute("COMMIT")
+    except BaseException:
+        c.execute("ROLLBACK")
+        raise
 
 
 def _ev_host(snapshot):

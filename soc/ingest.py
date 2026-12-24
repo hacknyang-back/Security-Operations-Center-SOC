@@ -323,6 +323,15 @@ def retention(c, soc_db_path, cfg):
                 break
             time.sleep(0.05)  # 검색 응답 지연을 줄이기 위해 배치 사이에 양보
     c.execute("DELETE FROM ingest_errors WHERE ts<?", (db.now_ms() - 30 * 86400_000,))
+    c.execute("DELETE FROM source_hours WHERE hour<?", (db.now_ms() // 3600_000 - db.SOURCE_HOURS_DAYS * 24,))
+    if deleted and min(int(days[k]) for k in ("event_days", "alert_days")) < 1:  # 화면이 세는 24시간 안의 로그까지 지웠다(soc.yaml에만 적을 수 있는 값)
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            db.recount_source_hours(c)
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
     if deleted:
         c.execute("PRAGMA incremental_vacuum(20000)").fetchall()
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()

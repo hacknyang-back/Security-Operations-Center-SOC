@@ -154,13 +154,27 @@
 
 **meta** — `key` TEXT PK, `value` TEXT. 지금 쓰는 키는 `fts_tokenizer` 하나다.
 
+**source_hours** — 데이터 소스(자산 × 위치)별 한 시간 집계. `store.sources`(개요, 데이터 소스, 자산 상세)가 읽는다. 기본 키 `(hour, agent_id, location)`, WITHOUT ROWID.
+
+| 컬럼 | 타입 | 의미 |
+|---|---|---|
+| `hour` | INTEGER | `ts/3600000`(UTC) |
+| `agent_id`, `location` | TEXT NOT NULL | `events`와 같은 값. 원래 NULL이면 빈 blob(`x''`)으로 적는다(빈 문자열과 구분) |
+| `agent_name`, `decoder` | TEXT | 그 시간의 가장 늦은 로그의 값(같은 ms에 여럿이면 어느 것인지 정하지 않는다) |
+| `last_ts` | INTEGER | 그 시간의 가장 늦은 `ts` |
+| `n`, `alerts` | INTEGER | 로그 수, 그중 경보 수. 테스트 로그(`test=1`)는 세지 않는다 |
+
+- `events`의 INSERT 트리거 `events_sh`가 채운다. 로그와 같은 트랜잭션이고, 중복으로 무시된 줄은 세지 않는다. DELETE·UPDATE 트리거는 없다: 보존 기간이 1일 이상이면 조회하는 24시간 안의 로그는 지워지지 않고, `events`를 UPDATE하지 않는다. `soc.yaml`에 0일을 적어 그 안까지 지우면 보존 삭제가 집계를 다시 센다.
+- 표가 없는 예전 판의 DB는 반입기가 처음 켜질 때 최근 2일 치로 한 번 채운다. 그 전에 콘솔이 먼저 뜨면 `store.sources_scan`이 로그를 직접 센다.
+- 24시간·1시간 창의 앞쪽 끝은 시간 중간에 걸린다. 그 조각(각각 한 시간 미만)은 `events`에서 세므로 숫자는 로그를 모두 센 것과 같다(`tests/test_source_hours.py`).
+
 ### 2.9 보존 삭제
 
 `soc/ingest.py` `retention`. 반입기가 10분마다 실행한다(시작 직후에는 돌지 않는다).
 
 1. 기간은 `soc.yaml`의 `retention`(기본 `event_days: 7`, `alert_days: 30`)이고, `soc.db`의 `settings.retention`이 있으면 그 값이 우선한다. 화면에서는 이벤트 1~365일, 경보 1~730일로 바꿀 수 있다.
 2. kind별로 `ts < 기준`인 행을 2000행씩 DELETE하고 배치 사이에 50 ms 쉰다. 트리거가 FTS를 함께 지운다.
-3. 30일 지난 `ingest_errors`를 지운다.
+3. 30일 지난 `ingest_errors`와 2일 지난 `source_hours`를 지운다.
 4. 지운 행이 있으면 `PRAGMA incremental_vacuum(20000)`, `wal_checkpoint(TRUNCATE)`를 실행한다.
 
 지워지지 않는 것: `soc.db`의 모든 것. 사건 증거(`evidence.snapshot`)가 여기에 든다. 원본 이벤트가 지워진 뒤에는 `alert_state` 행만 남을 수 있다. 이를 정리하는 코드는 없다.

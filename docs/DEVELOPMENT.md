@@ -92,7 +92,7 @@ python3 -m venv /tmp/pt && /tmp/pt/bin/pip install pip-tools
 ## 7. 릴리스 묶음 만들기
 
 ```bash
-v=1.1.1          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
+v=1.1.2          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
 git tag -a "v$v" -m "HackNyang SOC Sentinel v$v"
 git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hacknyang-soc-sentinel-$v.tar.gz" "v$v"
 (cd dist && sha256sum "hacknyang-soc-sentinel-$v.tar.gz" > SHA256SUMS)

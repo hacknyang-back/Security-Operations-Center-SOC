@@ -1,0 +1,34 @@
+# 2026-12-23 회귀(v1.1.2 코드, 격리된 시험 환경, 두 갈래로 동시에). 끝 시각, 종료 코드, 마지막 줄
+22:49:36 시작 1a46912 + 작업 폴더 28c138222054
+22:50:05 끝 ux rc=0 | 확인 30건: 통과 30, 실패 0
+22:52:51 끝 crawl rc=0 | 지적(묶음 기준): {} 합계 0
+22:53:09 끝 detection rc=0 | 확인 32건: 통과 32, 실패 0
+22:53:34 끝 ops rc=0 | 버튼·동작 42개, 확인 85건: 통과 85, 실패 0
+22:54:39 끝 ui rc=0 | 버튼·동작 100개, 확인 207건: 통과 207, 실패 0
+23:01:52 끝 step05 rc=0 | 확인 112건: 통과 111, 실패 1
+23:10:50 끝 step04 rc=0 | 확인 47건: 통과 44, 실패 3
+실패로 나온 줄:
+✗ 워치리스트 › 192.168.111.156 → winuser:445 연결(시험용 허용 규칙이 남아 있음)
+✗ 엔진 상태 › 에이전트 2대가 다시 Active
+✗ AI Monitoring › 실제 su 실패 4회 뒤 root 세션 → 새 사건 ⇒ 90초 안에 없음
+✗ SOAR › 보호 대상·잘못된 대상 23종(Manager 000과 변형, 관리 주소와 IPv6 표기, 에이전트 주소, 대역, 명령 조각)의 차단 요청을 모두 거부 ⇒ 001/192.168.111.130=303
+
+## 대응 경로
+✓ 승인 거부 | cancelled | 방화벽 0 | {'enrich': 'succeeded', 'approval': 'failed', 'block': 'skipped', 'contained': 'skipped', 'await-unblock': 'skipped', 'notify': 'skipped'} |  | 대응 승인 거부 (#217): 근거 부족 | 감사 ['soar.request', 'soar.reject']
+✓ 승인 대기 중 중지(그 뒤 승인 시도 400) | cancelled | 방화벽 0 | {'enrich': 'succeeded', 'approval': 'cancelled', 'block': 'cancelled', 'contained': 'cancelled', 'await-unblock': 'cancelled', 'notify': 'cancelled'} |  | 플레이북 실행 #218 종료: cancelled (soc-verify가 중지) | 감사 ['soar.request', 'soar.finish', 'soar.cancel']
+✓ 차단된 뒤 해제를 기다리는 동안 중지(중지 전 방화벽 규칙 2) | cancelled | 방화벽 2 | {'enrich': 'succeeded', 'approval': 'succeeded', 'block': 'succeeded', 'contained': 'succeeded', 'await-unblock': 'cancelled', 'notify': 'cancelled'} | 에이전트 001에서 차단 적용 관측 (규칙 651, a:1798035052.3744) | 플레이북 실행 #219 종료: cancelled (검증 중 사용자 중지) — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음 | 감사 ['soar.request', 'soar.approve', 'soar.cancel', 'soar.finish']
+✓ 에이전트의 execd가 멈춤(요청은 받아들여짐) | failed | 방화벽 0 | {'enrich': 'succeeded', 'approval': 'succeeded', 'block': 'failed', 'contained': 'skipped', 'await-unblock': 'skipped', 'notify': 'skipped'} | WazuhError: HTTP 500: Timeout executing API request | 플레이북 실행 #220 종료: failed (block: WazuhError: HTTP 500: Timeout executing API request) — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음 | 감사 ['soar.request', 'soar.approve', 'soar.finish']
+  execd를 다시 움직이자 방화벽 2 — 늦게라도 적용됨: '남아 있을 수 있음'이 맞는 말인 이유
+✓ Manager API가 답하지 않음 | failed | 방화벽 0 | {'enrich': 'succeeded', 'approval': 'succeeded', 'block': 'failed', 'contained': 'skipped', 'await-unblock': 'skipped', 'notify': 'skipped'} | WazuhError: Wazuh API 연결 실패: ReadTimeout: The read operation timed out | 플레이북 실행 #221 종료: failed (block: WazuhError: Wazuh API 연결 실패: ReadTimeout: The read operation timed out) — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음 | 감사 ['soar.request', 'soar.approve', 'soar.finish']
+  API를 다시 움직인 뒤 방화벽 0
+180초 뒤 자동 해제를 기다림
+
+# 12-24 09:4x 에이전트 2대를 붙여 step04 mgr 만 다시(같은 코드 28c138222054)
+== mgr
+✓ 엔진 상태 › Manager가 켜진 상태에서 시작 ⇒ ok
+✓ 엔진 상태 › Manager 정지가 상태 API에 나타남 ⇒ down / Wazuh API 연결 실패: ConnectError: [Errno 111] Connection refused (6초 뒤)
+✓ 엔진 상태 › 엔진 상태 화면이 정지를 알림 ⇒ 의 데이터는 어디서 오는가 v4.14.11 Wazuh Manager — down 3450.3s 반입 지연 p95 (최근 15분, n=143371, 고르게 뽑
+✓ 엔진 상태 › 보안 개요의 수집 이상 목록과 상단 표시에도 나타남 ⇒ 수집 이상 조용히 끊긴 로그가 가장 위험합니다 Wazuh Manager API 응답 없음 에이�
+✓ 엔진 상태 › 다시 켜면 정상으로 돌아옴 ⇒ ok (정지 36초)
+✓ 엔진 상태 › 에이전트 2대가 다시 Active
+확인 6건: 통과 6, 실패 0

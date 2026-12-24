@@ -17,9 +17,16 @@ STEP 01~13. **진행 순서: 05 → 03(UI/UX) → 02 보완 → 06 → 07 → 08
 | 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | 예정 — 04의 "대상 없음" 항목 해소 |
 | 09 | Detection Engineering | 예정 — PLANNED 4개, 위험 점수 실증, Linux 에이전트 설치 스크립트의 비밀번호 인자, 방화벽 꺼진 Windows의 차단 오판 |
 | 10 | AI Agent Boarding (+10-A AI 보안 회귀) | 예정 — 실제 Anthropic·OpenAI 호환 Provider |
-| 11 | Soak & Scale | 예정 — 8시간 연속 실행, 7일 보존 실삭제, 노드 5~10대 |
+| 11 | Soak & Scale | 예정(일부 확인) — 8시간 연속, 보존 실삭제, 한 VM 안의 에이전트 10대는 12-24에 격리 환경에서 확인. 남음: 4 GiB 부하 한계 재측정, 재부팅 뒤 복원, 백업·복원, 설치본 |
 | 12 | Red Team / Blue Team 통합 실증 | 예정 |
 | 13 | Final Security & Regression → v2.0 | 예정 |
+
+## 개요 화면 집계와 내구 확인 (2026-12-23~24, v1.1.2)
+
+사용자 지시: 데이터 소스 요약을 시간별 집계로 바꾸고(이득보다 쓰기 비용이 크면 넣지 않음), 8시간 연속 수집, 보존 삭제, 노드 5~10대를 확인한 뒤 모두 통과하면 v1.1.2 릴리스. 설치본 업데이트와 실제 AI Provider는 건너뜀.
+
+- 집계는 넣었다(`docs/DECISIONS.md` 30번). 확인 결과와 하지 않은 것은 `VERIFICATION.md`의 v1.1.2 절, 증거 `evidence/improve-1223/`.
+- 로드맵 진행도는 7/13 그대로다.
 
 ## 안정화·경량화·정확성 개선 (2026-12-22~23, 완료. v1.1.1 릴리스)
 
