@@ -29,7 +29,7 @@ async def body_limit(request: Request, call_next):
         n = request.headers.get("content-length")
         if n is None:
             return PlainTextResponse("Length Required", 411)
-        if not n.isdigit() or int(n) > MAX_BODY:
+        if not (n.isascii() and n.isdigit()) or int(n) > MAX_BODY:
             return PlainTextResponse("Payload Too Large", 413)
     return await call_next(request)
 
@@ -90,7 +90,7 @@ async def login_post(request: Request):
         raise HTTPException(403, "cross-origin login rejected")
     form = await request.form()
     ip = request.client.host if request.client else "?"
-    token, err = auth.login(get_db(), str(form.get("username", ""))[:64], str(form.get("password", ""))[:256], ip)
+    token, err = auth.login(get_db(), str(form.get("username", ""))[:64], str(form.get("password", ""))[:auth.MAX_PASSWORD + 1], ip)
     if err:
         return login_form(request, err, 401)
     resp = RedirectResponse("/", 303)
@@ -114,12 +114,9 @@ def password_page(ctx: Ctx = Depends(need())):
 
 @app.post("/account/password")
 def password_post(ctx: Ctx = Depends(need())):
-    cur, new, again = ctx.f("current"), ctx.f("new"), ctx.f("again")
-    err = None
-    try:
-        auth.ph.verify(ctx.user["pw_hash"], cur)
-    except Exception:
-        err = "현재 비밀번호가 올바르지 않습니다."
+    # ctx.f는 앞뒤 공백을 지운다. 로그인은 지우지 않으므로 그대로 쓰면 공백이 붙은 새 비밀번호로는 다시 들어올 수 없다
+    cur, new, again = (str(ctx.form.get(k, "")) for k in ("current", "new", "again"))
+    err = auth.check_current(ctx.db, ctx.user, cur[:auth.MAX_PASSWORD + 1], ctx.ip)
     err = err or ("새 비밀번호가 서로 다릅니다." if new != again else None) or auth.check_password_policy(new) \
         or ("현재 비밀번호와 다른 비밀번호를 사용하세요." if new == cur else None)
     if err:

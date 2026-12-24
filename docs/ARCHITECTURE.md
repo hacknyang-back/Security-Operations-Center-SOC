@@ -79,7 +79,7 @@ uvicorn 단일 워커(`workers=1`)로 뜬다. 요청 처리 스레드는 8개로
 | 백그라운드 | 주기·동시성 | 하는 일 |
 |---|---|---|
 | `wazuh-poll` | 15초 | `/manager/status`, `/agents`를 조회해 메모리에 둔다(`/manager/info`는 처음과 끊겼다 돌아왔을 때만). 필수 데몬(analysisd, remoted, db, execd) 중 하나라도 running이 아니면 `warn`, 조회 실패면 `down`이고 에이전트 상태는 `unknown`(확인 불가)으로 바뀐다 |
-| `correlate` | 5초(한 번에 2000건을 다 채우면 1초) | `settings.corr_cursor` 뒤의 새 경보를 id 순으로 읽어 억제 규칙 적용 → 상관 규칙 4종 평가 → 사건 생성·증거 추가. 이미 있던 사건의 위험 점수는 묶음 끝에 한 번 계산한다. 새 사건이면 SOAR·AI의 `on_incident_created`를 부른다 |
+| `correlate` | 5초(한 번에 2000건을 다 채우면 1초) | `settings.corr_cursor` 뒤의 새 경보를 id 순으로 읽어 억제 규칙 적용 → 상관 규칙 4종 평가 → 사건 생성·증거 추가 → 침입 증거가 있는 노드에서 이어진 로그인 성공을 그 사건에 추가(`Hops`). 이미 있던 사건의 위험 점수는 묶음 끝에 한 번 계산한다. 새 사건이면 SOAR·AI의 `on_incident_created`를 부른다 |
 | `soar` 풀 | 워커 최대 8(필요할 때만 생김) | 플레이북 실행(`docs/PLAYBOOKS.md`). 시작 시 진행 중이던 실행을 `interrupted`로 바꾼다 |
 | `ai` 풀 | 워커 1 | 사건 증거를 마스킹해 Provider에 보내고 구조화 응답의 증거 ID를 검증한다. 시작 시 `running`이던 분석을 `failed`로 바꾼다 |
 

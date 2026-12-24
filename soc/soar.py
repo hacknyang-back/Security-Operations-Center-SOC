@@ -17,8 +17,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
-from . import auth, config, incidents, store
+from . import auth, config, incidents, related, store
 from .db import now_ms
+from .normalize import loads
 
 log = logging.getLogger("hnsoc.soar")
 ACTIVE = ("pending", "running", "waiting_approval", "verifying")
@@ -35,6 +36,14 @@ _state = {}
 
 class ActionError(Exception):
     pass
+
+
+def _same_ip(addr, text):
+    """글자가 아니라 주소로 비교한다: 같은 IPv6 주소를 여러 모양으로 적을 수 있다(2001:db8::1 = 2001:0db8:0:0::1)."""
+    try:
+        return addr == ipaddress.ip_address(str(text))
+    except ValueError:
+        return False
 
 
 # ---- 보호 목록: 관리 경로는 서버 측에서 차단 --------------------------------
@@ -54,43 +63,49 @@ def protected_reason(cfg, agent_id=None, ip=None, wazuh=None):
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return f"IP 형식이 아닙니다: {ip}"
+        if "%" in ip:
+            return f"{ip}는 범위(%)가 붙은 표기입니다. 주소만 적어 주세요."      # 뒤에 무엇이든 붙일 수 있고, 같은 주소인데 다르게 비교된다
         if getattr(addr, "ipv4_mapped", None):
             return f"{ip}는 IPv4 주소를 IPv6로 감싼 표기입니다. IPv4 주소 그대로 적어 주세요."
-        if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local:
+        if getattr(addr, "sixtofour", None):
+            return f"{ip}는 IPv4 주소를 IPv6로 감싼 표기입니다. IPv4 주소 그대로 적어 주세요."
+        if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local or addr.is_reserved or ip.startswith("0."):
             return f"{ip}는 차단할 수 없는 주소입니다."
         nets = [ipaddress.ip_network(n, strict=False) for n in p["cidrs"]]
-        if str(addr) in p["ips"] or any(addr.version == n.version and addr in n for n in nets):
+        web = cfg.get("web") or {}
+        if any(_same_ip(addr, x) for x in (*p["ips"], web.get("advertise_ip"), web.get("host"))) or any(addr.version == n.version and addr in n for n in nets):
             return f"{ip}는 보호 목록(관리 경로)에 있습니다."
-        if wazuh and any(a.get("ip") == str(addr) for a in wazuh.agents):
+        if wazuh and any(_same_ip(addr, a.get("ip")) for a in wazuh.agents):
             return f"{ip}는 등록된 에이전트의 주소입니다(관제 경로 보호)."
     return None
 
 
 # ---- Action 레지스트리 ------------------------------------------------------
 def _enrich_search(ctx, p):
-    """사건 증거의 엔터티(IP·사용자·자산)가 같은 이벤트를 시간 창에서 찾아 증거로 추가."""
-    c, iid = ctx["db"], ctx["incident_id"]
-    inc = c.execute("SELECT * FROM incidents WHERE id=?", (iid,)).fetchone()
-    lo = (inc["first_event_ts"] or inc["created"]) - int(p["window_minutes"]) * 60_000
-    hi = (inc["last_event_ts"] or inc["created"]) + int(p["window_minutes"]) * 60_000
-    ents = incidents.entities(c, iid)
-    col = {"ip": ("src_ip", "ip"), "user": ("user", "user"), "host": ("agent_name", "agent_name")}
-    found = {}
-    for typ, val, _ in ents:
-        if typ in col and typ in p["by"]:
-            rows, _ = store.search(c, {"from": lo, "to": hi, col[typ][1]: val, "no_twins": "1"}, int(p["limit"]))
-            found.update((r["uid"], None) for r in rows)
+    """사건의 관련 로그를 찾아 증거로 추가한다. 무엇을 관련 있다고 보는지는 related.py가 정한다(노드·시간·주소. 계정 이름만으로는 묶지 않는다)."""
+    c, iid, minutes = ctx["db"], ctx["incident_id"], int(p["window_minutes"])
+    found, info = related.find(c, iid, minutes * 60_000, p["by"], int(p["limit"]), related.known_nodes(_state.get("wazuh"), ctx["cfg"]))
     before = c.execute("SELECT count(*) FROM evidence WHERE incident_id=?", (iid,)).fetchone()[0]
-    added, missing = incidents.add_evidence(c, iid, list(found)[: int(p["limit"])], ctx["actor"], ctx["actor_type"],
-                                            note=f"enrich.search ±{p['window_minutes']}분")
-    return {"searched_entities": [f"{t}:{v}" for t, v, _ in ents if t in p["by"]], "window": [lo, hi],
-            "matched": len(found), "added": added, "evidence_before": before}
+    added = 0
+    for why in dict.fromkeys(found.values()):
+        added += incidents.add_evidence(c, iid, [u for u, w in found.items() if w == why], ctx["actor"], ctx["actor_type"],
+                                        note=f"{related.NOTE} ±{minutes}분 · {why}", rescore=False)[0]
+    if added:
+        incidents.score(c, iid)
+    return {**info, "added": added, "evidence_before": before}
 
 
 def _enrich_verify(ctx, p, resp):
     n = ctx["db"].execute("SELECT count(*) FROM evidence WHERE incident_id=?", (ctx["incident_id"],)).fetchone()[0]
     ok = n >= resp["evidence_before"] + resp["added"]
-    return ok, f"증거 {resp['evidence_before']} → {n}건 (스냅샷 저장 확인)"
+    text = f"증거 {resp['evidence_before']} → {n}건 (스냅샷 저장 확인)"
+    if resp.get("matched", 0) > resp["added"]:
+        text += f". 관련 로그 {resp['matched']}건 가운데 {resp['added']}건을 노드별로 고르게 붙임"
+    if resp.get("cut"):
+        text += ". 근거가 많아 일부는 조회하지 못함"
+    if resp.get("elsewhere"):
+        text += ". 이름만 같아 붙이지 않은 다른 노드의 기록: " + ", ".join(f"{e['user']} {e['nodes']}개 노드 {e['logs']}건" for e in resp["elsewhere"][:5])
+    return ok, text
 
 
 def _notify_note(ctx, p):
@@ -151,7 +166,7 @@ def _ar_alert(ctx, p, resp, command):
         (p["agent_id"], AR_PROGRAMS[program][command], resp["requested_at"] - 2000, f'%"{p["src_ip"]}"%')).fetchall()
     for r in rows:
         try:
-            d = json.loads(r["raw"]).get("data")
+            d = loads(r["raw"]).get("data")
         except (ValueError, AttributeError):
             continue
         ran = str(_dig(d, "parameters", "program") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
@@ -229,12 +244,12 @@ ACTIONS = {
         method="Wazuh Server API PUT /active-response (대응 전용 RBAC 계정)",
         verify_desc="대상 에이전트 active-responses.log → 규칙 651(Windows는 657) 경보 관측",
         rollback_desc="timeout 만료 시 자동 해제 → 규칙 652(Windows는 657) 경보로 확인(wazuh.ar.await_unblock)",
-        schema={"agent_id": {"type": "str", "required": True, "pattern": r"^\d{3,}$"}, "src_ip": IP},
+        schema={"agent_id": {"type": "str", "required": True, "pattern": r"[0-9]{3,}"}, "src_ip": IP},
         execute=_fw_drop, verify=_fw_verify, verify_timeout=90),
     "wazuh.ar.await_unblock": dict(
         title="차단 만료·복구 확인", target="agent", effect="변경 없음(관측만)", permission="auto",
         reversible="해당 없음", method="events.db에서 해제 경보 대기", verify_desc="규칙 652(Windows는 657) 경보 관측", rollback_desc="-",
-        schema={"agent_id": {"type": "str", "required": True, "pattern": r"^\d{3,}$"}, "src_ip": IP},
+        schema={"agent_id": {"type": "str", "required": True, "pattern": r"[0-9]{3,}"}, "src_ip": IP},
         execute=_await_unblock, verify=_unblock_verify, verify_timeout=300),
 }
 # 플레이북으로는 절대 실행할 수 없는 것(문서화 목적의 명시적 목록) — 레지스트리에 없으므로 실행 경로 자체가 없다
@@ -259,6 +274,8 @@ def check_params(action, params):
                 if not s.get("min", v) <= v <= s.get("max", v):
                     raise ValueError("범위 밖")
             elif s["type"] == "ip":
+                if "%" in str(v):
+                    raise ValueError("범위(%)가 붙은 주소")
                 v = str(ipaddress.ip_address(str(v)))
             elif s["type"] == "list":
                 v = list(v) if isinstance(v, (list, tuple)) else [x.strip() for x in str(v).split(",")]
@@ -266,11 +283,11 @@ def check_params(action, params):
                     raise ValueError("허용되지 않은 값")
             else:
                 v = str(v)
-                if s.get("pattern") and not re.match(s["pattern"], v):
+                if s.get("pattern") and not re.fullmatch(s["pattern"], v):
                     raise ValueError("형식 불일치")
                 if s.get("choices") and v not in s["choices"]:
                     raise ValueError("허용되지 않은 값")
-        except (ValueError, TypeError) as e:
+        except (ValueError, TypeError, OverflowError) as e:
             raise ActionError(f"{action}: '{k}' 값이 올바르지 않습니다 ({e}).")
         out[k] = v
     return out
@@ -284,8 +301,20 @@ def playbook_dirs(cfg):
 def validate(pb):
     """플레이북 정의 검증. 문제 목록을 돌려준다(비어 있으면 유효)."""
     errs = []
-    if not isinstance(pb, dict) or not re.match(r"^[a-z0-9][a-z0-9-]{2,40}$", str(pb.get("id", ""))):
+    if not isinstance(pb, dict) or not isinstance(pb.get("id"), str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,40}", pb["id"]):
         return ["id는 소문자·숫자·하이픈 3~41자여야 합니다."]
+    # 형식이 다른 값은 저장할 때 거른다. 통과시키면 사건이 생길 때마다 자동 실행 전체가 이 파일 하나 때문에 멈춘다
+    for k in ("name", "description"):
+        if not isinstance(pb.get(k, ""), str):
+            errs.append(f"{k}은(는) 글자여야 합니다.")
+    if not isinstance(pb.get("target") or [], list) or any(not isinstance(x, str) for x in pb.get("target") or []):
+        errs.append("target은 이름의 목록이어야 합니다.")
+    try:      # 실행 기록은 JSON으로 남는다. 숫자로 된 이름처럼 JSON을 거치면 달라지는 값이 있으면 실행이 무결성 검사에서 멈춘다
+        same = json.loads(json.dumps(pb.get("steps"))) == pb.get("steps")
+    except (TypeError, ValueError):
+        same = False
+    if not same:
+        errs.append("이름은 글자여야 하고, 값은 글자·숫자·참/거짓·목록이어야 합니다.")
     steps = pb.get("steps")
     if not isinstance(steps, list) or not steps:
         errs.append("steps가 비어 있습니다.")
@@ -293,29 +322,54 @@ def validate(pb):
     seen, approved = set(), False
     for s in steps:
         sid = s.get("id") if isinstance(s, dict) else None
-        if not sid or sid in seen:
+        if not isinstance(sid, str) or not sid or sid in seen:
             errs.append(f"단계 id가 없거나 중복: {sid}")
             continue
         seen.add(sid)
+        if not _is_when(s.get("when")):
+            errs.append(f"{sid}: when은 {{이름: 값}} 형태여야 합니다.")
+        for k, top in (("retries", 2), ("verify_timeout", 3600)):
+            if k in s and not (type(s[k]) is int and 0 <= s[k] <= top):
+                errs.append(f"{sid}: {k}은(는) 0~{top} 사이의 정수여야 합니다.")
         if s.get("type") == "approval":
             approved = True
+            if "action" in s:
+                errs.append(f"{sid}: 승인 단계에는 action을 쓸 수 없습니다.")
             continue
-        a = ACTIONS.get(s.get("action"))
+        a = ACTIONS.get(s["action"]) if isinstance(s.get("action"), str) else None
         if not a:
             errs.append(f"{sid}: 등록되지 않은 Action '{s.get('action')}' (등록된 Action만 실행할 수 있습니다)")
             continue
         if a["permission"] == "approval" and not approved:
             errs.append(f"{sid}: '{s['action']}'은 앞 단계에 승인(type: approval)이 있어야 합니다.")
-        unknown = set(s.get("params") or {}) - set(a["schema"])
+        params = s.get("params") or {}
+        if not isinstance(params, dict):
+            errs.append(f"{sid}: params는 {{이름: 값}} 형태여야 합니다.")
+            continue
+        unknown = {str(k) for k in params} - set(a["schema"])
         if unknown:
             errs.append(f"{sid}: 알 수 없는 입력 {sorted(unknown)}")
+        elif params and "{{" not in str(params):
+            try:
+                check_params(s["action"], params)
+            except ActionError as e:
+                errs.append(f"{sid}: {e}")
+        # 사건의 제목·상태는 승인을 기다리는 동안에도 바뀐다. 승인한 내용과 실행 내용이 같으려면 요청할 때 정해진 값만 써야 한다
+        if a["permission"] == "approval" and any(not name.startswith("target.") for name in _names(params)):
+            errs.append(f"{sid}: '{s['action']}'의 입력에는 글자 그대로의 값이나 {{{{ target.… }}}}만 쓸 수 있습니다.")
     trig = pb.get("trigger") or {}
     if not isinstance(trig, dict):
         return errs + ["trigger는 {on: manual|incident_created} 형태여야 합니다."]
     if True in trig:  # YAML 1.1은 따옴표 없는 on 키를 불리언 True로 읽는다
         trig["on"] = trig.pop(True)
+    if not _is_when(trig.get("when")):
+        errs.append("trigger.when은 {이름: 값} 형태여야 합니다.")
     if trig.get("on") not in (None, "manual", "incident_created"):
         errs.append("trigger.on은 manual 또는 incident_created여야 합니다.")
+    try:
+        json.dumps(pb, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):      # 날짜(2026-01-01)·무한대처럼 이력에 그대로 남길 수 없는 값
+        errs.append("날짜나 무한대 같은 값은 쓸 수 없습니다. 따옴표로 감싸 글자로 적으세요.")
     return errs
 
 
@@ -329,10 +383,41 @@ def load_playbooks(cfg):
                 if not isinstance(pb, dict) or not isinstance(pb.get("id"), str):
                     raise ValueError("최상위는 id가 있는 매핑이어야 합니다.")
                 errs = validate(pb)
-            except (yaml.YAMLError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
+            except (yaml.YAMLError, OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError) as e:
                 pb, errs = {"id": os.path.basename(path), "steps": []}, [f"{type(e).__name__}: {e}"]
+            if errs:      # 형식을 믿을 수 없는 정의에서는 이름만 남긴다(화면이 이 파일 때문에 열리지 않으면 고칠 수도 없다)
+                pb = {"id": pb["id"], "name": pb["id"], "description": "", "steps": [], "trigger": {}, "target": []}
             pb["_path"], pb["_errors"], pb["_builtin"] = path, errs, d == playbook_dirs(cfg)[0]
             out[pb["id"]] = pb
+    return out
+
+
+_NAME = re.compile(r"\{\{\s*([a-z_.0-9]+)\s*\}\}")
+
+
+def _names(value):
+    """값 안의 자리표시자 이름. _render와 같은 글자에 같은 식을 쓴다(JSON으로 바꾼 뒤에 찾으면 탭이 \\t가 되어 놓친다)."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [n for v in value for n in _names(v)]
+    return _NAME.findall(value) if isinstance(value, str) else []
+
+
+def _is_when(cond):
+    return cond is None or isinstance(cond, dict) and all(isinstance(k, str) for k in cond)
+
+
+def preview(definition, target):
+    """승인 화면에 보일 {단계 id: 실제로 실행될 입력}. 대상 칸만 보여 주면 정의에 직접 적은 값이 승인자에게 보이지 않는다."""
+    out = {}
+    for s in definition["steps"]:
+        if s.get("action") in ACTIONS:
+            try:
+                out[s["id"]] = check_params(s["action"], _render(dict(s.get("params") or {}), {"target": target}))
+                out[s["id"]] = {**out[s["id"]], **({"when": s["when"]} if s.get("when") else {})}      # 조건은 실행할 때 다시 본다. 건너뛸 수 있음을 알고 승인하게 한다
+            except ActionError as e:
+                out[s["id"]] = f"{s.get('params')} ({e})"
     return out
 
 
@@ -350,7 +435,7 @@ def _render(value, scope):
             if cur is None:
                 raise ActionError(f"자리표시자 값을 찾을 수 없음: {m.group(1)}")
             return str(cur)
-        return re.sub(r"\{\{\s*([a-z_.0-9]+)\s*\}\}", sub, value)
+        return _NAME.sub(sub, value)
     if isinstance(value, list):
         return [_render(v, scope) for v in value]
     if isinstance(value, dict):
@@ -380,7 +465,7 @@ def request_run(c, cfg, playbook_id, incident_id, target, actor, actor_type="hum
     definition = {k: v for k, v in pb.items() if not k.startswith("_")}
     target = {k: str(v) for k, v in (target or {}).items() if v}
     w = _state.get("wazuh")
-    if any(s.get("action", "").startswith("wazuh.ar.") for s in definition["steps"]):
+    if any(str(s.get("action")).startswith("wazuh.ar.") for s in definition["steps"]):
         why = protected_reason(cfg, target.get("agent_id", ""), target.get("src_ip", ""), w)
         if why:
             auth.audit(c, actor, "soar.blocked", f"incident:{incident_id}", {"playbook": playbook_id, "why": why}, actor_type=actor_type)
@@ -413,6 +498,9 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
     current = _hash(json.loads(run["definition"]), json.loads(run["params"]), run["target"])
     if seen_hash != run["params_hash"] or current != run["params_hash"]:
         raise ActionError("승인 화면의 내용과 실행 내용이 다릅니다(승인 후 파라미터 변경 불가). 다시 확인하세요.")
+    if approve_it and any(isinstance(v, str) for k, v in preview(json.loads(run["definition"]), json.loads(run["params"])).items()
+                          if ACTIONS[next(s for s in json.loads(run["definition"])["steps"] if s["id"] == k)["action"]]["permission"] == "approval"):
+        raise ActionError("무엇이 실행될지 미리 정해지지 않은 정의라 승인할 수 없습니다. 플레이북을 고친 뒤 다시 요청하세요.")
     now = now_ms()
     c.execute("BEGIN IMMEDIATE")  # 두 사람이 동시에 누르거나 중지와 엇갈려도 먼저 바꾼 한 쪽만 유효하다
     try:
@@ -597,12 +685,16 @@ def on_incident_created(c, incident_id):
         trig = pb.get("trigger") or {}
         if pb["_errors"] or trig.get("on") != "incident_created" or not _when(trig.get("when"), {"incident": inc}):
             continue
-        if any(s.get("action", "").startswith("wazuh.ar.") for s in pb["steps"]):
+        if any(str(s.get("action")).startswith("wazuh.ar.") for s in pb["steps"]):
             continue  # 대상이 필요한 대응은 자동 트리거하지 않는다(사람이 대상을 지정)
         try:
             request_run(c, cfg, pb["id"], incident_id, {}, "automation", "automation")
         except ActionError as e:
             log.warning("auto playbook %s for incident %s: %s", pb["id"], incident_id, e)
+        except sqlite3.Error:
+            raise
+        except Exception:      # 플레이북 하나의 문제로 뒤의 플레이북과 AI 분석까지 멈추지 않는다
+            log.exception("auto playbook %s for incident %s failed", pb["id"], incident_id)
 
 
 def start(state):

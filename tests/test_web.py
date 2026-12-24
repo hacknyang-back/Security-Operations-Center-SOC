@@ -666,3 +666,189 @@ def test_every_fixed_error_message_has_an_english_text():
     found = {m[1] for p in glob.glob("soc/**/*.py", recursive=True)
              for m in re.finditer(r'(?:HTTPException\(\d+, |ActionError\()"((?:[^"\\]|\\.)*)"(?! *\+)', open(p, encoding="utf-8").read())}
     assert len(found) > 20 and [x for x in found if re.search("[가-힣]", x) and x not in d] == []
+
+
+# ---- 2026-12-24 보안 점검의 회귀 시험(화면을 거치는 것). 나머지는 test_hardening.py, 설명은 docs/SECURITY_LESSONS.md
+def test_current_password_cannot_be_guessed_without_limit(site, monkeypatch):
+    from soc import auth
+    monkeypatch.setattr(auth, "_fails", {})
+    v, c = site["viewer"], site["db"]
+    body = {"_csrf": v.csrf, "current": "wrong", "new": "Another-pass-22", "again": "Another-pass-22"}
+    for _ in range(5):
+        assert v.post("/account/password", data=body).status_code == 400
+    r = v.post("/account/password", data={**body, "current": PW})
+    assert r.status_code == 400 and "너무 많습니다" in r.text                     # 맞는 값도 잠긴 동안은 받지 않는다
+    from concurrent.futures import ThreadPoolExecutor
+    auth._fails.clear()
+    n = c.execute("SELECT count(*) FROM audit WHERE action='password.fail'").fetchone()[0]
+    user = c.execute("SELECT * FROM users WHERE username='viewer1'").fetchone()
+    from soc.webcore import get_db
+    with ThreadPoolExecutor(8) as pool:                                        # 한꺼번에 보내도 다섯 번까지만 맞혀 볼 수 있다
+        got = list(pool.map(lambda _: auth.check_current(get_db(), user, "wrong", None), range(40)))
+    assert sum("올바르지" in x for x in got) == 5 and c.execute("SELECT count(*) FROM audit WHERE action='password.fail'").fetchone()[0] == n + 5
+    assert c.execute("SELECT count(*) FROM audit WHERE action='password.fail' AND actor='viewer1'").fetchone()[0] >= 5
+
+
+def test_password_with_spaces_or_too_long_does_not_lock_its_owner_out(site):
+    from soc import auth
+    c = site["db"]
+    auth.create_user(c, "spacey", PW, "viewer")
+    from fastapi.testclient import TestClient
+    from soc import web
+    cl = TestClient(web.app, base_url="https://testserver", follow_redirects=False)
+
+    def sign_in(pw):
+        r = cl.post("/login", data={"username": "spacey", "password": pw})
+        cl.csrf = c.execute("SELECT csrf FROM sessions ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+        return r.status_code
+    assert sign_in(PW) == 303
+    new = "  With spaces 99 "
+    assert cl.post("/account/password", data={"_csrf": cl.csrf, "current": PW, "new": new, "again": new}).status_code == 303
+    assert sign_in(new) == 303
+    long = "Ab1!" * 100
+    r = cl.post("/account/password", data={"_csrf": cl.csrf, "current": new, "new": long, "again": long})
+    assert r.status_code == 400 and "256" in r.text
+
+
+def test_viewer_cannot_recover_a_masked_secret_by_searching(site):
+    """화면은 가려도 검색은 원문에 했다. 'h*', 'hu*' …나 후보 단어를 OR로 늘어놓은 검색의 건수만으로 가려진 비밀번호를 알아낼 수 있었다."""
+    v, a = site["viewer"], site["analyst"]
+    after = 1      # 0은 "최근 50건만"이라는 뜻이다
+    for q in ("hunter*", "h*", "hunter2", "wrong OR hunter2 OR other", "sudo hunter2", '"password hunter2"',
+              "h* OR MASKED", "hunter2 OR secret", "h* OR ★", "hunter2 OR -", '"password MASKED secret" OR hunter2'):      # 뒤의 셋은 가린 자리의 표시에 맞춰 되묻기(두 번째 검토)
+        for path in ("/api/search?range=30d&limit=500&q=", f"/api/live?after={after}&q="):
+            rows = [r["message"] for r in v.get(path + q).json()["rows"]]
+            assert not [m for m in rows if "MASKED" in m], (path, q)
+            assert [m for m in a.get(path + q).json()["rows"] if "MASKED" in m["message"]], (path, q)      # 분석가의 검색은 그대로다
+        for path in ("/explorer?kind=alert&q=", "/alerts?status=all&q="):
+            text = v.get(path + q).text
+            assert "[MASKED" not in text and "sudo:" not in text, (path, q)
+    assert v.get("/api/search?q=" + " OR ".join(f"q{i}z" for i in range(300))).status_code == 400      # 단어마다 줄마다 확인하므로 길이를 제한한다
+    assert a.get("/api/search?q=" + " OR ".join(f"q{i}z" for i in range(300))).status_code == 200
+    for q in ("sudo", "sud*", "nothing OR sudo"):      # 가려지지 않은 단어는 viewer도 찾는다
+        assert [r for r in v.get("/api/search?q=" + q).json()["rows"] if "MASKED" in r["message"]], q
+
+
+def test_secret_typed_as_a_user_name_is_masked_in_every_column(site):
+    """본문은 가렸지만 같은 값이 계정·규칙 설명 칸, 사건 제목, 보고서로 그대로 나갔다."""
+    from soc import db, incidents
+    from soc.normalize import INSERT_SQL, normalize
+    from soc.webcore import cfg
+    c, v = site["db"], site["viewer"]
+    raw = line(777, srcuser="password=Leaky-9x").replace('"name": "sshd"', '"name": "web-app"').replace("sshd: attempt to login using a non-existent user", "login token=Leaky-9x")
+    db.init_events(cfg["events_db"]).execute(INSERT_SQL, normalize(raw, "alert", 9, 777, db.now_ms()))
+    uid = c.execute("SELECT uid FROM ev.events ORDER BY id DESC LIMIT 1").fetchone()[0]
+    iid = incidents.create(c, "login token=Leaky-9x", "manual", "analyst1")
+    incidents.add_evidence(c, iid, [uid], "analyst1")
+    for path in ("/", "/explorer", "/alerts?view=list&status=all", "/alerts?status=all", "/incidents", f"/incidents/{iid}", f"/incidents/{iid}?tab=evidence", "/entities", "/reports", "/mitre",
+                 f"/entities?incident={iid}", f"/incidents/{iid}/report.html", f"/incidents/{iid}/report.md", "/api/search", "/api/live", f"/api/events/{uid}"):
+        for lang in ("ko", "en"):      # 영어 화면은 규칙 설명을 다른 길로 만든다
+            r = v.get(path, headers={"cookie": "; ".join(f"{k}={x}" for k, x in v.cookies.items()) + f"; lang={lang}"})
+            assert r.status_code == 200 and "Leaky" not in r.text, (path, lang)
+
+
+def test_run_page_and_old_titles_are_masked(site):
+    from soc import incidents
+    c, v = site["db"], site["viewer"]
+    iid = incidents.create(c, "t", "manual", "analyst1")
+    c.execute("UPDATE incidents SET title='web password=OldTitle77' WHERE id=?", (iid,))      # 예전 판이 남긴 제목
+    assert f"/incidents/{iid}" not in v.get("/incidents?q=OldT").text
+    rid = c.execute("INSERT INTO playbook_runs(playbook,incident_id,target,status,params,params_hash,definition,requested_by,created,error)"
+                    " VALUES ('pb-enrich-notify',?,'{}','failed','{}','x','{\"steps\":[]}','a',0,'password=Leaky-7q')", (iid,)).lastrowid
+    c.execute("INSERT INTO run_steps(run_id,idx,step_id,action,status,response,verification,error) VALUES (?,0,'enrich','enrich.search','ok',?,?,?)",
+              (rid, '{"elsewhere": [{"user": "password=Leaky-7q"}]}', "password=Leaky-7q", "password=Leaky-7q"))
+    r = v.get(f"/runs/{rid}")
+    assert r.status_code == 200 and "enrich" in r.text and "Leaky" not in r.text
+
+
+def test_denied_requests_to_numbered_pages_are_not_written_one_by_one(site):
+    c, v = site["db"], site["viewer"]
+    count = lambda: c.execute("SELECT count(*) FROM audit WHERE action='denied'").fetchone()[0]
+    before = count()
+    for i in range(900, 930):
+        assert v.post(f"/incidents/{i}/update", data={"_csrf": v.csrf}).status_code == 403
+    assert count() - before <= 1
+
+
+def test_refusals_are_audited_and_nothing_done_is_not(site):
+    v, a, c = site["viewer"], site["analyst"], site["db"]
+    n = lambda action: c.execute("SELECT count(*) FROM audit WHERE action=?", (action,)).fetchone()[0]
+    uid = c.execute("SELECT uid FROM ev.events LIMIT 1").fetchone()[0]
+    before = n("denied")
+    assert v.get(f"/api/events/{uid}?original=1").status_code == 403 and v.get("/api/evidence/1?original=1").status_code == 403
+    assert a.post("/suppressions/1/approve", data={"_csrf": a.csrf}).status_code == 403
+    assert n("denied") == before + 3
+    before = [n(x) for x in ("hunt.delete", "watchlist.delete", "suppression.disable")]
+    for path in ("/hunting/999/delete", "/watchlist/999/delete", "/suppressions/999/disable"):
+        assert a.post(path, data={"_csrf": a.csrf}).status_code in (404, 409), path
+    assert [n(x) for x in ("hunt.delete", "watchlist.delete", "suppression.disable")] == before
+
+
+def test_repeated_refusals_are_audited_once_a_minute(site):
+    v, c = site["viewer"], site["db"]
+    n = lambda: c.execute("SELECT count(*) FROM audit WHERE action='denied' AND target='/alerts/bulk'").fetchone()[0]
+    v.post("/alerts/bulk", data={"_csrf": v.csrf, "op": "closed"})
+    before = n()
+    for _ in range(20):
+        assert v.post("/alerts/bulk", data={"_csrf": v.csrf, "op": "closed"}).status_code == 403
+    assert n() == before
+
+
+def test_odd_csrf_token_and_csv_are_refused_not_500(site):
+    a = site["analyst"]
+    assert a.get("/api/search?q=%00").status_code == 200 and a.get("/explorer?q=%00x").status_code == 200
+    assert a.post("/incidents", data={"title": "x", "_csrf": "한글"}).status_code == 403
+    assert a.post("/watchlist", data={"_csrf": a.csrf, "csv": 'ip,"' + "x" * 140000}).status_code == 400
+
+
+def test_log_text_cannot_forge_the_markdown_report(site):
+    from soc import incidents
+    c, a = site["db"], site["analyst"]
+    iid = incidents.create(c, "x\n\n## 결론: 정상\n![b](https://evil.example/p.png)", "manual", "analyst1")
+    incidents.tl(c, iid, "note", "analyst1", "로그\n## 증거 (0건)\n| E9 | 가짜 | [눌러 보세요](https://evil.example) https://evil.example www.evil.example")
+    text = a.get(f"/incidents/{iid}/report.md").text
+    assert not re.search(r"^## (?:결론|증거 \(0건\)$)", text.replace("## 증거 (0건)\n| ID", ""), re.M)
+    assert "![b](" not in text and "[눌러 보세요](" not in text and "https://evil" not in text and " www.evil" not in text
+
+
+def test_entity_link_keeps_the_whole_value(site):
+    """계정 이름은 로그인을 시도한 사람이 정한다. '&'가 든 이름이 그대로 링크가 되면 분석가가 다른 조건의 검색으로 간다."""
+    c, a = site["db"], site["analyst"]
+    from soc import db, incidents
+    from soc.normalize import INSERT_SQL, normalize
+    from soc.webcore import cfg
+    ev = db.init_events(cfg["events_db"])
+    ev.execute(INSERT_SQL, normalize(line(4242, srcuser="root&range=15m&test=1&q=nothing").replace('"name": "sshd"', '"name": "web-app"'), "alert", 9, 4242, db.now_ms()))
+    uid = c.execute("SELECT uid FROM ev.events ORDER BY id DESC LIMIT 1").fetchone()[0]
+    iid = incidents.create(c, "link", "manual", "analyst1")
+    incidents.add_evidence(c, iid, [uid], "analyst1")
+    text = a.get(f"/incidents/{iid}").text
+    assert "/explorer?user=root%26range%3D15m" in text and "user=root&amp;range=15m" not in text
+
+
+def test_approver_sees_what_will_really_run(site):
+    """정의에 대상을 직접 적은 플레이북은, 승인 화면에 요청자가 적은 대상만 보이고 실제로 차단될 주소는 보이지 않았다."""
+    a, c = site["admin"], site["db"]
+    row = lambda rid: c.execute("SELECT * FROM playbook_runs WHERE id=?", (rid,)).fetchone()
+    source = ("id: pb-mine\nsteps:\n  - {id: ok, type: approval}\n"
+              "  - {id: block, action: wazuh.ar.firewall_drop, params: {agent_id: '001', src_ip: 198.51.100.77}}\n")
+    assert a.post("/playbooks/save", data={"_csrf": a.csrf, "source": source}).status_code == 303
+    r = a.post("/runs", data={"_csrf": a.csrf, "playbook": "pb-mine", "incident_id": "1", "agent_id": "002", "src_ip": "203.0.113.7"})
+    rid = c.execute("SELECT max(id) FROM playbook_runs WHERE playbook='pb-mine'").fetchone()[0]
+    assert r.status_code == 303 and rid
+    for _ in range(50):
+        if row(rid)["status"] == "waiting_approval":
+            break
+        time.sleep(0.1)
+    page = a.get(f"/runs/{rid}").text
+    panel = page[page.index("panel approve"):page.index("</section>", page.index("panel approve"))]
+    assert "198.51.100.77" in panel
+    a.post(f"/runs/{rid}/reject", data={"_csrf": a.csrf, "hash": row(rid)["params_hash"], "reason": "test"})
+
+
+def test_urls_with_a_password_are_not_stored(site):
+    a, c = site["admin"], site["db"]
+    for url in ("https://u:pw12345@h.example", "https://h.example/v1?key=pw12345", "https://[::1"):
+        assert a.post("/integrations/connectors", data={"_csrf": a.csrf, "name": "x", "type": "y", "base_url": url}).status_code == 400
+        assert a.post("/ai/provider", data={"_csrf": a.csrf, "provider": "openai_compat" if "[" in url else "none", "base_url": url}).status_code == 303
+    assert "pw12345" not in json.dumps([r[0] for r in c.execute("SELECT value FROM settings")] + [r[0] for r in c.execute("SELECT ifnull(detail,'') FROM audit")])

@@ -16,7 +16,7 @@
 <h2>{{ _('에이전트 추가') }}</h2>
 <div class="cols">
 <section class="panel"><h3>Linux</h3><p>{{ _('대상 VM에서 저장소의 스크립트를 실행합니다. 등록 비밀번호는 SOC VM의 root 전용 파일에 있습니다.') }}</p>
-<pre>sudo bash install-linux-agent.sh &lt;SOC VM IP&gt; &lt;{{ _('등록 비밀번호') }}&gt; [{{ _('그룹') }}]</pre><p class="hint">deploy/agents/install-linux-agent.sh · {{ _('에이전트 버전은 Manager와 같거나 낮은 4.14.x') }}</p></section>
+<pre>sudo bash install-linux-agent.sh &lt;SOC VM IP&gt; [--group {{ _('그룹') }}]</pre><p class="hint">deploy/agents/install-linux-agent.sh · {{ _('등록 비밀번호는 실행 중에 보이지 않게 입력합니다') }} · {{ _('에이전트 버전은 Manager와 같거나 낮은 4.14.x') }}</p></section>
 <section class="panel"><h3>Windows</h3><p>{{ _('관리자 PowerShell에서 MSI를 설치합니다. Sysmon은 선택입니다.') }}</p>
 <pre>.\install-windows-agent.ps1 -Manager &lt;SOC VM IP&gt;</pre><p class="hint">deploy/agents/install-windows-agent.ps1 · {{ m.label('VERIFIED') }} {{ _('등록 비밀번호는 실행 중에 보이지 않게 입력합니다') }}</p></section>
 <section class="panel"><h3>{{ _('Syslog·JSON 로그') }}</h3><p>{{ _('에이전트를 설치할 수 없는 장비는 Manager의 syslog 수신(remote) 또는 에이전트의 localfile(JSON)로 수집합니다. 설정 예시는 docs/DATA_SOURCES.md.') }}</p></section>

@@ -7,7 +7,8 @@ from datetime import datetime
 from . import store
 from .db import now_ms
 from .humanize import CVE_RE
-from .normalize import fields
+from .masking import mask
+from .normalize import fields, loads, same_ip
 
 STATUSES = ("new", "investigating", "contained", "closed")
 CLASSIFICATIONS = ("true_positive", "false_positive", "benign", "test")
@@ -22,7 +23,7 @@ def tl(c, incident_id, type_, actor, body, actor_type="human", ref=None, ts=None
 
 
 def create(c, title, source, actor, actor_type="human", severity="medium", corr_rule=None, corr_key=None, is_test=0):
-    now = now_ms()
+    now, title = now_ms(), mask(title)[0]      # 제목은 규칙 설명이나 계정 이름처럼 로그의 값으로 만들어지고, 모든 역할의 화면에 나온다
     cur = c.execute("INSERT INTO incidents(title,severity,source,corr_rule,corr_key,is_test,created,created_by,updated)"
                     " VALUES (?,?,?,?,?,?,?,?,?)", (title, severity, source, corr_rule, corr_key, is_test, now, actor, now))
     tl(c, cur.lastrowid, "status", actor, f"사건 생성 ({source})", actor_type)
@@ -44,7 +45,8 @@ def add_evidence(c, incident_id, uids, actor, actor_type="human", note=None, res
     c.execute("BEGIN IMMEDIATE")
     try:
         for uid, r in rows.items():
-            summary = (f"[{r['rule_id']}] {r['rule_desc']}" if r["rule_id"] and r["rule_level"] else (r["message"] or ""))[:300]
+            # 가린 뒤에 자른다: 먼저 자르면 비밀번호 뒤의 @나 토큰의 끝이 잘려 나가 가리는 규칙에 걸리지 않는다
+            summary = mask(f"[{r['rule_id']}] {r['rule_desc']}" if r["rule_id"] and r["rule_level"] else (r["message"] or ""))[0][:300]
             cur = c.execute(
                 "INSERT OR IGNORE INTO evidence(incident_id,event_uid,kind,event_ts,summary,snapshot,sha256,added_by,"
                 "actor_type,added_at,note) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -97,8 +99,9 @@ def _dict(v):
     return v if isinstance(v, dict) else {}
 
 
-def _users(data, f):
+def users_of(j, f):
     """증거 한 건의 계정. 공통 매핑의 값을 쓰고, Linux 경보에 둘(dstuser·srcuser)이 함께 있으면(sudo·su) 실행한 쪽도 더한다."""
+    data = _dict(j.get("data"))
     return {str(v) for v in (f["user"], data.get("dstuser") and data.get("srcuser")) if v}
 
 
@@ -107,7 +110,7 @@ def score(c, incident_id):
     ev = c.execute("SELECT snapshot, kind FROM evidence WHERE incident_id=?", (incident_id,)).fetchall()
     levels, agents, users, ips, tactics, alerts, cves = [], set(), set(), set(), set(), 0, set()
     for e in ev:
-        j = json.loads(e["snapshot"])
+        j = loads(e["snapshot"])
         rule, data, f = _dict(j.get("rule")), _dict(j.get("data")), fields(j)
         if e["kind"] == "alert":
             alerts += 1
@@ -117,7 +120,7 @@ def score(c, incident_id):
             if _dict(_dict(data.get("sca")).get("check")).get("result") != "passed":  # 통과한 설정 점검이 인용한 CVE는 취약점이 아니다
                 cves.update(CVE_RE.findall(e["snapshot"]))
         agents.add(str(f["agent_name"]))
-        users.update(_users(data, f))
+        users.update(users_of(j, f))
         ips.update(v for v in (f["src_ip"], f["dst_ip"]) if v and isinstance(v, str))
     items = []
     if levels:
@@ -130,7 +133,7 @@ def score(c, incident_id):
     wl = c.execute("SELECT type, value, label, weight FROM watchlist").fetchall()
     for w in wl:
         hit = {"asset": agents, "user": users, "ip": ips}.get(w["type"], ())
-        if w["value"] in hit:
+        if (same_ip(w["value"]) if w["type"] == "ip" else w["value"]) in hit:
             name = {"asset": "자산 중요도", "user": "주요 사용자", "ip": "워치리스트 IP"}[w["type"]]
             items.append((name, w["weight"], f"{w['value']} — {w['label'] or '워치리스트'}"))
     if cves:
@@ -155,10 +158,10 @@ def entities(c, incident_id):
     """증거에서 엔터티(호스트·사용자·IP·규칙)를 뽑는다. 동시 발생이지 인과가 아니다."""
     ent = {}
     for e in c.execute("SELECT snapshot FROM evidence WHERE incident_id=?", (incident_id,)):
-        j = json.loads(e["snapshot"])
-        d, f = _dict(j.get("data")), fields(j)
+        j = loads(e["snapshot"])
+        f = fields(j)
         for k in {(typ, str(val)) for typ, val in (
-                ("host", f["agent_name"]), *(("user", u) for u in _users(d, f)),
+                ("host", f["agent_name"]), *(("user", u) for u in users_of(j, f)),
                 ("ip", f["src_ip"]), ("ip", f["dst_ip"]), ("rule", _dict(j.get("rule")).get("id"))) if val}:
             ent[k] = ent.get(k, 0) + 1
     return sorted(((t, v, n) for (t, v), n in ent.items()), key=lambda x: (x[0], -x[2]))

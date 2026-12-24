@@ -281,7 +281,7 @@ sudo cat /var/lib/hacknyang-soc/initial-admin-password   # "admin <비밀번호>
 
 ### 3. 에이전트와 로그 소스
 
-- **Linux**: 대상 VM에서 `sudo bash deploy/agents/install-linux-agent.sh <SOC 주소> <등록 비밀번호>` (Ubuntu 22.04에서 확인)
+- **Linux**: 대상 VM에서 `sudo bash deploy/agents/install-linux-agent.sh <SOC 주소>`. 등록 비밀번호는 실행 중에 보이지 않게 입력합니다(이 방식은 실제 VM에서 아직 확인하지 않음, [TO_VERIFY](docs/TO_VERIFY.md))
 - **Windows**: 관리자 PowerShell에서 `.\install-windows-agent.ps1 -Manager <SOC 주소>`. 등록 비밀번호는 실행 중에 보이지 않게 입력합니다. Sysmon은 선택입니다.
 - **Syslog·JSON 파일**: [DATA_SOURCES](docs/DATA_SOURCES.md)
 
@@ -329,6 +329,7 @@ HNSOC_CONFIG=$PWD/var/dev.yaml .venv/bin/python -m soc.web  # 첫 실행 때 var
 | [프로젝트 상태](PROJECT_STATUS.md) · [변경 이력](CHANGELOG.md) · [로드맵](docs/ROADMAP.md) | 구현 현황, 날짜별 기록, 단계별 범위 |
 | [아키텍처](docs/ARCHITECTURE.md) · [데이터 모델](docs/DATA_MODEL.md) · [설계 결정](docs/DECISIONS.md) · [참고 아키텍처](docs/REFERENCE_ARCHITECTURE.md) | 구조, DB, 결정과 그 비용 |
 | [기능 인벤토리](docs/FEATURE_INVENTORY.md) · [테스트 보고](docs/TEST_REPORT.md) | 기능별 상태와 증거 위치 |
+| [보안 점검 기록(학생용)](docs/SECURITY_LESSONS.md) · [직접 확인할 항목](docs/TO_VERIFY.md) | 약점을 어떻게 찾고 고쳤는지, 실제 환경에서 볼 것 |
 | [보안 검사 항목](docs/SECURITY_CHECKS.md) · [보안 보고](docs/STEP05_REPORT.md) | 176항목 결과, 고친 것, 남긴 것 |
 | [데이터 소스](docs/DATA_SOURCES.md) · [플레이북](docs/PLAYBOOKS.md) · [Connector 계약](docs/CONNECTOR_CONTRACT.md) | 로그 소스 연결, 대응 정의, 외부 제품 연동 규격 |
 | [개발과 검증 도구](docs/DEVELOPMENT.md) · [환경](docs/ENVIRONMENT.md) · [UI 전·후](docs/UI_BEFORE_AFTER.md) · [개발 지시서 v1.3](docs/HackNyang_SOC_Core_Product_Build_Spec_v1.3.md) | 개발 준비와 점검 도구, 실습 환경, 화면 변경 기록, 요구사항 |

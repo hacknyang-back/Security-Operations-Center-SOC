@@ -12,7 +12,7 @@
 {{ m.kv([('CPU', h.cpu.name if h.cpu else '-'), (_('코어'), h.cpu.cores if h.cpu else '-'), ('RAM', ((h.ram.total / 1048576)|round(1) ~ ' GiB') if h.ram else '-'), (_('커널'), o.release), (_('호스트 이름'), o.hostname), (_('설치 패키지 수'), info.packages.total if info.packages else '-')]) }}
 {% else %}<p class="hint">{{ _('아직 인벤토리가 수집되지 않았습니다(에이전트 시작 후 첫 스캔까지 기다립니다).') }}</p>{% endif %}</section>
 <section class="panel"><h2>{{ _('수집 중인 데이터 소스 (24시간)') }}</h2>
-{% if sources %}<table class="grid">{% for s in sources %}<tr><td><a href="/explorer?agent={{ a.id }}&location={{ s.location|urlencode }}">{{ s.location }}</a></td><td class="r num">{{ s.n24 }}</td><td class="num">{{ s.last_ts|ago }}</td></tr>{% endfor %}</table>{% else %}<p class="hint">{{ _('24시간 동안 이 자산에서 받은 이벤트가 없습니다.') }}</p>{% endif %}</section>
+{% if sources %}<table class="grid">{% for s in sources %}<tr><td><a href="/explorer?agent={{ a.id }}&location={{ s.location|masked|urlencode }}">{{ s.location|masked }}</a></td><td class="r num">{{ s.n24 }}</td><td class="num">{{ s.last_ts|ago }}</td></tr>{% endfor %}</table>{% else %}<p class="hint">{{ _('24시간 동안 이 자산에서 받은 이벤트가 없습니다.') }}</p>{% endif %}</section>
 </div>
 <div class="cols">
 <section><h2>{{ _('최근 변경된 감시 파일 (FIM)') }}</h2>

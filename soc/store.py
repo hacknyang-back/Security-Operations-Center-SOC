@@ -1,10 +1,13 @@
 """이벤트 저장소 접근 경계. events.db를 읽는 SQL은 이 파일에만 둔다(웹은 `ev` 스키마로 읽기 전용 ATTACH).
 모든 값은 파라미터 바인딩. 페이지네이션은 (ts,id) 키셋."""
 import collections
+import functools
+import ipaddress
 import json
 import re
 import sqlite3
 import time
+import unicodedata
 
 RANGES = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000}
 TOP_FIELDS = {"agent_name", "rule_id", "rule_level", "src_ip", "dst_ip", "user", "decoder", "program", "location"}
@@ -19,7 +22,7 @@ class QueryError(ValueError):
 def fts_query(q):
     """사용자 입력 → 안전한 FTS5 식. 공백 = AND, 각 단어는 구문으로 인용, 끝의 *는 접두 검색, OR는 그대로."""
     out = []
-    for tok in re.findall(r'"[^"]*"|\S+', q or ""):
+    for tok in re.findall(r'"[^"]*"|\S+', (q or "").replace("\0", " ")):
         if tok.upper() == "OR" and out:
             if out[-1] != "OR":
                 out.append("OR")
@@ -31,6 +34,71 @@ def fts_query(q):
     while out and out[-1] == "OR":
         out.pop()
     return " ".join(out)
+
+
+def _viewer_query(q):
+    """마스킹 사본만 보는 역할의 검색식. 단어마다 줄마다 Python으로 확인하므로 길이를 제한한다(1,000단어 검색 한 번에 9초)."""
+    if q.count('"') > 2 * VIEWER_TERMS or len(q) > 400:
+        raise QueryError(f"검색어는 {VIEWER_TERMS}개까지 쓸 수 있습니다")
+    return q
+
+
+def _words(s):
+    """검색 색인(unicode61)과 같은 단어 나누기: 글자·숫자가 이어진 것이 한 단어이고, 대소문자와 라틴 글자의 강세 표시는 가리지 않는다."""
+    s = (s or "").lower()
+    if not s.isascii():
+        s = unicodedata.normalize("NFC", re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFD", s)))
+    return re.findall(r"[^\W_]+", s)
+
+
+@functools.lru_cache(maxsize=64)
+def _terms(q):
+    """fts_query가 만든 식 → [[(단어들, 접두 검색인가), …AND], …OR]"""
+    out = [[]]
+    for body, star, word in re.findall(r'"((?:[^"]|"")*)"(\*?)|(OR)', q):
+        if word:
+            out.append([])
+        elif _words(body):
+            out[-1].append((_words(body), bool(star)))
+    return out
+
+
+_PLACE = re.compile(r"\[MASKED:\w+\]")
+VIEWER_TERMS = 12
+
+
+@functools.lru_cache(maxsize=512)
+def _masked_desc(text):      # 규칙 설명은 몇 가지가 되풀이된다
+    from .masking import mask
+    return mask(text)
+
+
+def visible(message, rule_desc, q):
+    """마스킹한 사본에서도 검색어가 보이는가(1/0). SQL 함수 hn_visible로 쓴다.
+    검색 색인은 원문으로 만든다. 화면에서 가려도 '이 단어가 든 줄이 있는가'를 되물으면 가려진 값을 한 글자씩, 또는 후보를 늘어놓아 알아낼 수 있다.
+    shortcut: 일치한 줄마다 마스킹하므로 줄당 약 30 µs가 든다. viewer가 흔한 단어를 긴 기간으로 찾아 느리면 마스킹한 본문의 색인을 따로 만들 것."""
+    from .masking import mask
+    masked = [m for m in (mask(message) if message else None, _masked_desc(rule_desc) if rule_desc else None) if m]
+    if not any(n for _, n in masked):
+        return 1               # 가린 것이 없으면 색인이 찾은 그대로다
+    # 가린 자리의 표시([MASKED:secret])는 로그의 글자가 아니므로 뺀다. 그대로 두면 'h* OR masked'처럼 늘 맞는 단어를 붙여 되물을 수 있다.
+    # 그 자리에서 글을 나눈다: 앞뒤를 이어 붙이면 떨어져 있던 두 단어가 구문으로 맞아, 가려진 글자의 첫머리를 되물을 수 있다
+    # 표시에 바로 붙은 글자(-p[MASKED:secret]의 p)도 온전한 단어가 아니므로 뺀다.
+    shown = []
+    for t, _ in masked:
+        *parts, last = _PLACE.split(t)
+        shown += [_words(re.sub(r"[^\W_]+$", "", p)) for p in parts] + [_words(last)]
+    raw = [_words(t) for t in (message, rule_desc) if t]
+
+    def has(fields, words, star):
+        n = len(words)
+        for w in fields:
+            for i in range(len(w) - n + 1):
+                if w[i:i + n - 1] == words[:-1] and (w[i + n - 1].startswith(words[-1]) if star else w[i + n - 1] == words[-1]):
+                    return True
+        return False
+    # 한 묶음(AND)의 단어가 원문과 사본 양쪽에 모두 있어야 한다. 원문은 이 단어로, 사본은 저 단어로 맞는 것은 맞은 것이 아니다
+    return int(any(all(has(raw, *t) and has(shown, *t) for t in group) for group in _terms(q) if group))      # 글자가 없는 검색어(★, -)만 있는 묶음은 아무것도 보여 주지 않는다
 
 
 def time_window(f, now=None):
@@ -85,11 +153,13 @@ def where(f, scan=False, by_level=False):
     if f.get("no_twins"):
         # 경보가 된 로그는 archives에도 같은 Wazuh id·규칙으로 한 번 더 있다(실데이터 확인). 그 이벤트 쪽을 뺀다.
         w.append("NOT (e.kind='event' AND e.rule_id IS NOT NULL AND EXISTS (SELECT 1 FROM ev.events a"
-                 " WHERE a.uid = 'a:' || json_extract(e.raw, '$.id') AND a.rule_id = e.rule_id))")
+                 " WHERE a.uid = 'a:' || iif(json_valid(e.raw), json_extract(e.raw, '$.id'), NULL) AND a.rule_id = e.rule_id))")
     q = fts_query(f.get("q"))
     if q:
         # scan: 단항 +로 rowid 조회를 막아 인덱스를 훑으며 일치 여부만 본다
         w.append(("+" if scan else "") + "e.id IN (SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ?)"); p.append(q)
+        if f.get("masked_only"):      # 마스킹 사본만 보는 역할: 건수·그래프·상위 값까지 모두 이 조건을 지난다
+            w.append("hn_visible(e.message, e.rule_desc, ?)"); p.append(_viewer_query(q))
     return " AND ".join(w), p
 
 
@@ -97,7 +167,7 @@ def _run(c, sql, p):
     try:
         return c.execute(sql, p).fetchall()
     except sqlite3.OperationalError as e:
-        if "fts5" in str(e) or "syntax" in str(e):
+        if "fts5" in str(e) or "syntax" in str(e) or "unterminated" in str(e):
             raise QueryError(f"검색식 오류: {e}")
         raise
 
@@ -223,6 +293,120 @@ def related_event(c, alert):
         " AND message IS ? ORDER BY abs(ts-?) LIMIT 1",
         (alert["agent_id"], alert["ts"] - 2000, alert["ts"] + 2000, alert["location"], alert["message"], alert["ts"])
     ).fetchone()
+
+
+def node(a):
+    """자산 하나를 가리키는 값: (키, SQL 조건, 파라미터). 에이전트가 없는 Syslog 장비는 모두 agent 000으로 들어오므로 보낸 주소로 가른다."""
+    if a["agent_id"] != "000":
+        return a["agent_id"], "agent_id=?", [a["agent_id"]]
+    dev = a["agent_name"] if a["agent_name"] == a["location"] else None
+    return f"000@{dev}" if dev else "000", "agent_id=? AND agent_name IS ?", ["000", a["agent_name"]]
+
+
+def is_local(ip):
+    """자기 자신을 가리키는 주소인가. 노드마다 127.0.0.1이 있으므로 이 값이 같다고 같은 상대가 아니다."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except (ValueError, TypeError):
+        return str(ip).lower() in ("localhost", "localhost.localdomain")
+    a = getattr(a, "ipv4_mapped", None) or a
+    return a.is_loopback or a.is_unspecified
+
+
+def node_cond(key):
+    """node가 만든 노드 키 → SQL 조건과 값. '000@주소'는 에이전트 없는 Syslog 장비, '000'은 Manager 자신이다."""
+    aid, _, dev = key.partition("@")
+    if dev:
+        return "agent_id=? AND agent_name=?", [aid, dev]
+    return ("agent_id=? AND agent_name IS NOT location", ["000"]) if aid == "000" else ("agent_id=?", [aid])
+
+
+def spellings(ip):
+    """같은 주소가 DB에 적혀 있을 수 있는 두 모양. 지금은 반입할 때 한 모양으로 맞추지만(normalize.same_ip) 예전에 반입한 줄은 그대로다."""
+    return [ip, f"::ffff:{ip}" if "." in ip and ":" not in ip else ip]
+
+
+class Addresses(dict):
+    """{주소: {노드 키}}와, 살펴보는 기간에 이름이 다른 에이전트 둘 이상이 써서 누구인지 알 수 없는 주소(unclear). 다시 등록해 번호만 바뀐 노드는 이름이 같다."""
+
+    def __init__(self, found=(), names=()):
+        super().__init__(found)
+        self.names = dict(names)      # {에이전트 번호: 이름}
+        self.unclear = {ip for ip, keys in self.items() if len({self.names.get(k) for k in keys}) > 1}
+
+    def add(self, ip, aid, name):
+        self.names.setdefault(aid, name)
+        self.setdefault(ip, set()).add(aid)
+        if len({self.names.get(k) for k in self[ip] if not k.startswith("000@")}) > 1:
+            self.unclear.add(ip)
+
+
+def node_addresses(c, lo, hi, agents=()):
+    """우리 노드의 주소 {주소: {노드 키}}. 에이전트마다 기간의 시작과 끝에 적힌 주소를 쓰고(그 사이 바뀌었으면 둘 다), 기간에 기록이 없으면 앞선 일주일, 그것도 없으면 Manager의 목록(agents)을 쓴다.
+    그 기간에 실제로 쓴 노드가 있는 주소에는 예전 주인(다시 등록하기 전의 번호 등)을 넣지 않는다.
+    Syslog 장비는 보낸 주소가 곧 노드의 주소다. 같은 주소를 쓰는 노드가 둘이면 둘 다 넣는다."""
+    from .normalize import same_ip
+    out, before, known, names = {}, {}, set(), {}
+    # 번호를 하나씩 건너뛰며 읽는다(색인만). DISTINCT는 색인 전체를 훑는다
+    for (aid,) in c.execute("WITH RECURSIVE a(id) AS (SELECT min(agent_id) FROM ev.events UNION ALL"
+                            " SELECT (SELECT min(agent_id) FROM ev.events WHERE agent_id>a.id) FROM a WHERE a.id IS NOT NULL)"
+                            " SELECT id FROM a WHERE id IS NOT NULL").fetchall():
+        if aid == "000":
+            continue
+        # 오래전에 떠난 에이전트의 주소가 지금은 남의 것일 수 있어 일주일 전까지만 본다
+        for to, args, order in ((out, (lo, hi), "DESC"), (out, (lo, hi), "ASC"), (before, (lo - 7 * 86400_000, lo), "DESC")):
+            if to is before and aid in known:
+                continue
+            r = c.execute(f"SELECT agent_ip, agent_name FROM (SELECT agent_ip, agent_name FROM ev.events WHERE agent_id=? AND ts BETWEEN ? AND ? ORDER BY ts {order} LIMIT 200)"
+                          " WHERE agent_ip IS NOT NULL LIMIT 1", (aid, *args)).fetchone()
+            if r and not is_local(r[0]):
+                to.setdefault(same_ip(r[0]), set()).add(aid)
+                known.add(aid)
+                names[aid] = r[1]
+    listed = {}
+    for a in agents:
+        aid, ip = str(a.get("id") or ""), a.get("ip")
+        if aid and aid not in known and ip and ip != "any" and not is_local(ip):
+            listed.setdefault(same_ip(ip), set()).add(aid)
+            names[aid] = a.get("name")
+    out = Addresses({**listed, **before, **out}, names)
+    devices = []
+    try:
+        devices = c.execute("SELECT DISTINCT location FROM ev.source_hours WHERE agent_id='000' AND agent_name=location").fetchall()
+    except sqlite3.OperationalError as e:   # 예전 판의 DB: 반입기가 새로 떠서 표를 만들 때까지
+        if "no such table" not in str(e):
+            raise
+    if not devices or lo < time.time() * 1000 - 86400_000:   # 집계 표는 최근 것만 있다. 지난 사건이면 그 기간의 로그에서 찾는다
+        devices += c.execute("SELECT DISTINCT location FROM ev.events WHERE agent_id='000' AND ts BETWEEN ? AND ? AND agent_name=location", (lo, hi)).fetchall()
+    for (dev,) in devices:
+        out.setdefault(same_ip(dev), set()).add(f"000@{dev}")
+    return out
+
+
+# 노드와 규칙마다 최신 것부터 번호(nth)를 매겨 번호가 작은 것부터 돌려준다. 한 노드나 한 규칙의 로그가 쏟아져도 나머지가 잘리지 않는다.
+# 로그인 성공은 출발지와 계정마다 따로 매긴다: 감시·백업 계정의 로그인이 수십 번 있어도 공격자의 한 번이 밀려나지 않는다. 묶음마다 가장 오래된 것(old=1)도 늘 남긴다.
+_PART = ("PARTITION BY have, agent_id, CASE WHEN agent_id='000' THEN agent_name END, kind, rule_id,"
+         " CASE WHEN rule_groups LIKE '%,authentication_success,%' OR rule_id='40112' THEN ifnull(src_ip,'')||' '||ifnull(user,'') END")
+_RELATED = ("SELECT * FROM (SELECT *, row_number() OVER (" + _PART + " ORDER BY ts DESC, id DESC) nth, row_number() OVER (" + _PART + " ORDER BY ts, id) old"
+            " FROM (SELECT uid, id, ts, kind, agent_id, agent_name, location, user, src_ip, dst_ip, rule_id, rule_level, rule_groups,"
+            " e.uid IN (SELECT event_uid FROM evidence WHERE incident_id=?) have"
+            " FROM ev.events e WHERE ({cond}) AND e.ts BETWEEN ? AND ? AND e.test=0{extra}"
+            # 경보가 된 로그의 archives 사본은 뺀다(where의 no_twins와 같은 조건)
+            " AND NOT (e.kind='event' AND e.rule_id IS NOT NULL AND EXISTS (SELECT 1 FROM ev.events a"
+            " WHERE a.uid = 'a:' || iif(json_valid(e.raw), json_extract(e.raw, '$.id'), NULL) AND a.rule_id = e.rule_id))))"
+            " WHERE nth<=? OR old=1 ORDER BY min(nth, old), kind, rule_level DESC, ts DESC LIMIT 5000")
+
+
+def related(c, iid, cond, params, lo, hi, limit, extra=""):
+    """조건에 맞는 로그. have는 이미 사건 iid의 증거인가. cond·extra는 related.py의 상수로만 만든다(값은 모두 params)."""
+    return c.execute(_RELATED.format(cond=cond, extra=extra), [iid, *params, lo, hi, limit]).fetchall()
+
+
+def user_nodes(c, user, lo, hi):
+    """그 이름의 기록이 있는 노드와 건수."""
+    return [(node(r)[0], r["n"]) for r in c.execute(
+        "SELECT agent_id, agent_name, min(location) location, count(*) n FROM ev.events WHERE user=? AND ts BETWEEN ? AND ? AND test=0"
+        " GROUP BY agent_id, CASE WHEN agent_id='000' THEN agent_name END", (user, lo, hi))]
 
 
 def sources(c, now=None):
@@ -419,6 +603,8 @@ def live(c, after_id, f, limit=100):
     q = fts_query(f.get("q"))
     if q:
         w.append("e.id IN (SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ? AND rowid>?)"); p += [q, after_id]
+        if f.get("masked_only"):
+            w.append("hn_visible(e.message, e.rule_desc, ?)"); p.append(_viewer_query(q))
     w = " AND ".join(w)
     rows = _run(c, f"SELECT {COLS} FROM ev.events e WHERE {w} ORDER BY e.id DESC LIMIT ?", p + [limit])
     # 목록의 가장 새 행까지만 센다: 그 뒤에 들어온 행은 건너뛴 것이 아니라 다음 조회에 나온다
@@ -430,10 +616,11 @@ def cves(c, since_ms):
     """우리 경보 원문에 나온 CVE만 모은다(외부 피드·패키지 대조 없음).
     설정 점검(SCA) 경보는 자산·점검 항목별 최신 결과로 영향 여부를 가른다: 실패 = 영향, 통과 = 조치됨."""
     from .humanize import CVE_RE
+    from .normalize import loads
     out = {}
-    for r in c.execute("SELECT uid, ts, rule_id, rule_desc, agent_id, agent_name, raw FROM ev.events"
+    for r in c.execute("SELECT uid, ts, rule_id, rule_desc, agent_id, agent_name, location, raw FROM ev.events"
                        " WHERE kind='alert' AND test=0 AND ts>=? AND instr(raw,'CVE-')>0 ORDER BY ts", (since_ms,)):
-        j = json.loads(r["raw"])
+        j = loads(r["raw"])
         data = j.get("data") if isinstance(j.get("data"), dict) else {}
         chk = (data.get("sca") or {}).get("check") if isinstance(data.get("sca"), dict) else None
         chk = chk if isinstance(chk, dict) else {}
@@ -444,12 +631,12 @@ def cves(c, since_ms):
             d["n"] += 1
             d["last"] = max(d["last"], r["ts"])
             d["sources"][src[0]] = {"title": src[1], "rule_id": r["rule_id"], "sca": bool(chk)}
-            d["_h"][(r["agent_id"], src[0])] = (state, r["agent_name"])  # 시간순이라 마지막에 남는 것이 최신 결과
+            d["_h"][(node(r)[0], src[0])] = (state, (r["agent_id"], r["agent_name"]))  # 시간순이라 마지막에 남는 것이 최신 결과
     for d in out.values():
-        hit = {(aid, name) for (aid, _), (st, name) in d["_h"].items() if st in ("affected", "seen")}
-        d["affected"] = sorted(hit)
+        hit = {who for st, who in d["_h"].values() if st in ("affected", "seen")}
+        d["affected"] = sorted(hit, key=str)
         for key, s in d["sources"].items():
             s["failed"] = any(st == "affected" for (_, k), (st, _) in d["_h"].items() if k == key)
-        d["cleared"] = sorted({(aid, name) for (aid, _), (st, name) in d.pop("_h").items()} - hit)
+        d["cleared"] = sorted({who for _, who in d.pop("_h").values()} - hit, key=str)
         d["attack"] = any(not s["sca"] for s in d["sources"].values())
     return sorted(out.values(), key=lambda d: (-len(d["affected"]), -d["last"]))

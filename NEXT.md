@@ -9,11 +9,13 @@
 - 검사 기록 `VERIFICATION.md`(v1.1.2 절) · 결정 `docs/DECISIONS.md` 30번 · 변경 기록 `CHANGELOG.md` 맨 위 · 증거 `evidence/improve-1223/`.
 - 묶음은 GitHub Release와 이 PC의 `dist/`에 있다(`dist/`는 git에 넣지 않는다).
 
+- **다음 버전의 수정이 준비돼 있다**(2026-12-24, 브랜치 `security/soc-review-20261224`의 PR): 증거 보강 결함과 전체 보안 점검. 판 번호는 올리지 않았다. 무엇을 왜 고쳤는지는 `docs/SECURITY_LESSONS.md`, 병합하고 내기 전에 직접 볼 것은 `docs/TO_VERIFY.md` 0번.
+
 ## 그다음 할 일
 
 1. 설치본에 1.1.2 올리기: 묶음을 풀고 그 폴더에서 `sudo soc-ctl update "$PWD"` → `sudo bash scripts/verify_install.sh` → `sudo soc-ctl verify`. 문제가 있으면 `sudo soc-ctl rollback`. 이어서 `docs/DEVELOPMENT.md` 5절의 릴리스 전 점검.
 2. 실제 AI Provider로 사건 한 건 분석.
-3. 증거 보강 플레이북이 흔한 계정(`root` 등)을 타고 다른 출발지의 로그를 사건에 붙이는 것. "IP와 사용자가 모두 같은" 것으로 좁히거나, 조회로 붙인 증거를 사건의 엔터티에서 빼는 것을 검토한다(`playbooks/pb-enrich-notify.yaml`, `soc/soar.py`의 `_enrich_search`).
+3. ~~증거 보강 플레이북이 흔한 계정(`root` 등)을 타고 다른 출발지의 로그를 사건에 붙이는 것~~ → 2026-12-24에 고쳤다(`docs/DECISIONS.md` 31번). 실제 Wazuh에서의 확인은 `docs/TO_VERIFY.md` 0번과 2번.
 4. 화면 응답: 로그 140만 건·경보 15만 건에서 개요 0.4~0.6초, 경보 화면 0.3~0.4초이고 경보 수에 비례해 늘어난다. 데이터 소스 요약처럼 집계할지는 쓰기 비용을 먼저 재고 정한다. 흔한 단어의 히스토그램도 같다.
 5. 로드맵 11의 남은 것: 4 GiB 부하 한계 재측정, 재부팅 뒤 복원, 백업·복원, 서로 다른 컴퓨터의 노드.
 6. 로드맵 08: 제품군 연동.

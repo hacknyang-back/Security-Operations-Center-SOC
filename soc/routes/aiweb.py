@@ -73,8 +73,8 @@ def provider_save(ctx: Ctx = Depends(need("admin"))):
              "monitoring": bool(ctx.f("monitoring")), "monitoring_min_level": max(1, min(int(ctx.f("monitoring_min_level") or 10), 15))}
     except ValueError:
         raise HTTPException(400, "숫자 항목을 확인하세요")
-    if p == "openai_compat":
-        err = ai.base_url_error(s["base_url"], cfg["ai"].get("allowed_hosts"))
+    if p == "openai_compat" or any(x in s["base_url"] for x in "@?#"):   # 쓰지 않는 주소라도 비밀번호가 든 채로 저장하지 않는다
+        err = ai.base_url_error(s["base_url"], cfg["ai"].get("allowed_hosts"), bool(config.secret("HNSOC_OPENAI_API_KEY")))
         if err:
             return go("/ai/provider", err)
     auth.set_setting(ctx.db, "ai", s)

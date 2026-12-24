@@ -288,7 +288,9 @@
 | `sha256` | TEXT NOT NULL | `snapshot`의 SHA-256(16진) |
 | `added_by`, `actor_type` | TEXT | 추가한 주체와 유형 |
 | `added_at` | INTEGER NOT NULL | |
-| `note` | TEXT | 추가 사유(예: 상관 규칙 설명, `enrich.search ±30분`) |
+| `note` | TEXT | 추가 사유(예: 상관 규칙 설명, `enrich.search ±30분 · 같은 상대 주소`, 노드 사이 이동). 점의 뒤는 `docs/PLAYBOOKS.md` 5절의 이유. 다음 이동을 이을 때 이 값을 읽는다 |
+
+인덱스 `evi_ts(event_ts)`는 상관분석이 최근의 침입 증거를 찾는 데 쓴다. `summary`는 마스킹한 뒤에 300자로 자른 것이다.
 
 **timeline** — 사람·AI·자동화의 기록. 관측 사실은 여기에 넣지 않고 화면에서 `evidence`로 합성한다(`type=observed`). 인덱스 `tl_inc(incident_id, ts)`.
 

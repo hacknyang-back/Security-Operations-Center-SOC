@@ -9,6 +9,45 @@ from datetime import datetime
 LOADTEST_MARK = "HNSOC-LOADTEST"
 
 
+MAX_DEPTH = 64          # Wazuh의 실제 로그는 10단을 넘지 않는다
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|["\[{\]}]', re.S)
+
+
+def loads(text):
+    """로그 JSON을 읽는다. 원문을 다시 읽는 모든 곳(화면·사건·AI 입력)이 json.loads 대신 이것을 쓴다.
+    MAX_DEPTH보다 깊은 곳은 읽지 않고 표시로 바꾼다. 파서에는 깊이 한계가 있어서, 괄호를 겹친 로그 한 줄은 아예 반입되지 않거나(그 줄의 탐지가 사라진다)
+    반입은 되고 화면·점수 계산이 오류로 멈춘다. 저장된 원문(raw)은 그대로다."""
+    if text.count("{") + text.count("[") > MAX_DEPTH:
+        out, depth, at = [], 0, 0
+        for m in _TOKEN.finditer(text):
+            c = m[0]
+            if c == '"':
+                raise ValueError("unterminated string")
+            if c in "[{":
+                depth += 1
+                if depth == MAX_DEPTH + 1:
+                    out.append(text[at:m.start()])
+            elif c in "]}":
+                depth -= 1
+                if depth == MAX_DEPTH:
+                    out.append('"[TOO DEEP]"')
+                    at = m.end()
+        if depth > MAX_DEPTH:
+            raise ValueError("unbalanced brackets")
+        if out:
+            text = "".join(out) + text[at:]
+    return json.loads(text)
+
+
+def same_ip(v):
+    """주소를 한 모양으로 적는다. 같은 상대가 "::ffff:10.0.0.1"과 "10.0.0.1", 또는 줄여 쓴 IPv6와 다 쓴 IPv6로 적히면 묶이지 않는다. 주소가 아니면 그대로."""
+    try:
+        a = ipaddress.ip_address(v)
+    except ValueError:
+        return v
+    return str(getattr(a, "ipv4_mapped", None) or a)
+
+
 def _get(d, path):
     for k in path.split("."):
         if not isinstance(d, dict):
@@ -118,9 +157,9 @@ def fields(j):
     own = _sshd_own(j)
     return {
         "orig_ts": _first(j, "predecoder.timestamp", "data.win.system.systemTime", "data.timestamp"),
-        "agent_id": _first(j, "agent.id"), "agent_name": dev or _first(j, "agent.name"), "agent_ip": dev or _first(j, "agent.ip"),
-        "src_ip": own["src_ip"] if "src_ip" in own else _first(j, "data.srcip", "data.src_ip", "data.win.eventdata.ipAddress"),
-        "dst_ip": _first(j, "data.dstip", "data.dest_ip", "data.win.eventdata.destinationIp"),
+        "agent_id": _first(j, "agent.id"), "agent_name": dev or _first(j, "agent.name"), "agent_ip": same_ip(dev or _first(j, "agent.ip")),
+        "src_ip": same_ip(own["src_ip"] if "src_ip" in own else _first(j, "data.srcip", "data.src_ip", "data.win.eventdata.ipAddress")),
+        "dst_ip": same_ip(_first(j, "data.dstip", "data.dest_ip", "data.win.eventdata.destinationIp")),
         # groupadd의 이름은 계정이 아니라 그룹이다
         "user": own["user"] if own else None if _first(j, "decoder.name") == "groupadd" else _first(j, "data.dstuser", "data.srcuser", "data.win.eventdata.targetUserName", "data.user", "syscheck.uname_after")
                 or (m.group(1) if _first(j, "decoder.name") == "su" and (m := _SU_FAIL.search(str(j.get("full_log") or ""))) else None),
@@ -141,8 +180,8 @@ def _column(v):
 
 
 def normalize(line, kind, file_id, offset, now_ms, test_ok=False):
-    """한 줄(str) → INSERT용 튜플. 파싱 실패 시 ValueError(너무 깊은 JSON은 RecursionError)."""
-    j = json.loads(line)
+    """한 줄(str) → INSERT용 튜플. 파싱 실패 시 ValueError."""
+    j = loads(line)
     if not isinstance(j, dict):
         raise ValueError("not a JSON object")
     ts = parse_ts(j.get("timestamp"))

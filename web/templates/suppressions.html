@@ -7,7 +7,7 @@
 {% if rows %}<table class="grid"><thead><tr><th>{{ _('이름') }}</th><th>{{ _('조건') }}</th><th>{{ _('사유') }}</th><th>{{ _('만든 사람 / 승인자') }}</th><th>{{ _('만료') }}</th><th class="r">{{ _('적용 횟수') }}</th><th>{{ _('상태') }}</th><th></th></tr></thead>
 {% for s in rows %}{% set live = s.enabled and s.approved_by and s.expires > now %}<tr><td><b data-raw>{{ s.name }}</b></td>
 <td>{% for k in ['rule_id', 'agent_id', 'src_ip', 'user'] %}{% if s[k] %}<span class="chip">{{ k }}={{ s[k] }}</span> {% endif %}{% endfor %}</td><td data-raw>{{ s.reason }}</td><td>{{ s.created_by }} / {{ s.approved_by or '-' }}</td><td class="num">{{ s.expires|ts('%Y-%m-%d %H:%M') }}</td>
-<td class="r num"><a href="/alerts?status=suppressed&view=list&range=30d{% if s.rule_id %}&rule={{ s.rule_id }}{% endif %}">{{ s.hits }}</a></td>
+<td class="r num"><a href="/alerts?status=suppressed&view=list&range=30d{% if s.rule_id %}&rule={{ s.rule_id|urlencode }}{% endif %}">{{ s.hits }}</a></td>
 <td>{% if live %}{{ m.label('적용 중', 'ok') }}{% elif not s.approved_by and s.enabled %}{{ m.label('승인 대기', 'warn') }}{% elif s.expires <= now %}{{ m.label('만료', 'planned') }}{% else %}{{ m.label('중지', 'planned') }}{% endif %}</td>
 <td class="inline">{% if not s.approved_by and s.enabled and (can('approve') or can('admin')) %}<form method="post" action="/suppressions/{{ s.id }}/approve">{{ csrf_field }}<button class="primary">{{ _('승인') }}</button></form>{% endif %}
 {% if s.enabled and can('triage') %}<form method="post" action="/suppressions/{{ s.id }}/disable">{{ csrf_field }}<button>{{ _('중지') }}</button></form>{% endif %}</td></tr>{% endfor %}</table>

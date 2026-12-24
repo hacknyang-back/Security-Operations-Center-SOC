@@ -99,7 +99,7 @@ def incident_say(inc, host=None):
     host = host or _g(inc, "host")
     at, on = (f"{host}에 ", host) if host else ("", "한 자산")
     if rule == "auth_bruteforce":
-        return f"{who}에서 {at}로그인 실패가 반복됐습니다" if kind == "ip" else \
+        return f"{who}에서 {at}로그인 실패가 반복됐습니다" if kind == "ip" else f"{on} 안에서 로그인 실패가 반복됐습니다" if kind == "local" else \
             f"{on}에서 계정({who.split('/', 1)[-1]}) 로그인 실패가 반복됐습니다"
     if rule == "auth_fail_then_success":
         return (f"{who}에서 {at}" if kind == "ip" else f"{on}에서 ") + "로그인 실패를 반복한 뒤 로그인에 성공했습니다 (계정 탈취 의심)"

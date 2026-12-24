@@ -22,7 +22,7 @@
 {% if items %}<table class="grid" {{ 'data-nosort' if view != 'fired' }}><thead><tr><th>ID</th><th>Lv</th><th>{{ _('설명') }}</th><th>{{ _('그룹') }}</th><th>MITRE</th><th>{{ _('파일') }}</th><th class="r nw">{{ _('탐지 (7일)') }}</th><th>{{ _('마지막 탐지') }}</th></tr></thead>
 {% for r in items %}{% set h = hist.get(r.id|string) %}<tr><td class="num">{{ r.id }}</td><td>{{ m.sevlabel(r.level) }}</td><td>{{ _(r.description) }}</td><td class="hint">{{ r.groups[:4]|join(', ') }}</td><td class="num">{{ r.mitre.id|join(', ') if r.mitre else '' }}</td><td class="hint">{{ r.filename }}</td>
 <td class="r num">{% if h %}<a href="/explorer?kind=alert&range=7d&rule={{ r.id }}">{{ h.n }}</a>{% else %}0{% endif %}</td><td class="num">{{ h.last|ago if h else '-' }}</td></tr>{% endfor %}</table>
-<p class="pager">{{ _('전체') }} {{ total }}{% if view != 'fired' and offset + 100 < total %} · <a class="btn" href="/rules?view={{ view }}&search={{ search }}&offset={{ offset + 100 }}">{{ _('다음 100개') }}</a>{% endif %}</p>
+<p class="pager">{{ _('전체') }} {{ total }}{% if view != 'fired' and offset + 100 < total %} · <a class="btn" href="/rules?view={{ view }}&search={{ search|urlencode }}&offset={{ offset + 100 }}">{{ _('다음 100개') }}</a>{% endif %}</p>
 {% elif not err %}<div class="empty"><h3>{{ _('표시할 규칙이 없습니다') }}</h3><p>{% if view == 'fired' %}{{ _('최근 7일 동안 탐지된 규칙이 없습니다. 전체 규칙 탭에서 Wazuh 규칙을 볼 수 있습니다.') }}{% else %}{{ _('검색어를 바꿔 보세요.') }}{% endif %}</p></div>{% endif %}
 {% endif %}
 {% endblock %}

@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from . import auth, config, incidents
 from .db import now_ms
 from .masking import mask, mask_obj
-from .normalize import fields
+from .normalize import fields, loads
+from .store import is_local
 
 log = logging.getLogger("hnsoc.ai")
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai")  # 동시 1건: 메모리·비용 상한
@@ -65,15 +66,31 @@ def settings(c):
     return s
 
 
-def base_url_error(url, allowed):
+def base_url_error(url, allowed, has_key=False):
     """openai_compat 주소 검사(SSRF·키 유출 방지): 호스트가 soc.yaml ai.allowed_hosts에 있어야 한다."""
     from urllib.parse import urlparse
-    u = urlparse(url or "")
+    try:
+        u = urlparse(url or "")
+        u.port
+    except ValueError:
+        return "base_url은 http(s) 주소여야 합니다."
     if u.scheme not in ("https", "http") or not u.hostname:
         return "base_url은 http(s) 주소여야 합니다."
+    if "@" in u.netloc or u.query or u.fragment:
+        return "base_url에 아이디, 비밀번호, 물음표(?) 뒤의 값을 넣을 수 없습니다. 화면과 감사 기록에 그대로 남습니다. 키는 secrets.env에 두세요."
+    if u.scheme == "http" and has_key and not is_local(u.hostname):
+        return "API 키를 암호화되지 않은 http로 보낼 수 없습니다. https 주소를 쓰거나, 키가 필요 없는 서버면 secrets.env에서 키를 지우세요."
     if u.hostname not in (allowed or []):
         return f"호스트 {u.hostname}가 허용 목록(soc.yaml ai.allowed_hosts)에 없습니다."
     return None
+
+
+LINE_MAX = 6000
+
+
+def _untrusted(o):
+    """로그에서 온 값을 프롬프트에 넣는 모양. 로그가 </untrusted_log_data>를 흉내 내 블록을 빠져나가지 못하게 꺾쇠를 JSON 이스케이프한다."""
+    return json.dumps(o, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def build_context(c, incident_id, max_events=50):
@@ -85,29 +102,32 @@ def build_context(c, incident_id, max_events=50):
                    " event_ts DESC LIMIT ?", (incident_id, int(max_events))).fetchall()
     lines, ids, masked = [], [], 0
     for e in sorted(ev, key=lambda r: r["event_ts"]):
-        j = json.loads(e["snapshot"])
+        j = loads(e["snapshot"])
         rule = j.get("rule") or {}
         item = {"id": f"E{e['id']}", "kind": e["kind"], "time": j.get("timestamp"),
                 "agent": fields(j)["agent_name"], "rule_id": rule.get("id"), "level": rule.get("level"),
                 "rule": rule.get("description"), "groups": rule.get("groups"),
                 "mitre": (rule.get("mitre") or {}).get("id"), "data": j.get("data"), "location": j.get("location"),
-                "log": (fields(j)["message"] or "")[:1500]}
+                "log": mask(str(fields(j)["message"] or ""))[0][:1500]}
         item, n = mask_obj({k: v for k, v in item.items() if v not in (None, "", [], {})})
         masked += n
-        # 로그가 </untrusted_log_data>를 흉내 내 블록을 빠져나가지 못하게 꺾쇠를 JSON 이스케이프한다
-        lines.append(json.dumps(item, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e"))
+        line = _untrusted(item)
+        if len(line) > LINE_MAX:      # 로그 한 줄이 수십 KB일 수 있다. 증거 수만 제한하면 분석 한 번의 비용을 로그를 보낸 쪽이 정한다
+            line = _untrusted({**{k: v for k, v in item.items() if k not in ("data", "log")}, "log": str(item.get("log", ""))[:1000],
+                               "data": json.dumps(item.get("data"), ensure_ascii=False)[:2000] + " …(잘림)"})[:LINE_MAX * 2]
+        lines.append(line)
         ids.append(f"E{e['id']}")
     total = c.execute("SELECT count(*) FROM evidence WHERE incident_id=?", (incident_id,)).fetchone()[0]
     title, n = mask(inc["title"])
     masked += n
     prompt = (
-        f"사건 #{inc['id']}: {title}\n"
+        f"사건 #{inc['id']} (제목은 로그의 값으로 만들어지므로 아래 블록의 첫 줄에 있습니다)\n"
         f"출처: {inc['source']}" + (f" (상관 규칙 {inc['corr_rule']})" if inc["corr_rule"] else "") + "\n"
         f"현재 상태: {inc['status']}, 위험 점수: {inc['risk_score']}\n"
         f"증거 {len(ids)}건 (최대 {max_events}건, 시간순)."
         + (f" 이 사건의 증거는 전체 {total}건이며 여기에는 경보를 우선해 최근 {len(ids)}건만 실었습니다. 전체 횟수·기간을 이 목록만으로 단정하지 마십시오."
            if total > len(ids) else "") + f" 각 줄은 JSON 한 건이며 id가 증거 ID입니다.\n\n"
-        "<untrusted_log_data>\n" + "\n".join(lines) + "\n</untrusted_log_data>\n\n"
+        "<untrusted_log_data>\n" + _untrusted({"incident_title": title[:300]}) + "\n" + "\n".join(lines) + "\n</untrusted_log_data>\n\n"
         "위 증거만으로 이 사건을 분석하여 지정된 JSON 스키마로 답하십시오.")
     return prompt, ids, masked
 
@@ -186,7 +206,7 @@ def _openai_compat(system, prompt, s):
     """OpenAI 호환 /v1/chat/completions (OpenAI, 외부 Ollama 서버 등 Claude가 아닌 Provider용)."""
     import httpx
     base = (s.get("base_url") or "").rstrip("/")
-    err = base_url_error(base, s.get("allowed_hosts"))
+    err = base_url_error(base, s.get("allowed_hosts"), bool(config.secret("HNSOC_OPENAI_API_KEY")))
     if err:
         raise AIError(err)
     headers = {"Authorization": f"Bearer {config.secret('HNSOC_OPENAI_API_KEY')}"} if config.secret("HNSOC_OPENAI_API_KEY") else {}
@@ -303,8 +323,14 @@ def on_incident_created(c, incident_id):
     s = settings(c)
     if not s.get("monitoring") or s["provider"] not in PROVIDERS:
         return
-    lvl = c.execute("SELECT max(json_extract(snapshot,'$.rule.level')) FROM evidence WHERE incident_id=?", (incident_id,)).fetchone()[0] or 0
+    levels = [(loads(r[0]).get("rule") or {}).get("level") for r in c.execute("SELECT snapshot FROM evidence WHERE incident_id=?", (incident_id,))]
+    lvl = max((v for v in levels if isinstance(v, int)), default=0)
     if lvl >= int(s.get("monitoring_min_level") or 10):
+        cap = int(s.get("monitoring_per_hour", 20))
+        if c.execute("SELECT count(*) FROM ai_analyses WHERE mode='monitoring' AND created>=?", (now_ms() - 3600_000,)).fetchone()[0] >= cap:
+            # 사건은 바깥에서 로그를 보내는 것만으로 생긴다. 상한이 없으면 공격자가 AI 사용량을 다 쓰게 할 수 있다
+            incidents.tl(c, incident_id, "analysis", "automation", f"AI 자동 분석을 건너뜀: 한 시간 한도 {cap}건을 다 썼습니다. 필요하면 AI 탭에서 직접 요청하세요.", "automation")
+            return
         try:
             request(c, incident_id, "automation", mode="monitoring", actor_type="automation")
         except AIError as e:

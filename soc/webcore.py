@@ -1,6 +1,7 @@
 """웹 공통: 스레드별 DB 연결, 세션·CSRF·권한 의존성, 템플릿 렌더링."""
 import hashlib
 import json
+import re
 import secrets
 import threading
 from datetime import datetime, timezone
@@ -75,6 +76,9 @@ class Ctx:
     def audit(self, action, target=None, detail=None):
         auth.audit(self.db, self.name, action, target, detail, self.ip)
 
+    def denied(self, target, detail, key=None):
+        auth.audit_once(self.db, self.name, "denied", target, detail, self.ip, key=key)
+
     def f(self, key, default=""):
         v = self.form.get(key, default)
         return v.strip() if isinstance(v, str) else v
@@ -118,13 +122,13 @@ def need(perm="read"):
             else:
                 form = dict(await request.form())
                 token = form.pop("_csrf", "") or request.headers.get("x-csrf-token", "")
-            if not secrets.compare_digest(str(token), user["csrf"]):
+            if not secrets.compare_digest(str(token).encode("utf-8", "replace"), user["csrf"].encode()):
                 raise HTTPException(403, "CSRF token mismatch")
         ctx = Ctx(request, user, form)
         if user["must_change"] and request.url.path not in ("/account/password", "/logout"):
             raise Redirect("/account/password")
         if not auth.can(user, perm):
-            ctx.audit("denied", request.url.path, {"need": perm, "method": request.method})
+            ctx.denied(request.url.path, {"need": perm, "method": request.method}, key=getattr(request.scope.get("route"), "path", None))
             raise HTTPException(403, f"권한이 없습니다 ({perm})")
         return ctx
     return dep
@@ -174,7 +178,7 @@ def sev_of_level(level):
 
 
 def qs(base=None, **over):
-    d = {k: v for k, v in (base or {}).items() if v not in (None, "")}
+    d = {k: v for k, v in (base or {}).items() if v not in (None, "") and k != "masked_only"}
     for k, v in over.items():
         if v in (None, ""):
             d.pop(k, None)
@@ -193,7 +197,17 @@ def _dur(jctx, ms):
     return jctx["_"](dur(ms))
 
 
-templates.env.filters.update(masked=lambda s: masking.mask(s or '')[0], ts=fmt_ts, iso=fmt_iso, ago=_ago, dur=_dur, sev=sev_of_level,
+_MD = re.compile(r"([\\`*\[\]!|~])")
+
+
+def md_text(v):
+    """마크다운 보고서에 넣는 로그의 글자(마스킹 사본). 줄바꿈과 기호를 그대로 두면 로그 한 줄이 가짜 제목·표·링크·바깥 그림(열면 접속한다)을 보고서에 만들어 넣는다.
+    HTML 기호는 템플릿의 자동 이스케이프가 맡는다."""
+    s = _MD.sub(r"\\\1", " ".join(masking.mask(str("" if v is None else v))[0].split()))
+    return re.sub(r"(?i)\bwww\.", "www\\.", s.replace("://", "\\://"))      # 맨 주소도 렌더러가 링크로 만든다
+
+
+templates.env.filters.update(md=md_text, masked=lambda s: masking.mask(s or '')[0], ts=fmt_ts, iso=fmt_iso, ago=_ago, dur=_dur, sev=sev_of_level,
                              fromjson=lambda s: json.loads(s) if s else None,
                              pretty=lambda o: json.dumps(o, ensure_ascii=False, indent=2),
                              size=lambda n: "-" if n is None else next(
@@ -225,12 +239,12 @@ templates.env.globals.update(names=NAMES)
 # 경보 문장은 한국어 틀이다. 영어 화면에서는 Wazuh 규칙 설명(원래 영어)을 보여 준다. 사건 문장은 사전의 {} 틀로 옮긴다.
 @pass_context
 def _say(jctx, row, group=False):
-    return jctx["_"](row["rule_desc"]) if jctx.get("lang") == "en" and row["rule_desc"] else humanize.say(row, group)
+    return masking.mask(jctx["_"](row["rule_desc"]) if jctx.get("lang") == "en" and row["rule_desc"] else humanize.say(row, group))[0]
 
 
 @pass_context
 def _isay(jctx, inc):
-    return jctx["_"](humanize.incident_say(inc))
+    return masking.mask(jctx["_"](humanize.incident_say(inc)))[0]
 
 
 def _target(v):

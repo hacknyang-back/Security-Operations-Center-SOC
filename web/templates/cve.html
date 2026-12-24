@@ -12,7 +12,7 @@
 <table class="grid"><thead><tr><th>CVE</th><th>{{ _('어디서 나왔나') }}</th><th>{{ _('영향 호스트') }}</th><th>{{ _('실패 없는 호스트') }}</th><th class="r">{{ _('경보') }}</th><th>{{ _('마지막 관측') }}</th></tr></thead>
 {% for r in rows %}<tr><td class="nw"><a class="mono what" href="https://nvd.nist.gov/vuln/detail/{{ r.cve }}" rel="noreferrer noopener" target="_blank">{{ r.cve }}</a>
   <span class="ident">{% if r.affected %}<span class="lab failed">{{ _('영향 있음') }}</span>{% else %}<span class="lab ok">{{ _('실패 없음') }}</span>{% endif %}{% if r.attack %} <span class="lab warn">{{ _('공격 경보') }}</span>{% endif %}</span></td>
-<td>{% for key, s in r.sources.items() %}<a class="what" href="/alerts?rule={{ s.rule_id }}&status=all&range={{ rng }}&view=list">{{ s.title }}</a><span class="ident">{{ _('보안 설정 점검(SCA)') if s.sca else _('탐지 규칙') }} · <span class="mono">{{ key }}</span>{% if s.sca %} · {{ _('실패한 자산 있음') if s.failed else _('실패한 자산 없음') }}{% endif %}</span>{% endfor %}</td>
+<td>{% for key, s in r.sources.items() %}<a class="what" href="/alerts?rule={{ s.rule_id|urlencode }}&status=all&range={{ rng }}&view=list">{{ s.title|masked }}</a><span class="ident">{{ _('보안 설정 점검(SCA)') if s.sca else _('탐지 규칙') }} · <span class="mono">{{ key }}</span>{% if s.sca %} · {{ _('실패한 자산 있음') if s.failed else _('실패한 자산 없음') }}{% endif %}</span>{% endfor %}</td>
 <td>{% for aid, name in r.affected %}<a href="/agents/{{ aid }}">{{ m.host(name) }}</a> {% else %}<span class="hint">{{ _('없음') }}</span>{% endfor %}</td>
 <td>{% for aid, name in r.cleared %}<a href="/agents/{{ aid }}">{{ m.host(name) }}</a> {% else %}<span class="hint">-</span>{% endfor %}</td>
 <td class="r num">{{ r.n }}</td><td class="num">{{ r.last|ts('%m-%d %H:%M') }}</td></tr>{% endfor %}</table>

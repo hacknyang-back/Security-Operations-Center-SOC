@@ -90,7 +90,7 @@ PyYAML(`yaml.safe_load`)은 YAML 1.1 규칙대로 따옴표 없는 `on`을 불�
 
 | Action | 대상 | 예상 효과 | 권한 | 가역성 | 실행 방법 | 검증(제한 시간) | 롤백 |
 |---|---|---|---|---|---|---|---|
-| `enrich.search` | incident | 사건에 증거 스냅샷 추가(읽기 위주) | auto | 해당 없음(조회·기록) | `events.db` 검색 → `evidence` 스냅샷 | 증거 건수 증가 확인(5초) | - |
+| `enrich.search` | incident | 사건에 증거 스냅샷 추가(읽기 위주) | auto | 해당 없음(조회·기록) | `soc/related.py`가 `events.db`에서 노드·시간·주소로 고름 → `evidence` 스냅샷 | 증거 건수 증가 확인(5초) | - |
 | `notify.note` | incident | 사건 타임라인에 메모 기록 | auto | 해당 없음 | `timeline` 기록 | 없음 | - |
 | `incident.update` | incident | 사건 상태를 investigating/contained로 변경 | auto | 수동으로 되돌릴 수 있음 | `incidents` 상태 전이 | 없음 | - |
 | `wazuh.ar.firewall_drop` | agent | 대상 에이전트의 호스트 방화벽에서 `src_ip`를 DROP. timeout 뒤 에이전트(execd)가 자동 해제 | **approval** | 가역(timeout 자동 해제) | Wazuh Server API `PUT /active-response`(대응 전용 RBAC 계정) | 대상 에이전트의 규칙 651 경보 관측(90초) | timeout 만료 시 자동 해제 → 규칙 652 경보로 확인(`wazuh.ar.await_unblock`) |
@@ -110,7 +110,17 @@ PyYAML(`yaml.safe_load`)은 YAML 1.1 규칙대로 따옴표 없는 `on`을 불�
 
 Action별 동작:
 
-- **`enrich.search`**: 사건 증거에서 뽑은 엔터티(IP, 사용자, 호스트) 가운데 `by`에 든 유형으로, 사건의 첫 이벤트 − N분부터 마지막 이벤트 + N분까지 검색한다. 찾은 이벤트를 `limit`건까지 증거로 추가한다. `test=1` 데이터는 검색되지 않는다. 검증은 증거 건수가 `이전 + 추가` 이상인지 본다.
+- **`enrich.search`**: 사건의 근거 로그 하나하나의 **앞뒤 N분**에서, 아래 이유 가운데 하나가 있는 로그만 `limit`건까지 증거로 추가한다. 이름만 같은 다른 노드의 로그는 붙이지 않는다(v1.1.2까지는 붙었다, `docs/DECISIONS.md` 31번).
+
+  | `by` | 이유(증거 메모에 적힌다) | 무엇을 붙이나 |
+  |---|---|---|
+  | `ip` | 같은 상대 주소 | 사건의 상대 주소와 주고받은 로그. 노드를 가리지 않는다. 우리 노드의 주소나 바깥 목적지면 경보만 |
+  | `ip` | 침입한 노드에서 이어진 접속 | 침입 증거가 있는 노드의 주소에서 다른 노드로 들어간 로그인 성공과, 거기서 또 이어진 것(세 단계까지) |
+  | `ip` | 먼저 들어온 로그인 | 공격의 출발지가 우리 노드일 때 그 노드에 앞서 들어온 로그인 성공 |
+  | `user` | 같은 노드의 같은 계정 | 그 노드 안에서 같은 계정(srcuser, dstuser)의 로그 |
+  | `host` | 같은 노드 | 그 노드의 모든 로그 |
+
+  노드는 에이전트 번호로, 에이전트 없는 Syslog 장비는 보낸 주소로 가른다. `127.0.0.1`은 노드마다 다른 주소로 본다. 많으면 공격의 길에 있는 로그인 성공, 레벨 7 이상, 나머지 순으로, 노드를 돌아가며 고르게 고른다. 실행 결과에 고른 수, 조회를 다 못 했으면 그 사실, 이름만 같아 붙이지 않은 다른 노드의 기록 수가 나온다. `test=1` 데이터는 검색되지 않는다. 검증은 증거 건수가 `이전 + 추가` 이상인지 본다.
 - **`notify.note`**: 타임라인에 `response` 유형으로 메시지를 남긴다. 외부로 알림을 보내는 채널은 코드에 없다.
 - **`incident.update`**: `incidents.set_status`로 상태를 바꾼다. 사유는 `플레이북 실행 #<id>`.
 - **`wazuh.ar.firewall_drop`**: 실행 직전에 보호 대상을 다시 검사한다. 폴러가 가진 목록에서 대상 에이전트가 `active`인지 확인한다. 그다음 `PUT /active-response?agents_list=<agent_id>`를 부른다. 본문은 `command`(설정 `soar.firewall_drop_command`, 기본 `firewall-drop180`)와 `alert`(`data.srcip`, `rule.id=100900`, 설명에 실행 번호)다. 응답에 `requested_at`과 `owner: hnsoc-soar`를 남긴다. 검증은 `ev.events`에서 같은 에이전트의 `rule_id=651` 경보 중 요청 시각 2초 전 이후이고 원문 JSON에 `"<src_ip>"`가 문자열 값 전체로 들어 있는 것을 찾는다(`10.0.0.1`이 `10.0.0.10`에 걸리지 않는다). 100900번 규칙은 일부러 만들지 않았다 — 로그로는 이 대응을 일으킬 수 없다. 찾으면 그 경보를 증거로 추가한다.
@@ -204,6 +214,13 @@ pending → running → waiting_approval → running → verifying → running �
 
 `cancel()`은 `cancel_requested`를 1로 올린다. `pending`이나 `waiting_approval`이면 바로 `cancelled`가 된다. 실행 중이면 실행기가 다음 단계 앞이나 검증 대기 중에 알아채고 멈춘다. 이미 엔진에 적용된 차단은 제거하지 않는다. 해제는 timeout 만료의 일이다.
 
+### 승인 화면과 저장할 때의 검사
+
+- 승인 화면은 실제로 나갈 입력값을 보여 준다. 승인할 때 값이 정해지지 않으면 승인할 수 없다.
+- 그래서 승인이 필요한 Action의 `params`에는 고정된 값이나 `{{ target.* }}`만 쓸 수 있다. 앞 단계의 결과나 사건의 값은 저장할 때 거부한다.
+- `when`, `target`, `retries`, `verify_timeout`의 형식도 저장할 때 검사한다. 형식이 틀린 파일은 목록에 오류와 함께 나오고, 다른 플레이북의 자동 실행을 막지 않는다.
+- 콘솔 자신의 주소(`web.host`, `web.advertise_ip`)와 에이전트의 주소는 보호 목록에 적지 않아도 차단할 수 없다.
+
 ### 재시작 시 interrupted
 
 서비스가 뜰 때 `mark_interrupted`가 `pending`, `running`, `verifying` 실행을 `interrupted`로 바꾼다. 진행 중이던 단계는 `failed`("서비스 재시작으로 중단됨"), 남은 단계는 `skipped`가 된다. 자동으로 다시 실행하지 않는다. 오류 문구는 "대상의 실제 상태를 다시 확인해야 함"이다. `waiting_approval` 실행은 그대로 두며 재시작 뒤에도 승인할 수 있다.
@@ -225,7 +242,7 @@ pending → running → waiting_approval → running → verifying → running �
 
 | 단계 | Action | 입력 | 결과 |
 |---|---|---|---|
-| `enrich` | `enrich.search` | 앞뒤 30분, `by: [ip, user]`, 50건까지 | 사건 엔터티와 관련된 이벤트를 증거로 추가하고 건수 증가를 확인 |
+| `enrich` | `enrich.search` | 앞뒤 30분, `by: [ip, user]`, 50건까지 | 노드·시간·주소가 맞는 로그를 증거로 추가하고 건수 증가를 확인(5절) |
 | `notify` | `notify.note` | "자동 증거 보강 완료. 분석가 확인 필요 — 사건 #{{ incident.id }} ({{ incident.title }})" | 타임라인에 메모 |
 
 ### pb-block-ip — 출발지 IP 시간 제한 차단

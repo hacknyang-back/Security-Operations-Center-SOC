@@ -7,7 +7,7 @@
 <div><dt>{{ _('승인자') }}</dt><dd>{% if run.approved_by %}{{ run.approved_by }} · <span class="num">{{ run.approved_at|ts }}</span>{% else %}-{% endif %}</dd></div>
 <div><dt>{{ _('요청 / 시작 / 종료') }}</dt><dd class="num">{{ run.created|ts }} / {{ run.started|ts }} / {{ run.finished|ts }}</dd></div>
 <div><dt>{{ _('내용 해시') }}</dt><dd class="mono hash">{{ run.params_hash or '-' }}</dd></div></dl></div></div>
-{% if run.error %}<p class="err" data-raw>{{ run.error }}</p>{% endif %}
+{% if run.error %}<p class="err" data-raw>{{ run.error|masked }}</p>{% endif %}
 {% if run.status in ['running', 'verifying', 'pending'] %}<p class="flash" data-refresh="3" role="status">{{ _('실행 중입니다. 이 화면은 3초마다 스스로 갱신됩니다.') }}</p>{% endif %}
 <h2>{{ _('단계') }}</h2>
 <ol class="flow">{% for s in steps %}<li class="{{ s.status }}"><b>{{ s.step_id }}</b> {{ m.label(s.status) }}<small><code>{{ s.action }}</code></small>{% if s.started %}<small>{{ s.started|ts('%H:%M:%S') }}{% if s.finished %} → {{ s.finished|ts('%H:%M:%S') }}{% endif %}</small>{% endif %}</li>{% endfor %}</ol>
@@ -15,12 +15,12 @@
 <section class="panel approve"><h2>{{ m.ic('warn') }}{{ _('승인 요청') }}</h2>
 <p>{{ _('아래 내용 그대로 실행됩니다. 승인 뒤에는 대상이나 입력을 바꿀 수 없습니다(해시로 검사).') }}</p>
 <table class="grid">{% for s in definition.steps if s.action and actions[s.action].permission == 'approval' %}{% set a = actions[s.action] %}
-<tr><td><code>{{ s.action }}</code></td><td>{{ _(a.title) }}<br><b>{{ _('효과') }}:</b> {{ _(a.effect) }}<br><b>{{ _('가역성') }}:</b> {{ _(a.reversible) }}<br><b>{{ _('검증') }}:</b> {{ _(a.verify_desc) }}<br><b>{{ _('복구') }}:</b> {{ _(a.rollback_desc) }}</td><td><code>{{ target }}</code></td></tr>{% endfor %}</table>
+<tr><td><code>{{ s.action }}</code></td><td>{{ _(a.title) }}<br><b>{{ _('효과') }}:</b> {{ _(a.effect) }}<br><b>{{ _('가역성') }}:</b> {{ _(a.reversible) }}<br><b>{{ _('검증') }}:</b> {{ _(a.verify_desc) }}<br><b>{{ _('복구') }}:</b> {{ _(a.rollback_desc) }}</td><td><code>{{ will[s.id]|target }}</code></td></tr>{% endfor %}</table>
 {% if can('approve') %}<form method="post" action="/runs/{{ run.id }}/approve" class="row" data-confirm="{{ _('이 대응을 승인하고 실행할까요?') }}">{{ csrf_field }}<input type="hidden" name="hash" value="{{ run.params_hash }}"><input name="reason" placeholder="{{ _('승인 근거') }}" size="40"><button class="primary">{{ _('승인하고 실행') }}</button></form>
 <form method="post" action="/runs/{{ run.id }}/reject" class="row">{{ csrf_field }}<input type="hidden" name="hash" value="{{ run.params_hash }}"><input name="reason" required placeholder="{{ _('거부 사유') }}" size="40"><button class="danger">{{ _('승인 거부') }}</button></form>
 {% else %}<p class="hint" data-refresh="5" role="status">{{ _('승인 권한(responder)이 있는 사용자의 승인을 기다리고 있습니다.') }} {{ _('승인되면 이 화면이 스스로 바뀝니다.') }}</p>{% endif %}</section>{% endif %}
 {% if run.status in ['pending', 'running', 'waiting_approval', 'verifying'] and can('respond') %}<form method="post" action="/runs/{{ run.id }}/cancel" data-confirm="{{ _('플레이북 실행을 중지할까요? 이미 적용된 차단은 timeout까지 남습니다.') }}">{{ csrf_field }}<button class="danger">{{ _('플레이북 중지') }}</button> <span class="hint">{{ _('플레이북 중지는 이미 엔진에 적용된 변경을 제거하지 않습니다. 차단은 timeout으로 해제됩니다.') }}</span></form>{% endif %}
 <h2>{{ _('작업 로그') }}</h2>
 <table class="grid"><thead><tr><th>#</th><th>{{ _('단계') }}</th><th>{{ _('상태') }}</th><th>{{ _('요청') }}</th><th>{{ _('응답') }}</th><th>{{ _('검증 결과') }}</th><th>{{ _('오류') }}</th></tr></thead>
-{% for s in steps %}<tr><td class="num">{{ s.idx + 1 }}</td><td class="nw"><b>{{ s.step_id }}</b><br><code>{{ s.action }}</code></td><td>{{ m.label(s.status) }}</td><td class="req"><code>{{ s.request or '' }}</code></td><td class="msg"><code title="{{ s.response or '' }}">{{ (s.response or '')[:300] }}</code></td><td class="req" data-raw>{{ s.verification or '' }}</td><td data-raw>{{ s.error or '' }}</td></tr>{% endfor %}</table>
+{% for s in steps %}<tr><td class="num">{{ s.idx + 1 }}</td><td class="nw"><b>{{ s.step_id }}</b><br><code>{{ s.action }}</code></td><td>{{ m.label(s.status) }}</td><td class="req"><code>{{ s.request|masked }}</code></td><td class="msg"><code title="{{ s.response|masked }}">{{ (s.response|masked)[:300] }}</code></td><td class="req" data-raw>{{ s.verification|masked }}</td><td data-raw>{{ s.error|masked }}</td></tr>{% endfor %}</table>
 {% endblock %}

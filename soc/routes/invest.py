@@ -13,7 +13,7 @@ from ..db import now_ms
 from ..masking import mask, mask_obj
 from ..webcore import Ctx, cfg, fmt_ts, need, render, state, templates
 from .siem import FILTER_KEYS, filters, go
-from ..normalize import fields
+from ..normalize import fields, loads
 
 router = APIRouter()
 ALERT_STATUS = ("new", "ack", "closed", "false_positive")
@@ -130,7 +130,7 @@ def incident_list(ctx: Ctx = Depends(need())):
     if not q.get("test"):
         w.append("is_test=0")
     if q.get("q"):
-        w.append("title LIKE ?"); p.append(f"%{q['q']}%")
+        w.append("hn_mask(title) LIKE ?"); p.append(f"%{q['q']}%")
     rows = ctx.db.execute(f"SELECT i.*, (SELECT count(*) FROM evidence e WHERE e.incident_id=i.id) ev, {incidents.HOST_SQL} FROM incidents i"
                           f" WHERE {' AND '.join(w)} ORDER BY (status='closed'), risk_score DESC, id DESC LIMIT 300", p).fetchall()
     counts = {r["status"]: r["n"] for r in ctx.db.execute("SELECT status, count(*) n FROM incidents WHERE is_test=0 GROUP BY status")}
@@ -145,6 +145,11 @@ def incident_create(ctx: Ctx = Depends(need("triage"))):
     iid = incidents.create(ctx.db, title, "manual", ctx.name, is_test=1 if ctx.f("is_test") else 0)
     ctx.audit("incident.create", iid, {"source": "manual"})
     return go(f"/incidents/{iid}")
+
+
+def masked_entities(c, iid):
+    """화면과 보고서에 보일 엔터티. 계정 칸에 비밀번호를 친 로그처럼 값 자체에 비밀이 들어 있을 수 있다."""
+    return [(t, mask(v)[0], n) for t, v, n in incidents.entities(c, iid)]
 
 
 def _incident(ctx, iid):
@@ -170,15 +175,15 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
     tab = ctx.request.query_params.get("tab", "overview")
     ev = c.execute("SELECT id,event_uid,kind,event_ts,summary,sha256,added_by,actor_type,added_at,note FROM evidence"
                    " WHERE incident_id=? ORDER BY event_ts", (iid,)).fetchall()
-    first = c.execute("SELECT ev_host(snapshot) host, json_extract(snapshot,'$.agent.id') aid FROM evidence"
-                      " WHERE incident_id=? ORDER BY id LIMIT 1", (iid,)).fetchone()
-    host, aid = (first["host"], first["aid"]) if first else (None, None)
+    first = c.execute("SELECT snapshot FROM evidence WHERE incident_id=? ORDER BY id LIMIT 1", (iid,)).fetchone()
+    first = fields(loads(first["snapshot"])) if first else {}
+    host, aid = first.get("agent_name"), first.get("agent_id")
     books = {p["id"]: p.get("name") or p["id"] for p in soar.load_playbooks(cfg).values() if not p["_errors"]}
     risk = json.loads(inc["risk_detail"] or "[]")
     data = dict(inc=inc, tab=tab, ev=ev, risk=risk, cards=humanize.risk_cards(risk), host=host,
                 steps=humanize.recommend(inc, host, aid, books), pre=ctx.request.query_params,
-                say=ctx._(humanize.incident_say(inc, host)),
-                ents=incidents.entities(c, iid), users=[r["username"] for r in c.execute(
+                say=mask(ctx._(humanize.incident_say(inc, host)))[0],
+                ents=masked_entities(c, iid), users=[r["username"] for r in c.execute(
                     "SELECT username FROM users WHERE disabled=0 AND role!='viewer' ORDER BY username")],
                 classifications=incidents.CLASSIFICATIONS, statuses=incidents.STATUSES)
     if tab == "overview":
@@ -253,10 +258,11 @@ def api_evidence(eid: int, ctx: Ctx = Depends(need())):
     e = ctx.db.execute("SELECT * FROM evidence WHERE id=?", (eid,)).fetchone()
     if not e:
         raise HTTPException(404, "증거가 없습니다")
-    raw = json.loads(e["snapshot"])
+    raw = loads(e["snapshot"])
     original = ctx.request.query_params.get("original") == "1"
     if original:
         if not ctx.can("triage"):
+            ctx.denied(f"evidence:{eid}", {"need": "triage", "what": "original"})
             raise HTTPException(403, "원본 보기는 분석가 이상만 가능합니다")
         ctx.audit("evidence.view_original", eid)
         masked = 0
@@ -282,7 +288,7 @@ def report_data(c, iid):
     ev = c.execute("SELECT * FROM evidence WHERE incident_id=? ORDER BY event_ts", (iid,)).fetchall()
     an = c.execute("SELECT * FROM ai_analyses WHERE incident_id=? AND status='done' ORDER BY id DESC LIMIT 1", (iid,)).fetchone()
     return dict(inc=inc, ev=[dict(e, masked_summary=mask(e["summary"])[0], ok=incidents.evidence_ok(e)) for e in ev],
-                risk=json.loads(inc["risk_detail"] or "[]"), ents=incidents.entities(c, iid),
+                risk=json.loads(inc["risk_detail"] or "[]"), ents=masked_entities(c, iid),
                 timeline=[dict(t, body=mask(t["body"])[0]) for t in incidents.timeline(c, iid)],
                 iocs=c.execute("SELECT * FROM iocs WHERE incident_id=?", (iid,)).fetchall(),
                 runs=c.execute("SELECT * FROM playbook_runs WHERE incident_id=? ORDER BY id", (iid,)).fetchall(),
@@ -317,7 +323,10 @@ def evidence_export(iid: int, ctx: Ctx = Depends(need("triage"))):
     rows = ctx.db.execute("SELECT id,event_uid,kind,event_ts,sha256,snapshot,added_by,added_at FROM evidence WHERE incident_id=?"
                           " ORDER BY event_ts", (iid,)).fetchall()
     ctx.audit("evidence.export", iid, {"count": len(rows)})
-    out = [dict(r, snapshot=json.loads(r["snapshot"])) for r in rows]
+    out = [dict(r, snapshot=loads(r["snapshot"])) for r in rows]
+    for d, r in zip(out, rows):
+        if "[TOO DEEP]" in json.dumps(d["snapshot"]) and "[TOO DEEP]" not in r["snapshot"]:
+            d["snapshot_text"] = r["snapshot"]      # 깊은 곳을 줄여 읽은 증거는 원문 글자도 함께 준다(해시는 원문의 것이다)
     return Response(json.dumps({"incident": iid, "exported_at": now_ms(), "evidence": out}, ensure_ascii=False, indent=1),
                     media_type="application/json", headers={"Content-Disposition": f'attachment; filename="hnsoc-incident-{iid}-evidence.json"'})
 
@@ -346,8 +355,8 @@ def entity_graph(ctx: Ctx = Depends(need())):
     cols = {"incident": [], "host": [], "user": [], "ip": []}
     edges, found, left_out = [], {"host": {}, "user": {}, "ip": {}}, {}
     for i in incs:
-        cols["incident"].append((f"incident:{i['id']}", f"#{i['id']} {i['title'][:28]}", i["severity"]))
-        for typ, val, n in incidents.entities(c, i["id"]):
+        cols["incident"].append((f"incident:{i['id']}", f"#{i['id']} {mask(i['title'])[0][:28]}", i["severity"]))
+        for typ, val, n in masked_entities(c, i["id"]):
             if typ in found:
                 e = found[typ].setdefault(val, [0, 0]); e[0] += 1; e[1] += n
                 edges.append((f"incident:{i['id']}", f"{typ}:{val}", n))
@@ -379,7 +388,10 @@ async def watchlist_add(ctx: Ctx = Depends(need("triage"))):
     up = form.get("file")
     if up is not None and getattr(up, "filename", ""):
         text = (await up.read())[:1_000_000].decode("utf-8", "replace")
-    rows = list(csv.reader(io.StringIO(text))) if text else [[ctx.f("type"), ctx.f("value"), ctx.f("label"), ctx.f("weight") or "10"]]
+    try:
+        rows = list(csv.reader(io.StringIO(text))) if text else [[ctx.f("type"), ctx.f("value"), ctx.f("label"), ctx.f("weight") or "10"]]
+    except csv.Error as e:
+        raise HTTPException(400, f"CSV 오류: {e}")
     n = 0
     for r in rows:
         r = [x.strip() for x in r] + ["", "", ""]
@@ -398,6 +410,8 @@ async def watchlist_add(ctx: Ctx = Depends(need("triage"))):
 
 @router.post("/watchlist/{wid}/delete")
 def watchlist_delete(wid: int, ctx: Ctx = Depends(need("triage"))):
-    ctx.db.execute("DELETE FROM watchlist WHERE id=?", (wid,))
-    ctx.audit("watchlist.delete", wid)
+    row = ctx.db.execute("SELECT type, value FROM watchlist WHERE id=?", (wid,)).fetchone()
+    if not row or not ctx.db.execute("DELETE FROM watchlist WHERE id=?", (wid,)).rowcount:
+        raise HTTPException(404, "항목이 없습니다")
+    ctx.audit("watchlist.delete", wid, dict(row))
     return go("/watchlist")

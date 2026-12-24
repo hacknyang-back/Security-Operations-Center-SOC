@@ -54,10 +54,10 @@
 
 <div class="cols">
   <section class="panel"><div class="panel-head">{{ m.ic('shield') }}<h2>{{ _('많이 발생한 규칙') }}</h2></div>
-    {% if top_rules %}{% set top = [top_rules|map(attribute='n')|max, 1]|max %}<table class="grid rank">{% for t in top_rules %}<tr><td><a class="mono nowrap" href="/explorer?kind=alert&range=24h&rule={{ t.v }}">{{ t.v }}</a></td><td>{{ rule_names.get(t.v, '') }}</td>
+    {% if top_rules %}{% set top = [top_rules|map(attribute='n')|max, 1]|max %}<table class="grid rank">{% for t in top_rules %}<tr><td><a class="mono nowrap" href="/explorer?kind=alert&range=24h&rule={{ t.v|urlencode }}">{{ t.v }}</a></td><td>{{ rule_names.get(t.v, '')|masked }}</td>
       <td class="w40"><svg class="meter" aria-hidden="true"><rect rx="3" width="{{ (t.n / top * 100)|round|int }}%" height="6"/></svg></td><td class="r num">{{ t.n|comma }}</td></tr>{% endfor %}</table>{% else %}<p class="hint">{{ _('24시간 동안 경보가 없습니다.') }}</p>{% endif %}</section>
   <section class="panel"><div class="panel-head">{{ m.ic('server') }}<h2>{{ _('경보가 많은 자산') }}</h2></div>
-    {% if top_agents %}{% set top = [top_agents|map(attribute='n')|max, 1]|max %}<table class="grid rank">{% for t in top_agents %}<tr><td><a class="mono nowrap" href="/explorer?kind=alert&range=24h&agent_name={{ t.v }}">{{ t.v }}</a></td>
+    {% if top_agents %}{% set top = [top_agents|map(attribute='n')|max, 1]|max %}<table class="grid rank">{% for t in top_agents %}<tr><td><a class="mono nowrap" href="/explorer?kind=alert&range=24h&agent_name={{ t.v|urlencode }}">{{ t.v }}</a></td>
       <td class="w40"><svg class="meter" aria-hidden="true"><rect rx="3" width="{{ (t.n / top * 100)|round|int }}%" height="6"/></svg></td><td class="r num">{{ t.n|comma }}</td></tr>{% endfor %}</table>{% else %}<p class="hint">{{ _('24시간 동안 경보가 없습니다.') }}</p>{% endif %}</section>
 </div>
 {{ m.chain([('events.db', _('최근 24시간 경보·이벤트 집계')), ('soc.db', _('사건·대응 실행 상태')), ('Wazuh Server API', _('에이전트 연결 상태')), ('hnsoc-ingest', _('반입 지연'))],

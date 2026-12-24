@@ -4,14 +4,14 @@ h1{font-size:1.6rem;border-bottom:3px solid #bf1273;padding-bottom:.4rem}h2{font
 table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{border:1px solid #d5dbe4;padding:.3rem .5rem;text-align:left;vertical-align:top}th{background:#e9edf2}
 code{font-family:monospace;font-size:.88em}.note{border-left:3px solid #bf1273;padding:.3rem .8rem;background:#f2f4f7}.op{color:#2f6db8}.brand{display:flex;align-items:center;gap:.6rem;font-weight:800;font-size:1.1rem;margin:0}.brand img{border-radius:8px}.brand span{font-weight:400;font-size:.9rem}.muted{color:#5b6778}</style></head><body>
 <p class="brand"><img src="data:image/png;base64,{{ brand_mark }}" width="40" height="40" alt=""> HackNyang SOC Sentinel <span class="muted">센티넬 · 사건 보고서</span></p>
-<h1>#{{ inc.id }} — {{ inc.title }}</h1>
+<h1>#{{ inc.id }} — {{ inc.title|masked }}</h1>
 <p class="muted">생성 {{ generated|ts }} ({{ tzname }}) · HackNyang SOC Sentinel{% if inc.is_test %} · <b>테스트·훈련 사건 (실제 침해사고 아님)</b>{% endif %}</p>
 <table><tr><th>상태</th><td>{{ inc.status }}{% if inc.classification %} ({{ inc.classification }}){% endif %}</td><th>심각도 / 위험 점수</th><td>{{ inc.severity }} / {{ inc.risk_score }}</td></tr>
 <tr><th>담당자</th><td>{{ inc.assignee or '-' }}</td><th>출처</th><td>{{ inc.corr_rule or inc.source }}</td></tr>
 <tr><th>관측 구간</th><td>{{ inc.first_event_ts|ts }} ~ {{ inc.last_event_ts|ts }}</td><th>생성 / 확인 / 종료</th><td>{{ inc.created|ts }} / {{ inc.acked_at|ts }} / {{ inc.closed_at|ts }}</td></tr>
 {% if inc.close_reason %}<tr><th>종료 사유</th><td colspan="3">{{ inc.close_reason }}</td></tr>{% endif %}</table>
 <p class="note">이 보고서의 로그 내용은 마스킹 사본입니다. 원본 스냅샷은 SOC의 증거 저장소에 SHA-256과 함께 보존됩니다. 해시는 무결성 확인 수단이며 원본의 진위를 보증하지 않습니다.</p>
-<h2>위험 점수 근거</h2><table>{% for name, pts, why in risk %}<tr><td>{{ name }}</td><td>+{{ pts }}</td><td>{{ why }}</td></tr>{% endfor %}</table>
+<h2>위험 점수 근거</h2><table>{% for name, pts, why in risk %}<tr><td>{{ name }}</td><td>+{{ pts }}</td><td>{{ why|masked }}</td></tr>{% endfor %}</table>
 <h2>엔터티 (동시 발생, 인과 아님)</h2><p>{% for t, v, n in ents %}<code>{{ t }}:{{ v }}</code> ({{ n }}) {% endfor %}</p>
 <h2>타임라인</h2><table><tr><th>시각</th><th>구분</th><th>주체</th><th>내용</th></tr>
 {% for t in timeline %}<tr><td>{{ t.ts|ts }}</td><td{% if t.type == 'analysis' %} class="op"{% endif %}>{{ '관측' if t.type == 'observed' else '의견' if t.type == 'analysis' else '대응' if t.type == 'response' else '기록' }}</td><td>{{ t.actor }}</td><td>{{ t.body }}{% if t.evidence_id %} <code>E{{ t.evidence_id }}</code>{% endif %}</td></tr>{% endfor %}</table>

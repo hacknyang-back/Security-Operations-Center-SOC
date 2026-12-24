@@ -4,7 +4,7 @@
 <h1>{{ _('보고서') }}</h1>
 {{ m.chain([('soc.db', _('사건 · 증거 · 타임라인 · AI 의견 · 대응 이력')), (_('마스킹'), _('비밀값·개인정보 가림')), (_('내보내기'), 'HTML · Markdown')], _('보고서에는 근거(증거 ID·해시)와 관측 구간이 들어갑니다. 테스트 사건은 테스트라고 표시됩니다.')) }}
 {% if rows %}<table class="grid"><thead><tr><th>#</th><th>{{ _('사건') }}</th><th>{{ _('상태') }}</th><th>{{ _('심각도') }}</th><th class="r">{{ _('증거') }}</th><th>{{ _('관측 구간') }}</th><th>{{ _('내보내기') }}</th></tr></thead>
-{% for i in rows %}<tr><td class="num">{{ i.id }}</td><td><a href="/incidents/{{ i.id }}" data-raw>{{ _(i.title) }}</a>{% if i.is_test %} <span class="lab test">{{ _('테스트') }}</span>{% endif %}</td><td>{{ m.label(i.status) }}</td><td>{{ m.label(i.severity) }}</td><td class="r num">{{ i.ev }}</td><td class="num">{{ i.first_event_ts|ts('%m-%d %H:%M') }} ~ {{ i.last_event_ts|ts('%m-%d %H:%M') }}</td>
+{% for i in rows %}<tr><td class="num">{{ i.id }}</td><td><a href="/incidents/{{ i.id }}" data-raw>{{ _(i.title)|masked }}</a>{% if i.is_test %} <span class="lab test">{{ _('테스트') }}</span>{% endif %}</td><td>{{ m.label(i.status) }}</td><td>{{ m.label(i.severity) }}</td><td class="r num">{{ i.ev }}</td><td class="num">{{ i.first_event_ts|ts('%m-%d %H:%M') }} ~ {{ i.last_event_ts|ts('%m-%d %H:%M') }}</td>
 <td><a class="btn" href="/incidents/{{ i.id }}/report.html">HTML</a> <a class="btn" href="/incidents/{{ i.id }}/report.md">Markdown</a></td></tr>{% endfor %}</table>
 {% else %}<div class="empty"><h3>{{ _('보고서로 만들 사건이 없습니다') }}</h3><p><a href="/incidents">{{ _('사건 센터') }}</a></p></div>{% endif %}
 {% endblock %}
