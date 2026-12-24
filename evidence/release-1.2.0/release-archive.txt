@@ -1,0 +1,10 @@
+# v1.2.0 릴리스 묶음 확인 — 2026-12-25
+병합: PR 1을 병합 커밋으로(squash 아님) main에 넣음. 커밋 24f375e. main의 파일은 시험한 커밋 5b327a1과 같음(트리 800e2e7)
+태그: v1.2.0 (annotated, 커밋 24f375e)
+묶음: hacknyang-soc-sentinel-1.2.0.tar.gz (11849702 bytes, 파일 208개, evidence/ 없음)
+4ad1ee91f816e5d14e6da3b1647429e90e4b5237549a908e6467eba254bfb5f2  hacknyang-soc-sentinel-1.2.0.tar.gz
+태그를 붙이기 전 저장소에서: 자동 시험 435건 통과, gitleaks 유출 0
+묶음을 푼 폴더에서(올리기 전): 자동 시험 435건 통과
+GitHub Release: 공개 주소에서 로그인 없이 새 폴더에 내려받아 sha256sum -c 성공, 올린 묶음과 같음, 푼 파일이 태그의 파일과 같음(evidence/ 제외), /releases/latest가 v1.2.0을 가리킴. 발행 직후 약 1분은 내려받기가 404였고 그 뒤 정상
+내려받은 묶음의 콘솔을 127.0.0.1에 띄워: 첫 로그인과 비밀번호 변경, 새 비밀번호로 로그인, 메뉴의 화면 30개가 모두 200, 화면의 판 표시 v1.2.0, 검증 상태 화면이 "시험한 판 v1.1.0 · 지금 판 v1.2.0"과 다시 하지 않은 항목이 있다는 안내를 보임, 서버 로그의 오류 추적 0 (Wazuh 없이)
+하지 않은 것: 설치본(/opt, systemd)에 올리는 것(soc-ctl update/verify/rollback, verify_install.sh). 이 VM에 설치본이 없고 root 암호가 필요하다
