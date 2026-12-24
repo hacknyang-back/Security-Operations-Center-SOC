@@ -132,17 +132,20 @@ const steps = {
     note('권한', `비로그인 요청 ${targets.length}건 모두 로그인으로 돌려보냄(/api는 401)`, bad.length === 0, bad.join(' '));
 
     // 2) 권한이 모자란 역할: 올바른 CSRF 토큰을 붙여도 403
-    const denied0 = one("SELECT count(*) n FROM audit WHERE action='denied'").n;
+    // 같은 사람이 같은 경로에서 거부되면 1분에 한 번만 적는다(auth.audit_once). 그래서 건수가 아니라 (계정, 경로)마다 기록이 있는지 본다
+    const denied0 = one('SELECT max(id) id FROM audit').id || 0, refused = new Set(), pathOf = new Map(targets.map(t => [t.url, t.path]));
     let n403 = 0;
     for (const role of ['viewer', 'analyst']) {
       const s = S[role], wrong = [];
       for (const t of targets.filter(t => NEEDS[t.perm] > RANK[role])) {
         const r = t.method === 'POST' ? await post(s, t.url, { status: 'closed', op: 'create', username: 's5-x', role: 'admin', name: 's5', reason: 's5', src_ip: '203.0.113.5', incident_id: ids.iid, playbook: 'pb-block-ip' }) : await get(s, t.url);
-        if (r.status === 403) n403++; else wrong.push(`${t.method} ${t.url}=${r.status}`);
+        if (r.status === 403) { n403++; refused.add(`${s.username} ${t.path}`); } else wrong.push(`${t.method} ${t.url}=${r.status}`);
       }
       note('권한', `${role}: 권한 밖 경로는 올바른 CSRF 토큰으로도 403`, wrong.length === 0, wrong.join(' ') || `${targets.filter(t => NEEDS[t.perm] > RANK[role]).length}건`);
     }
-    note('권한', '거부된 요청마다 감사 기록(denied)이 남음', one("SELECT count(*) n FROM audit WHERE action='denied'").n - denied0 === n403, `403 ${n403}건`);
+    const den = db('soc', "SELECT actor, target FROM audit WHERE action='denied' AND id>?", denied0), written = new Set(den.map(r => `${r.actor} ${pathOf.get(r.target)}`));
+    const missing = [...refused].filter(x => !written.has(x));
+    note('권한', '거부된 계정과 경로마다 감사 기록(denied)이 남고, 거부된 요청보다 많지 않음', refused.size > 0 && missing.length === 0 && den.length <= n403, missing.join(', ') || `403 ${n403}건, 계정·경로 ${refused.size}가지, 기록 ${den.length}건`);
     note('권한', '거부된 요청 뒤 감사·세션 외 모든 표의 내용이 그대로', changed(before, fingerprint()) === '', changed(before, fingerprint()));
 
     // 3) 허용된 역할의 GET은 실제로 열린다(권한 검사가 과하게 막지 않는지, 500이 없는지)
@@ -258,7 +261,7 @@ const steps = {
     const med = t => t.map(x => x[0]).sort((a, b) => a - b)[1];
     const strip = b => b.replace(/value="[^"]*"/g, '');
     note('로그인', '있는 계정과 없는 계정의 실패 응답이 같고(상태·본문) 걸리는 시간도 비슷함', real[2][1].status === 401 && ghost[2][1].status === 401 && strip(real[2][1].body) === strip(ghost[2][1].body) && med(real) / med(ghost) > 0.6 && med(real) / med(ghost) < 1.6, `${med(real).toFixed(0)}ms / ${med(ghost).toFixed(0)}ms`);
-    const a0 = one("SELECT count(*) n FROM audit WHERE action='login.locked'").n;
+    const a0 = one('SELECT max(id) id FROM audit').id || 0;
     const fails = [];
     for (let i = 0; i < 5; i++) fails.push((await from('127.0.0.3', 's5-viewer', 'wrong-password-1!')).status);
     const t0 = Date.now();
@@ -271,8 +274,9 @@ const steps = {
     note('로그인', '실패가 쌓인 출발지는 다른 계정으로도 거부(주소 단위 잠금), 전달 헤더로 주소를 속여도 그대로', l3.status === 401 && l4.status === 401, `${l3.status}/${l4.status}`);
     const l5 = await login('s5-responder', pws['s5-responder']);
     note('로그인', '다른 주소의 다른 계정은 영향 없음', !!l5.cookie, l5.status);
-    const aud = db('soc', "SELECT ip FROM audit WHERE action='login.locked' ORDER BY id DESC LIMIT 3").map(r => r.ip);
-    note('로그인', '잠금 중의 시도가 실제 출발지 주소와 함께 감사 기록에 남음', one("SELECT count(*) n FROM audit WHERE action='login.locked'").n - a0 === 4 && !aud.includes('198.51.100.9'), aud.join(','));
+    // 잠긴 동안의 시도는 주소마다 한 번만 적는다(auth._audit_locked): 127.0.0.3과 127.0.0.4가 한 건씩
+    const aud = db('soc', "SELECT ip FROM audit WHERE action='login.locked' AND id>? ORDER BY id", a0).map(r => r.ip);
+    note('로그인', '잠금 중의 시도가 실제 출발지 주소마다 한 번씩 감사 기록에 남음', aud.join(',') === '127.0.0.3,127.0.0.4', aud.join(','));
     const kept = await get(S.viewer, '/api/health');
     note('로그인', '잠금은 이미 열린 세션을 끊지 않음', kept.status === 200, kept.status);
     const long = await from('127.0.0.6', 'x'.repeat(5000), 'y'.repeat(100000));

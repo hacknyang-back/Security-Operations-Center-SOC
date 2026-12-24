@@ -13,7 +13,10 @@ EV = os.path.join(REPO, "evidence", "step05")
 DAY = sys.argv[1] if len(sys.argv) > 1 else "2026-12-15"      # 아래 판을 시험한 날. 문서를 다시 만드는 날이 아니다
 TESTED = "v1.1.0(설치본, 커밋 0ba90ab)"      # evidence/step05의 결과를 얻은 판. 전체를 다시 하면 함께 고친다
 # 그 뒤의 판에서 일부를 다시 한 결과(같은 모양의 TSV). 통과한 행의 '확인한 날'에 재확인 날짜를 적는다
-RECHECK, RECHECK_DAY, RECHECK_ON = os.path.join(REPO, "evidence", "improve-1222", "step05-results.tsv"), "2026-12-23", "v1.1.1 후보(격리된 시험 환경)"
+RECHECK, RECHECK_DAY, RECHECK_ON = os.path.join(REPO, "evidence", "release-1.2.0", "step05-results.tsv"), "2026-12-25", "v1.2.0(격리된 시험 환경)"
+# 동작이 바뀌어 검사의 기준과 이름을 고친 것(예전 이름 → 새 이름). v1.2.0부터 감사 기록은 되풀이를 한 번만 적는다
+RENAMED = {"거부된 요청마다 감사 기록(denied)이 남음": "거부된 계정과 경로마다 감사 기록(denied)이 남고, 거부된 요청보다 많지 않음",
+           "잠금 중의 시도가 실제 출발지 주소와 함께 감사 기록에 남음": "잠금 중의 시도가 실제 출발지 주소마다 한 번씩 감사 기록에 남음"}
 
 # 분야(로드맵의 10개 + SOC 특화) ← TSV의 묶음 이름, 그 묶음을 만든 명령
 AREAS = [("접근 (권한·세션·로그인·CSRF)", ["권한", "세션", "로그인", "CSRF"]), ("입력 검증", ["입력", "경로", "본문", "SSRF"]),
@@ -50,7 +53,7 @@ def read(path):
         item = re.sub(r"\(작업 폴더, HEAD [0-9a-f]+\)", "(작업 폴더)", item).replace("|", "/")
         for pat, word in ((r"증거 스냅샷 \d+건", "증거 스냅샷 전체"), (r"커밋 \d+개", "모든 커밋"), (r"저장소 \d+개 파일", "저장소의 모든 파일")):
             item = re.sub(pat, word, item)  # 사건·커밋이 생길 때마다 느는 수는 문서에 넣지 않는다
-        yield res, group, item
+        yield res, group, RENAMED.get(item, item)
 
 
 def rows():
@@ -75,7 +78,8 @@ def rows():
 
 def main():
     data, n = rows(), collections.Counter()
-    again = {(g, item): res for res, g, item in read(RECHECK)} if os.path.exists(RECHECK) else {}
+    # AI 묶음은 뺀다: 격리된 시험 환경의 AI는 가짜 CLI라서 '실제 AI 요청'을 다시 한 것이 아니다
+    again = {(g, item): res for res, g, item in read(RECHECK) if g != "AI"} if os.path.exists(RECHECK) else {}
     known = {(g, item) for _, groups in AREAS for g in groups for item, _ in data.get(g, [])}      # 문서에 실리는 행만 센다
     redone = {k for k in known if again.get(k) == "PASS"}
     md = ["# 보안 검사 결과", "", f"STEP 05(Security Assurance)에서 설치된 콘솔과 이 VM에 실제로 해 본 점검의 결과다. 마지막 전체 실행: {DAY}, 시험한 판: {TESTED}.",
