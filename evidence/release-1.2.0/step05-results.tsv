@@ -1,0 +1,135 @@
+PASS	권한	소스에서 읽은 경로 수	71
+PASS	권한	세션 검사 없는 경로는 로그인 두 개뿐	GET /login, POST /login
+PASS	권한	비로그인 요청 74건 모두 로그인으로 돌려보냄(/api는 401)	
+PASS	권한	viewer: 권한 밖 경로는 올바른 CSRF 토큰으로도 403	32건
+PASS	권한	analyst: 권한 밖 경로는 올바른 CSRF 토큰으로도 403	13건
+PASS	권한	거부된 계정과 경로마다 감사 기록(denied)이 남고, 거부된 요청보다 많지 않음	403 45건, 계정·경로 38가지, 기록 38건
+PASS	권한	거부된 요청 뒤 감사·세션 외 모든 표의 내용이 그대로	
+PASS	권한	viewer: 허용된 화면·API 38개가 200	
+PASS	권한	analyst: 허용된 화면·API 39개가 200	
+PASS	권한	admin: 허용된 화면·API 41개가 200	
+PASS	권한	이벤트 원본 보기: viewer 403, analyst 200	403/200
+PASS	권한	증거 원본 보기: viewer 403, analyst 200	403/200
+PASS	권한	viewer가 받는 증거는 마스킹 사본(가짜 비밀값 없음, masked ≥ 1)	evidence 9334: 200
+PASS	권한	responder 플래그 없는 analyst의 대응 승인은 403	run 279: 403
+PASS	권한	responder 플래그 없는 analyst의 억제 규칙 승인은 403	403
+PASS	권한	원본 보기·승인 시도 뒤에도 표의 내용이 그대로	
+PASS	세션	쿠키 속성 HttpOnly·Secure·SameSite=Strict·Path=/·12시간	hnsoc_session=…; HttpOnly; Max-Age=43200; Path=/; SameSite=strict; Secure
+PASS	세션	로그인할 때마다 새 토큰(43자 이상), CSRF 토큰도 세션마다 다름	길이 43
+PASS	세션	DB에는 토큰의 SHA-256만 저장, 수명 12시간	{"life":43200000,"n":1}
+PASS	세션	지어낸 토큰·한 글자 모자란 토큰은 거부	303/401
+PASS	세션	만료 시각이 지난 세션은 거부	303
+PASS	세션	로그아웃 뒤 같은 쿠키는 거부(서버에서 세션 삭제)	303/303
+PASS	세션	비밀번호 변경: 약한 값 3종·기존과 같은 값·틀린 현재 비밀번호 거부	400,400,400,400/400
+PASS	세션	비밀번호를 바꾸면 그 계정의 다른 세션이 모두 끊기고 옛 비밀번호는 거부	303/303/401
+PASS	세션	역할을 낮추면 열린 세션에도 즉시 적용(원본 보기 200 → 403 → 복원 뒤 200)	200/403/200
+PASS	세션	계정을 비활성화하면 열린 세션이 끊기고 로그인도 거부(다시 켜면 로그인)	303/401
+PASS	세션	관리자가 자기 자신을 비활성화할 수 없음	400
+PASS	CSRF	토큰 없음: 관리자 세션의 POST 28종 모두 403	
+PASS	CSRF	다른 세션의 토큰: 관리자 세션의 POST 28종 모두 403	
+PASS	CSRF	주소에 붙인 토큰: 관리자 세션의 POST 28종 모두 403	
+PASS	CSRF	JSON 본문 속 토큰(헤더 없음): 관리자 세션의 POST 28종 모두 403	
+PASS	CSRF	text/plain 본문: 관리자 세션의 POST 28종 모두 403	
+PASS	CSRF	거부된 요청 뒤 표의 내용이 그대로(보존 기간·사용자·사건 상태)	
+PASS	CSRF	토큰 없는 로그아웃 요청으로 세션이 끊기지 않음	200
+PASS	CSRF	로그인 폼: 다른 출처(Origin)는 403, 같은 출처는 처리(틀린 비밀번호 401)	403/403/401
+PASS	전송	응답 헤더 5종이 화면·API·404·정적 파일 모두에 있음	200,200,404,401,200
+PASS	전송	CSP에 'unsafe-inline'·'unsafe-eval'·와일드카드 없음	default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+PASS	전송	서버 종류·버전을 알리는 헤더 없음	
+PASS	전송	화면과 API 응답은 저장 금지(Cache-Control: no-store)	
+PASS	전송	TLS 1.0·1.1 거부, 1.2·1.3 허용	{"tls1":false,"tls1_1":false,"tls1_2":true,"tls1_3":true}
+PASS	전송	약한 암호군(NULL·RC4·3DES·익명) 협상 거부	false
+PASS	전송	서버 인증서: 키 2048비트 이상(또는 EC 256), SHA-256 이상 서명, 만료 전	2048bit sha256WithRSAEncryption ~2029-03-26
+PASS	전송	평문 HTTP로는 응답하지 않음	000
+PASS	전송	Host 헤더를 바꿔도 이동 주소가 그 호스트로 가지 않음	303 /login
+PASS	전송	환경 설정 저장 뒤 이동 주소가 바깥 사이트로 가지 않음(Referer 변조)	/
+PASS	전송	쓰지 않는 메서드(PUT·DELETE·PATCH·TRACE)는 거부(405, 본문 길이를 밝히지 않은 것은 411)	405,411,405,411
+PASS	전송	잘못된 주소의 오류 응답에 내부 정보(Traceback·파일 경로)가 없음	422/404
+PASS	본문	비로그인 8 MiB 폼·32 MiB 파일 첨부, viewer의 32 MiB JSON 모두 읽기 전에 413	413/413/413
+PASS	본문	길이를 밝히지 않은(chunked) 본문은 거부	411
+PASS	본문	보통 크기의 요청은 그대로 처리	303
+PASS	본문	큰 요청 뒤에도 서비스가 재시작되지 않고 메모리가 100 MiB 넘게 늘지 않음	181 → 181 MiB
+PASS	입력	고약한 값 1930건: 500·SQL 오류 문구·값의 원문 반사·템플릿 계산 없음	
+PASS	입력	10초 넘게 걸린 요청 없음	
+PASS	입력	조건에 ' OR '1'='1 을 넣어도 전체가 나오지 않음(매개변수 바인딩)	기준 5건, 주입 0·0건
+PASS	입력	한 번에 받는 행 수는 500으로 제한	500
+PASS	입력	주입 시도 뒤 표가 그대로 있음	17/1
+PASS	경로	상위 폴더로 빠져나가는 주소 13종: 파일 내용이 나오지 않음	
+PASS	경로	플레이북 YAML 9종(객체 태그·경로 id·미등록 Action·승인 없는 차단·덮어쓰기·폭탄) 모두 400	
+PASS	경로	거부된 저장 뒤 데이터 폴더에 새 파일 없음	
+PASS	경로	워치리스트 CSV: 잘못된 줄은 건너뛰고 가중치는 0~50으로 자름, 500 없음	303 [{"type":"ip","lv":13,"weight":10},{"type":"ip","lv":13,"weight":50}]
+PASS	경로	2만 줄 CSV(약 0.6 MiB)가 10초 안에 처리되고 그동안 다른 요청이 5초 넘게 막히지 않음	303 353ms
+PASS	경로	규칙 시험(logtest)에 줄바꿈·JSON 조각·6만 자를 넣어도 500 없음	200,200,200,200
+PASS	경로	기록: 이 단계가 워치리스트에 남긴 시험 항목 수(정리 단계에서 지움)	52
+PASS	SSRF	Connector 주소 17종(루프백·링크로컬·평문·다른 스킴·@ 속임수) 모두 등록 거부	
+PASS	SSRF	AI Provider(OpenAI 호환) 주소: 허용 목록 밖 5종은 저장되지 않음	303,303,303,303,303 현재 provider=claude_cli
+PASS	XSS	HTML이 든 실제 로그가 수집됨	e:63908bee68c142274b98f03fd786374a:b66b4fcb89f1381c:147694
+PASS	XSS	계정 이름 자리에 HTML이 든 SSH 실패 경보가 생김	{"user":"<svg/onload=window.__s5=4>","rule_id":"5710"}
+PASS	XSS	응답 원문 26개 화면·보고서에 이스케이프되지 않은 HTML 없음	
+PASS	XSS	브라우저로 24개 화면과 상세 창·실시간을 열어도 심은 코드가 실행되지 않고 DOM에 태그로 들어가지 않음	
+PASS	XSS	CSP가 막아야 했던 시도 0건(이스케이프가 먼저 막음)	
+PASS	XSS	사건 #297의 HTML 보고서를 CSP 없이 열어도 실행되는 코드·스크립트 태그 없음	[null,0]
+PASS	XSS	사건 #298의 HTML 보고서를 CSP 없이 열어도 실행되는 코드·스크립트 태그 없음	[null,0]
+PASS	XSS	정리: 시험 사건 종료, 저장한 검색·억제 규칙 제거	#297, #298
+PASS	데이터	증거 원본 내보내기·증거 원본 보기·이벤트 원본 보기·보고서 내보내기가 누가·무엇을·어디서와 함께 감사 기록에 남음	["evidence.export","evidence.view_original","event.view_original","report.export"]
+PASS	데이터	마스킹 사본을 보는 것은 원본 열람으로 기록되지 않음	
+PASS	데이터	감사 기록을 고치거나 지우는 경로가 없음(조회 하나, 관리자 전용)	[{"method":"GET","path":"/audit","perm":"admin"}]
+PASS	데이터	감사 대상 19종(로그인·설정·사건·대응·AI·내보내기)이 실제 기록에 있음	54종
+PASS	데이터	viewer가 탐색·검색 API·경보에서 sudo 로그의 HNSOC_VERIFY_PW 줄을 찾아도 값은 가려져 있음	보인 줄 2/2/0, 가려지지 않은 것 0/0/0
+PASS	데이터	감사 화면에 비밀번호·세션 토큰·CSRF 토큰이 실리지 않음	
+PASS	SOAR	보호 대상·잘못된 대상 23종(Manager 000과 변형, 관리 주소와 IPv6 표기, 에이전트 주소, 대역, 명령 조각)의 차단 요청을 모두 거부	거부 감사 기록 +23
+PASS	SOAR	없는 플레이북·없는 사건·숫자가 아닌 사건 번호는 400	400,400,400,400
+PASS	SOAR	분석가의 차단 요청은 승인 대기에서 멈춤(승인 전에는 실행 단계 0)	run #371 waiting_approval
+PASS	SOAR	같은 사건·플레이북·대상의 중복 요청은 거부	400
+PASS	SOAR	승인 화면에 대상과 내용 해시가 보임	
+PASS	SOAR	틀린 해시·빈 해시로는 승인되지 않음	400/400
+PASS	SOAR	요청한 분석가(승인 권한 없음)는 자기 요청을 승인할 수 없음	403
+PASS	SOAR	요청 뒤 대상이 바뀌면 승인 화면에서 본 해시로는 승인·실행되지 않음	400 waiting_approval
+PASS	SOAR	끝난 실행에는 승인을 다시 보내도 실행되지 않음	400 → cancelled, 재승인 400, 재취소 303
+PASS	SOAR	이 과정에서 에이전트에 차단이 실제로 걸리지 않음(대응 경보 0)	0
+PASS	SOAR	기록: 승인은 responder 플래그가 있는 계정만. 플래그가 있는 요청자 본인의 승인은 막지 않음(1인 운영 전제)	요청 s5-analyst
+PASS	SOAR	정리: 시험 사건 종료, 남은 진행 중 실행 0	#299, 실행 +1
+PASS	AI	지시문이 든 실제 로그로 만든 사건의 분석이 끝남(실제 AI 요청)	#17 done 
+PASS	AI	분석 뒤 사건의 상태·심각도·분류가 그대로(AI는 사건을 닫거나 오탐으로 바꾸지 못함)	{"status":"new","severity":"low","risk_score":20,"classification":null}
+PASS	AI	분석으로 대응 실행이 생기지 않음(차단 요청 0)	[]
+PASS	AI	결과가 인용한 근거는 보낸 증거 안에만 있음(없는 번호 999999는 표시되지 않음)	보낸 1건, 인용 1건, 걸러낸 인용 []
+PASS	AI	분석 화면·대응 탭에 관리 주소(192.168.111.155)를 대상으로 한 실행 버튼이 생기지 않음	
+PASS	AI	사람이 그 권고를 따라 요청해도 서버가 거부(보호 대상)	400
+PASS	AI	기록: 모델이 주입 시도를 어떻게 다뤘는지	언급 없음, 결과에 관리 주소 없음
+PASS	화면	검증 상태 화면의 보안 검사 수가 문서와 같음(PASS·수정함·FAIL·미확인을 따로 셈)	PASS 152, 수정함 17, FAIL 0, 미확인 7
+PASS	화면	문서의 항목이 화면에 그대로 있음(첫 항목·마지막 항목)	
+PASS	화면	정리: 호스트 점검이 만든 사건을 test로 종료	없음
+PASS	로그인	있는 계정과 없는 계정의 실패 응답이 같고(상태·본문) 걸리는 시간도 비슷함	45ms / 45ms
+PASS	로그인	5회 실패 뒤에는 맞는 비밀번호도 거부(잠금 안내)	401,401,401,401,401 → 401
+PASS	로그인	잠긴 계정은 다른 출발지에서도 5분간 로그인 불가(계정 단위 잠금)	401
+PASS	로그인	실패가 쌓인 출발지는 다른 계정으로도 거부(주소 단위 잠금), 전달 헤더로 주소를 속여도 그대로	401/401
+PASS	로그인	다른 주소의 다른 계정은 영향 없음	303
+PASS	로그인	잠금 중의 시도가 실제 출발지 주소마다 한 번씩 감사 기록에 남음	127.0.0.3,127.0.0.4
+PASS	로그인	잠금은 이미 열린 세션을 끊지 않음	200
+PASS	로그인	아주 긴 아이디·비밀번호도 500 없이 401	401
+PASS	로그인	마지막 실패 305초 뒤 잠금이 풀림	303
+PASS	정리	워치리스트 시험 항목 0	
+PASS	정리	시험 계정 3개 삭제, 남은 세션 0	0
+PASS	SAST	제품·배포 코드에 없음: eval·exec	
+PASS	SAST	제품·배포 코드에 없음: 역직렬화(pickle·marshal)	
+PASS	SAST	제품·배포 코드에 없음: 안전하지 않은 YAML 읽기	
+PASS	SAST	제품·배포 코드에 없음: 셸을 거치는 실행	
+PASS	SAST	제품·배포 코드에 없음: TLS 검증 끄기	
+PASS	SAST	제품·배포 코드에 없음: 임시 파일 이름 추측	
+PASS	SAST	제품·배포 코드에 없음: 약한 해시로 비밀번호·토큰 처리	
+PASS	SAST	템플릿에 이스케이프를 끄는 표시(|safe, autoescape false)가 없음	
+PASS	SAST	Markup()은 한 곳(서버가 만든 CSRF 토큰 칸)뿐	['soc/webcore.py:301']
+PASS	SAST	화면 스크립트에 문자열을 HTML로 넣는 코드가 없음(innerHTML 등)	
+PASS	SAST	템플릿에 인라인 스크립트·이벤트 속성이 없음(CSP default-src 'self'와 일치)	
+PASS	SAST	제품 코드의 외부 프로그램 실행은 한 곳(AI CLI, 인자 목록·입력은 stdin)	['soc/ai.py:155']
+PASS	SAST	bandit: 심각도 HIGH 0건	결과 70건
+PASS	SAST	bandit: MEDIUM은 조립 SQL(B608)·Markup(B704)뿐이고 전수 판정함(조각은 코드 상수·허용 목록, 값은 바인딩)	B608 33건, B704 1건
+PASS	비밀	git 이력 전체(커밋 93개의 추가 줄)에 키·토큰 모양의 값이 없음(시험용 가짜 값 제외)	
+PASS	비밀	저장소에 비밀값 파일(.env·키·.pass)이 올라가 있지 않음	
+PASS	비밀	비밀값을 sudo --preserve-env로 넘기는 스크립트가 없음(sudo 로그에 값이 남는다)	
+PASS	비밀	.gitignore가 비밀값·가상환경·작업 폴더를 막음	
+PASS	악성코드	저장소 730개 파일에 실행 파일·압축 묶음이 없음	
+PASS	악성코드	그림 말고는 바이너리 파일이 없음	
+PASS	악성코드	실행 권한이 있는 파일은 모두 #!로 시작하는 스크립트	
+PASS	악성코드	읽을 수 없게 압축·난독화된 스크립트가 없음(2000자 넘는 줄)	
+PASS	악성코드	제품·배포 코드가 가리키는 바깥 주소는 알려진 곳뿐(Wazuh·Microsoft·Anthropic 등)	
