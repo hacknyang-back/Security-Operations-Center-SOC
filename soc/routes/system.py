@@ -53,7 +53,7 @@ def user_save(ctx: Ctx = Depends(need("admin"))):
     username = ctx.f("username")[:64]
     new_pw = None
     if op == "create":
-        if not re.match(r"^[a-z][a-z0-9_.-]{2,31}$", username) or ctx.f("role") not in auth.ROLE_RANK:
+        if not re.fullmatch(r"[a-z][a-z0-9_.-]{2,31}", username) or ctx.f("role") not in auth.ROLE_RANK:
             raise HTTPException(400, "아이디는 영문 소문자로 시작하는 3~32자, 역할은 admin/analyst/viewer")
         new_pw = secrets.token_urlsafe(10) + "!1"
         try:
@@ -212,7 +212,7 @@ def lab(ctx: Ctx = Depends(need())):
 @router.post("/lab/progress")
 async def lab_progress(ctx: Ctx = Depends(need())):
     form = await ctx.request.form()
-    auth.set_setting(ctx.db, f"lab:{ctx.name}", [s for s in form.getlist("step") if re.match(r"^[a-z0-9.-]{1,20}$", s)])
+    auth.set_setting(ctx.db, f"lab:{ctx.name}", [s for s in form.getlist("step") if re.fullmatch(r"[a-z0-9.-]{1,20}", s)])
     return go("/lab", "진행 상태를 저장했습니다")
 
 

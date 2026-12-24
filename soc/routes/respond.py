@@ -34,7 +34,7 @@ def playbook_save(ctx: Ctx = Depends(need("admin"))):
     """사용자 플레이북 저장(관리자). 검증에 실패하면 저장하지 않는다. 기본 제공 플레이북은 덮어쓰지 않는다."""
     try:
         pb = yaml.safe_load(ctx.f("source"))
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, RecursionError, ValueError) as e:
         raise HTTPException(400, f"YAML 오류: {e}")
     errs = soar.validate(pb)
     if errs:
@@ -77,7 +77,7 @@ def run_detail(rid: int, ctx: Ctx = Depends(need())):
     steps = ctx.db.execute("SELECT * FROM run_steps WHERE run_id=? ORDER BY idx", (rid,)).fetchall()
     definition = json.loads(run["definition"])
     return render(ctx, "run.html", run=run, steps=steps, definition=definition, target=json.loads(run["params"]),
-                  actions=soar.ACTIONS, sdef={s["id"]: s for s in definition["steps"]})
+                  actions=soar.ACTIONS, sdef={s["id"]: s for s in definition["steps"]}, will=soar.preview(definition, json.loads(run["params"])))
 
 
 @router.post("/runs/{rid}/{op}")
@@ -85,7 +85,7 @@ def run_op(rid: int, op: str, ctx: Ctx = Depends(need("respond"))):
     try:
         if op in ("approve", "reject"):
             if not ctx.can("approve"):
-                ctx.audit("denied", f"run:{rid}", {"need": "approve"})
+                ctx.denied(f"run:{rid}", {"need": "approve"})
                 raise HTTPException(403, "대응 승인 권한(responder)이 필요합니다")
             soar.approve(ctx.db, rid, ctx.name, ctx.f("hash"), op == "approve", ctx.f("reason")[:500])
         elif op == "cancel":
@@ -101,15 +101,22 @@ def run_op(rid: int, op: str, ctx: Ctx = Depends(need("respond"))):
 def url_allowed(url):
     """Connector URL 허용 목록(SSRF 방지): https만, 호스트는 설정의 connectors.allowed_hosts에 있어야 하고
     해석된 주소가 루프백·링크로컬이면 거부."""
-    u = urlparse(url)
+    try:
+        u = urlparse(url)
+        u.port
+    except ValueError:
+        return "URL 형식이 올바르지 않습니다"
     allowed = cfg.get("connectors", {}).get("allowed_hosts", [])
     if u.scheme != "https" or not u.hostname:
         return "https URL만 등록할 수 있습니다"
+    if "@" in u.netloc or u.query or u.fragment:
+        return "URL에 아이디, 비밀번호, 물음표(?) 뒤의 값을 넣을 수 없습니다. 모든 사용자의 화면과 감사 기록에 그대로 남습니다"
     if u.hostname not in allowed:
         return f"호스트 {u.hostname}가 허용 목록(soc.yaml connectors.allowed_hosts)에 없습니다"
     try:
         for info in socket.getaddrinfo(u.hostname, u.port or 443):
             a = ipaddress.ip_address(info[4][0])
+            a = getattr(a, "ipv4_mapped", None) or a      # ::ffff:127.0.0.1도 자기 자신이다
             if a.is_loopback or a.is_link_local or a.is_unspecified:
                 return f"{a}는 연결할 수 없는 주소입니다"
     except OSError as e:

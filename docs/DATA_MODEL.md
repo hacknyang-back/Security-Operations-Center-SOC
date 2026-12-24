@@ -52,7 +52,8 @@
 - 파일 정체성은 그 파일 첫 줄의 sha256 앞 16자다. 이름이 바뀌거나 gzip으로 압축돼도 같다.
 - offset은 줄이 시작하는 바이트 위치다(gzip 파일은 압축을 푼 기준).
 - 규칙: `uid`가 UNIQUE이고 `INSERT OR IGNORE`로 넣는다. 같은 파일을 다시 읽으면 같은 uid가 나오므로 건수가 늘지 않는다. 무시된 줄은 `ingest_status.total`에 더하지 않는다.
-- 경보 uid에는 파일 정체성이 들어가지 않는다. Wazuh `id`가 유일하다는 전제다(실제 Wazuh 연동 검증 전).
+- 경보 uid에는 파일 정체성이 들어가지 않는다. Wazuh `id`가 `alerts.json` 안에서 유일하다는 전제다(2026-12-25에 시험 환경의 경보 153,330건에서 겹치는 `id` 0).
+- 같은 로그라도 `archives.json`의 `id`는 `alerts.json`과 다를 수 있고, archives 안에서는 여러 줄이 같은 `id`를 갖기도 한다. 경보와 그 사본은 `id`가 아니라 시각·자산·위치·규칙·원문으로 짝짓는다.
 
 ### 2.3 시각 세 가지
 
@@ -288,7 +289,9 @@
 | `sha256` | TEXT NOT NULL | `snapshot`의 SHA-256(16진) |
 | `added_by`, `actor_type` | TEXT | 추가한 주체와 유형 |
 | `added_at` | INTEGER NOT NULL | |
-| `note` | TEXT | 추가 사유(예: 상관 규칙 설명, `enrich.search ±30분`) |
+| `note` | TEXT | 추가 사유(예: 상관 규칙 설명, `enrich.search ±30분 · 같은 상대 주소`, 노드 사이 이동). 점의 뒤는 `docs/PLAYBOOKS.md` 5절의 이유. 다음 이동을 이을 때 이 값을 읽는다 |
+
+인덱스 `evi_ts(event_ts)`는 상관분석이 최근의 침입 증거를 찾는 데 쓴다. `summary`는 마스킹한 뒤에 300자로 자른 것이다.
 
 **timeline** — 사람·AI·자동화의 기록. 관측 사실은 여기에 넣지 않고 화면에서 `evidence`로 합성한다(`type=observed`). 인덱스 `tl_inc(incident_id, ts)`.
 

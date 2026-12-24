@@ -10,6 +10,6 @@
 <td class="r num">{{ s.n if s else 0 }}</td><td class="r num">{{ s.open if s else 0 }}</td><td class="num">{{ s.last|ago if s else '-' }}</td></tr>{% endfor %}</table>
 <h2>{{ _('상관분석이 만든 사건') }}</h2>
 {% if recent %}<table class="grid"><thead><tr><th>#</th><th>{{ _('제목') }}</th><th>{{ _('규칙') }}</th><th>{{ _('묶음 키') }}</th><th>{{ _('위험') }}</th><th>{{ _('상태') }}</th><th>{{ _('생성') }}</th></tr></thead>
-{% for i in recent %}<tr><td class="num">{{ i.id }}</td><td><a href="/incidents/{{ i.id }}" data-raw>{{ _(i.title) }}</a></td><td><code>{{ i.corr_rule }}</code></td><td><code>{{ i.corr_key }}</code></td><td class="num">{{ i.risk_score }}</td><td>{{ m.label(i.status) }}</td><td class="num">{{ i.created|ts }}</td></tr>{% endfor %}</table>
+{% for i in recent %}<tr><td class="num">{{ i.id }}</td><td><a href="/incidents/{{ i.id }}" data-raw>{{ _(i.title)|masked }}</a></td><td><code>{{ i.corr_rule }}</code></td><td><code>{{ i.corr_key|masked }}</code></td><td class="num">{{ i.risk_score }}</td><td>{{ m.label(i.status) }}</td><td class="num">{{ i.created|ts }}</td></tr>{% endfor %}</table>
 {% else %}<div class="empty"><h3>{{ _('아직 상관 규칙이 충족된 적이 없습니다') }}</h3><p>{{ _('실습 랩의 Scenario 01A를 따라 인증 실패 이벤트를 만들면 "반복 인증 실패" 규칙이 사건을 생성합니다.') }}</p><p><a href="/lab">{{ _('실습 랩 열기') }}</a></p></div>{% endif %}
 {% endblock %}

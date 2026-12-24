@@ -19,8 +19,10 @@ Sentinel은 로그를 직접 받지 않는다. 모든 로그는 **Wazuh Manager*
 대상 VM에서 실행한다. 등록 비밀번호는 SOC VM의 `/var/ossec/etc/authd.pass`에 있다(root만 읽을 수 있음).
 
 ```bash
-sudo bash install-linux-agent.sh 192.168.111.155 '<등록 비밀번호>'
+sudo bash install-linux-agent.sh 192.168.111.155      # --group, --version은 선택
 ```
+
+등록 비밀번호는 실행하면 물어본다(화면에 보이지 않는다). 명령에 붙이면 셸 기록과 sudo 로그에 남으므로 받지 않는다. 등록이 끝나면 대상 VM의 `authd.pass`는 지워진다.
 
 기본 수집: `/var/log/auth.log`·`syslog`(또는 journald), dpkg, 명령 출력, FIM(`/etc`, `/usr/bin` 등), SCA, syscollector.
 journald만 쓰는 배포판(Ubuntu 24.04 최소 설치 등)은 에이전트 `ossec.conf`에 다음을 넣는다.

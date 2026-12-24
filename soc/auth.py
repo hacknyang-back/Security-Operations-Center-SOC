@@ -2,6 +2,7 @@
 import hashlib
 import json
 import secrets
+import threading
 import time
 
 from argon2 import PasswordHasher
@@ -19,6 +20,9 @@ _fails = {}  # shortcut: 로그인 실패 카운터는 프로세스 메모리(�
 MAX_FAILS, LOCK_SECONDS = 5, 300
 
 
+MAX_PASSWORD = 256
+
+
 def can(user, perm):
     if not user:
         return False
@@ -28,6 +32,8 @@ def can(user, perm):
 
 
 def check_password_policy(pw):
+    if len(pw) > MAX_PASSWORD:
+        return f"비밀번호는 {MAX_PASSWORD}자까지 쓸 수 있습니다."
     if len(pw) < 10 or pw.isalpha() or pw.isdigit():
         return "비밀번호는 10자 이상이며 문자와 숫자/기호를 함께 써야 합니다."
     return None
@@ -60,18 +66,87 @@ def locked(key):
 
 def _fail(key):
     now = time.time()
-    for k in [k for k, (_, t) in _fails.items() if now - t > LOCK_SECONDS]:  # 기한이 지난 것을 지워 사전이 끝없이 늘지 않게
-        del _fails[k]
+    for k in [k for k, (_, t) in list(_fails.items()) if now - t > LOCK_SECONDS]:  # 기한이 지난 것을 지워 사전이 끝없이 늘지 않게
+        _fails.pop(k, None)
+        if k.startswith("ip:"):
+            _by_ip.pop(k[3:], None)
     n, t = _fails.get(key, (0, 0))
     _fails[key] = (n + 1, now)
+
+
+LOCKED = "로그인 시도가 너무 많습니다. 5분 뒤 다시 시도하세요."
+_by_ip = {}        # {주소: {아이디: 실패 수}}: 성공한 계정의 실패만 용서하기 위한 내역
+_locked_seen = {}  # {(아이디, 주소): 마지막으로 기록한 시각}
+
+
+def _familiar(c, username, ip):
+    return c.execute("SELECT 1 FROM audit WHERE action='login.ok' AND actor=? AND ip=? AND ts>? LIMIT 1",
+                     (username, ip, now_ms() - 30 * 86400_000)).fetchone() is not None
+
+
+def _audit_locked(c, username, ip):
+    """잠긴 동안의 시도는 잠금마다 한 번만 적는다. 감사 기록은 지울 수 없어서, 로그인도 안 한 사람이 요청마다 한 줄씩 끝없이 늘릴 수 있었다."""
+    now, key = time.time(), ip      # 아이디는 상대가 마음대로 바꾸므로 주소로만 센다
+    for k in [k for k, t in _locked_seen.items() if now - t > LOCK_SECONDS]:
+        del _locked_seen[k]
+    if key not in _locked_seen:
+        _locked_seen[key] = now
+        audit(c, username or "?", "login.locked", ip=ip)
+
+
+def _forgive(username, ip):
+    """성공하면 그 계정의 실패만 지운다. 주소의 실패를 모두 지우면, 자기 계정으로 한 번씩 성공해 가며 남의 비밀번호를 끝없이 시험할 수 있다."""
+    mine = _by_ip.get(ip, {}).pop(username, 0)
+    _fails.pop(f"u:{username}", None)
+    n, t = _fails.get(f"ip:{ip}", (0, 0))
+    if n > mine:
+        _fails[f"ip:{ip}"] = (n - mine, t)
+    else:
+        _fails.pop(f"ip:{ip}", None)
+
+
+_checking = threading.Lock()
+
+
+def check_current(c, user, password, ip):
+    """로그인한 사람의 현재 비밀번호 확인(비밀번호 변경). 자리를 비운 화면에서 맞혀 보지 못하게 로그인과 같은 잠금을 쓴다. 반환: 오류 문구 또는 None."""
+    key = f"cur:{user['id']}"
+    with _checking:      # 이 요청은 여러 스레드에서 온다. 한꺼번에 보내 횟수를 세기 전에 통과하지 못하게 한 건씩 본다
+        if locked(key):
+            return LOCKED
+        try:
+            ph.verify(user["pw_hash"], password)
+        except (Argon2Error, InvalidHashError):
+            _fail(key)
+            audit(c, user["username"], "password.fail", ip=ip)
+            return "현재 비밀번호가 올바르지 않습니다."
+        _fails.pop(key, None)
+    return None
+
+
+_once = {}         # {(사용자, 경로 …): 마지막으로 기록한 시각}
+
+
+def audit_once(c, actor, action, target, detail, ip, seconds=60, key=None):
+    """같은 거부를 되풀이하면 1분에 한 번만 적는다(감사 기록은 지울 수 없다). key: 번호만 바꾼 주소처럼 같은 것으로 볼 이름."""
+    now, key = time.time(), (actor, action, str(key or target))
+    if now - _once.get(key, 0) < seconds:
+        return
+    if len(_once) > 5000:
+        _once.clear()
+    _once[key] = now
+    audit(c, actor, action, target, detail, ip)
 
 
 def login(c, username, password, ip):
     """성공 시 (token, None), 실패 시 (None, 사유)."""
     keys = (f"u:{username}", f"ip:{ip}")
-    if any(locked(k) for k in keys):
-        audit(c, username or "?", "login.locked", ip=ip)
-        return None, "로그인 시도가 너무 많습니다. 5분 뒤 다시 시도하세요."
+    # 계정 잠금은 처음 보는 주소에만 건다: 아이디만 아는 사람이 계속 틀려서 관리자가 못 들어오게 만들 수 없어야 한다. 주소 잠금은 늘 적용한다
+    if locked(keys[1]) or locked(keys[0]) and not _familiar(c, username, ip):
+        if not locked(keys[1]):
+            _fail(keys[1])
+        _audit_locked(c, username, ip)
+        return None, LOCKED
     u = c.execute("SELECT * FROM users WHERE username=? AND disabled=0", (username,)).fetchone()
     ok = False
     try:
@@ -82,10 +157,11 @@ def login(c, username, password, ip):
     if not ok:
         for k in keys:
             _fail(k)
+        mine = _by_ip.setdefault(ip, {})
+        mine[username] = mine.get(username, 0) + 1
         audit(c, username or "?", "login.fail", ip=ip)
         return None, "아이디 또는 비밀번호가 올바르지 않습니다."
-    for k in keys:
-        _fails.pop(k, None)
+    _forgive(username, ip)
     token = secrets.token_urlsafe(32)
     c.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?)",
               (hashlib.sha256(token.encode()).hexdigest(), u["id"], secrets.token_urlsafe(24), now_ms(),

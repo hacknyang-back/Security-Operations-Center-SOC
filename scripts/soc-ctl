@@ -7,6 +7,7 @@ UNITS="hnsoc-ingest hnsoc-web"
 need_root() { [ "$(id -u)" = 0 ] || { echo "root 권한이 필요합니다: sudo soc-ctl $*" >&2; exit 1; }; }
 # 백업 폴더는 서비스 계정이 쓸 수 있다. 그 안에서 root로 만들거나 지우면 심볼릭 링크·이름 조작에 끌려가므로 서비스 계정 권한으로 한다.
 as_hnsoc() { (cd / && sudo -u hnsoc "$@"); }   # cd /: 호출한 사람의 현재 폴더를 서비스 계정이 못 읽을 수 있다
+# 표준 입력이나 -c로 코드를 줄 때는 -I를 붙인다: 없으면 명령을 친 폴더의 sqlite3.py 같은 파일을 먼저 읽어 실행한다.
 py() { sudo -u hnsoc env HNSOC_CONFIG=$ETC/soc.yaml "$APP/.venv/bin/python" "$@"; }
 
 case "${1:-}" in
@@ -24,7 +25,7 @@ case "${1:-}" in
     need_root "$@"
     out="$DATA/backups/hnsoc-backup-$(date +%Y%m%d-%H%M%S)${HNSOC_BACKUP_TAG:+-$HNSOC_BACKUP_TAG}"
     as_hnsoc mkdir -m 0750 "$out"   # 이미 있으면(누가 먼저 만들어 뒀으면) 여기서 멈춘다
-    py - "$DATA" "$out" "${2:-}" <<'PY'
+    py -I - "$DATA" "$out" "${2:-}" <<'PY'
 import sqlite3, sys
 data, out, with_events = sys.argv[1], sys.argv[2], sys.argv[3] == "--with-events"
 for name in ["soc.db"] + (["events.db"] if with_events else []):
@@ -42,21 +43,37 @@ PY
   restore)
     need_root "$@"
     f="${2:?사용: soc-ctl restore <백업.tar.gz>}"
-    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-    tar -C "$tmp" -xzf "$f"
-    d="$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)"
-    [ -f "$d/soc.db" ] || { echo "백업에 soc.db가 없습니다" >&2; exit 1; }
-    [ "$(sqlite3 "$d/soc.db" 'PRAGMA integrity_check' 2>/dev/null || python3 -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('PRAGMA integrity_check').fetchone()[0])" "$d/soc.db")" = ok ] || { echo "백업 무결성 검사 실패" >&2; exit 1; }
+    f="$(realpath -e -- "$f")" || { echo "백업 파일이 없습니다: $2" >&2; exit 1; }
+    # 백업 파일은 서비스 계정이 만든 것이라 안에 심볼릭 링크가 들어 있을 수 있고, 푸는 자리와 놓는 자리도 서비스 계정의 폴더다.
+    # root로 풀거나 복사하면 링크를 따라가 root만 읽는 파일을 내주거나 다른 파일을 덮어쓴다. 푸는 것부터 모두 서비스 계정으로 한다.
+    # 데이터 폴더 안에서 고른 파일은 읽는 것도 서비스 계정이 한다(폴더 안에 심어 둔 링크가 root만 읽는 파일을 가리킬 수 있다).
+    read_backup() { cat -- "$f"; }
+    case "$(realpath -s -- "$2")/" in "$DATA"/*) read_backup() { as_hnsoc cat -- "$f"; };; esac
+    case "$f" in "$DATA"/*) read_backup() { as_hnsoc cat -- "$f"; };; esac
+    tmp="$(as_hnsoc mktemp -d "$DATA/backups/.restore.XXXXXX")"; trap 'as_hnsoc rm -rf -- "$tmp"' EXIT
+    as_hnsoc tar -C "$tmp" --no-same-owner --no-same-permissions -xzf - < <(read_backup)
+    d="$(as_hnsoc find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    [ -n "$d" ] && as_hnsoc test -f "$d/soc.db" || { echo "백업에 soc.db가 없습니다" >&2; exit 1; }
+    [ -z "$(as_hnsoc find "$d" ! -type f ! -type d)" ] || { echo "백업에 일반 파일이 아닌 것(심볼릭 링크 등)이 있습니다. 복구하지 않습니다" >&2; exit 1; }
+    [ "$(py -I -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('PRAGMA integrity_check').fetchone()[0])" "$d/soc.db")" = ok ] || { echo "백업 무결성 검사 실패" >&2; exit 1; }
+    # 백업에 든 로그인 세션은 되살리지 않는다: 그 뒤에 비밀번호를 바꾸거나 계정을 막아 끊은 세션이 다시 열린다
+    py -I -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('DELETE FROM sessions') if c.execute(\"SELECT 1 FROM sqlite_master WHERE name='sessions'\").fetchone() else None; c.commit()" "$d/soc.db"
     systemctl stop $UNITS
-    keep="$DATA/backups/pre-restore-$(date +%Y%m%d-%H%M%S)"; install -d -o hnsoc -g hnsoc -m 0750 "$keep"
-    for n in soc.db events.db; do
-      [ -f "$d/$n" ] || continue
-      for s in "" -wal -shm; do [ -f "$DATA/$n$s" ] && mv "$DATA/$n$s" "$keep/"; done   # 현재 상태는 지우지 않고 옮겨 둔다
-      install -o hnsoc -g hnsoc -m 0640 "$d/$n" "$DATA/$n"
-    done
-    [ -d "$d/playbooks" ] && cp -rp "$d/playbooks/." "$DATA/playbooks/" && chown -R hnsoc:hnsoc "$DATA/playbooks"
+    keep="$DATA/backups/pre-restore-$(date +%Y%m%d-%H%M%S)"
+    as_hnsoc sh -euc '
+      data="$1" d="$2" keep="$3"; umask 027; mkdir -m 0750 "$keep"      # 이미 있으면 여기서 멈춘다
+      for n in soc.db events.db; do
+        [ -f "$d/$n" ] || continue
+        for s in "" -wal -shm; do if [ -e "$data/$n$s" ]; then mv "$data/$n$s" "$keep/"; fi; done   # 현재 상태는 지우지 않고 옮겨 둔다
+        chmod 0640 "$d/$n"; mv "$d/$n" "$data/$n"
+      done
+      if [ -d "$d/playbooks" ]; then
+        mkdir -p "$data/playbooks"
+        cp -r --remove-destination "$d/playbooks/." "$data/playbooks/"
+      fi' sh "$DATA" "$d" "$keep" || { systemctl start $UNITS; echo "복구하지 못했습니다. 옮겨 둔 것이 있으면 $keep 에 있습니다." >&2; exit 1; }
     systemctl start $UNITS
     echo "복구 완료. 직전 상태는 $keep 에 보관했습니다."
+    echo "계정과 비밀번호, 막아 둔 계정도 백업한 때로 돌아갔습니다. 그 뒤에 바꾼 것이 있으면 다시 하세요. 모두 다시 로그인해야 합니다."
     ;;
   update)
     # 새 소스 디렉터리로 코드를 교체한다. 데이터·설정은 그대로. 실패하면 서비스가 뜨지 않으므로 직전 백업으로 되돌린다.

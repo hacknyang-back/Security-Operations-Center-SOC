@@ -5,7 +5,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 
 DEFAULTS = {
     "data_dir": str(ROOT / "var"),
@@ -23,7 +23,7 @@ DEFAULTS = {
     # 대응 대상에서 서버 측으로 차단되는 관리 경로 (Manager 자신, 게이트웨이, 운영자 PC 등)
     "protected": {"agents": ["000"], "ips": ["127.0.0.1"], "cidrs": []},
     "ai": {"provider": "none", "model": "", "timeout_seconds": 120, "max_events": 50,
-           "base_url": "", "monitoring_min_level": 10,
+           "base_url": "", "monitoring_min_level": 10, "monitoring_per_hour": 20,
            "cli_path": "", "allowed_hosts": []},  # 이 두 값은 soc.yaml에서만 설정(웹에서 변경 불가)
 }
 

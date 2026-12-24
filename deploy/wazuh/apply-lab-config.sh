@@ -23,7 +23,7 @@ if [ -n "$SYSLOG_FROM" ]; then
   SYSLOG_BIND="$(ip -o route get "${first%%/*}" | grep -oP 'src \K\S+')"
 fi
 
-python3 - "$CONF" "$AR_TIMEOUT" "$SYSLOG_FROM" "$SYSLOG_BIND" <<'PY'
+python3 -I - "$CONF" "$AR_TIMEOUT" "$SYSLOG_FROM" "$SYSLOG_BIND" <<'PY'
 import re, sys
 path, timeout, syslog_from, syslog_bind = sys.argv[1:5]
 s = open(path, encoding="utf-8").read()
@@ -90,8 +90,9 @@ install -o wazuh -g wazuh -m 0660 "$HERE/hacknyang_rules.xml" /var/ossec/etc/rul
 # 에이전트 등록 비밀번호(없을 때만 생성). root와 wazuh만 읽는다.
 PASS=/var/ossec/etc/authd.pass
 if [ ! -s "$PASS" ]; then
-  (umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' | head -c 24 > "$PASS")
-  chown root:wazuh "$PASS"; chmod 640 "$PASS"
+  # 그 폴더는 wazuh 그룹도 쓸 수 있다. root만 쓰는 임시 파일에 적은 뒤 옮겨, 심어 둔 링크를 따라가지 않게 한다
+  t="$(mktemp)"; trap 'rm -f "$t"' EXIT; head -c 24 /dev/urandom | base64 | tr -d '/+=' | head -c 24 > "$t"
+  rm -f "$PASS"; install -o root -g wazuh -m 0640 "$t" "$PASS"; rm -f "$t"
   echo "에이전트 등록 비밀번호를 만들었습니다: $PASS (sudo cat 으로 확인)"
 fi
 

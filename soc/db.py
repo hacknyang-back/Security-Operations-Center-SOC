@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL,
   actor_type TEXT NOT NULL DEFAULT 'human',   -- human | ai | automation | system
   action TEXT NOT NULL, target TEXT, detail TEXT, ip TEXT);
+CREATE INDEX IF NOT EXISTS audit_login ON audit(actor, ip, ts) WHERE action='login.ok';
 -- 감사 기록은 추가만 된다(STEP 05). 제품 코드의 실수·SQL 주입을 막는 것이지, 파일을 직접 고치는 것까지 막지는 못한다
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS evidence(
   event_ts INTEGER NOT NULL, summary TEXT, snapshot TEXT NOT NULL,  -- 보호된 원본 JSON 스냅샷
   sha256 TEXT NOT NULL, added_by TEXT NOT NULL, actor_type TEXT NOT NULL DEFAULT 'human',
   added_at INTEGER NOT NULL, note TEXT, UNIQUE(incident_id, event_uid));
+CREATE INDEX IF NOT EXISTS evi_ts ON evidence(event_ts);
 CREATE TABLE IF NOT EXISTS timeline(
   id INTEGER PRIMARY KEY, incident_id INTEGER NOT NULL, ts INTEGER NOT NULL,
   type TEXT NOT NULL,                          -- note|status|analysis|response (관측 사실은 evidence에서 합성)
@@ -212,9 +214,9 @@ def _init_source_hours(c):
 
 def _ev_host(snapshot):
     """증거 스냅샷(원본 JSON) → 자산 이름. 반입과 같은 매핑을 써야 에이전트 없는 장비가 Manager로 나오지 않는다."""
-    from .normalize import fields
+    from .normalize import fields, loads
     try:
-        return fields(json.loads(snapshot))["agent_name"]
+        return fields(loads(snapshot))["agent_name"]
     except (ValueError, TypeError, AttributeError):
         return None
 
@@ -226,6 +228,10 @@ def open_soc(path, events_path=None):
     c.execute("PRAGMA foreign_keys=ON")
     c.executescript(SOC_SCHEMA)
     c.create_function("ev_host", 1, _ev_host, deterministic=True)
+    from .masking import mask
+    from .store import visible
+    c.create_function("hn_mask", 1, lambda t: mask(t)[0], deterministic=True)      # 화면에 보이는 제목으로만 찾는다(예전 판은 제목을 가리지 않고 저장했다)
+    c.create_function("hn_visible", 3, visible, deterministic=True)
     if events_path:
         c.execute("ATTACH DATABASE ? AS ev", (f"file:{events_path}?mode=ro",))
     return c

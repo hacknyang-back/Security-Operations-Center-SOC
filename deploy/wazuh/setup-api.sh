@@ -23,7 +23,7 @@ call() { # call METHOD PATH [JSON]
   if [ -n "$d" ]; then printf '%s' "$d" | api -X "$m" "$API$p" -K <(bearer) -H 'Content-Type: application/json' --data-binary @-
   else api -X "$m" "$API$p" -K <(bearer); fi
 }
-jget() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {'d': d}))" "$1"; }
+jget() { python3 -I -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {'d': d}))" "$1"; }
 
 # 1) 바인딩: host 줄을 127.0.0.1로(주석 포함 기존 host 줄 제거 후 추가)
 if ! grep -qE "^host: \['127\.0\.0\.1'\]" "$APICONF"; then
@@ -100,7 +100,7 @@ mkuser hnsoc-ar "$R_AR" HNSOC_WAZUH_AR
 # 대응 계정으로 직접 로그인해, 적용된 정책에서 Manager(000)가 거부인지 확인한다(읽기 전용 조회)
 AR_PASS="$(grep '^HNSOC_WAZUH_AR_PASS=' "$SECRETS" | cut -d= -f2-)"
 sleep 2   # Wazuh는 보안 설정이 바뀐 초(秒)와 같거나 이전에 발급된 토큰을 무효로 본다
-TOKEN="$(login "$AR_PASS" hnsoc-ar)" call GET /security/users/me/policies | python3 -c '
+TOKEN="$(login "$AR_PASS" hnsoc-ar)" call GET /security/users/me/policies | python3 -I -c '
 import json, sys
 p = json.load(sys.stdin)["data"].get("active-response:command", {})
 print("  hnsoc-ar active-response:command =", p)

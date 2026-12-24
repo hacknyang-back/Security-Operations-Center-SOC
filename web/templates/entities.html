@@ -9,7 +9,7 @@
 {% for a, b, n in edges %}<line x1="{{ a[0] + 200 }}" y1="{{ a[1] + 12 }}" x2="{{ b[0] }}" y2="{{ b[1] + 12 }}" stroke-width="{{ [1 + n / 10, 2.5]|min }}"><title>{{ n }}</title></line>{% endfor %}
 {% for typ, title in [('incident', _('사건')), ('host', _('호스트')), ('user', _('사용자')), ('ip', 'IP')] %}
 <text class="head" x="{{ {'incident': 20, 'host': 330, 'user': 560, 'ip': 790}[typ] }}" y="22">{{ title }}</text>
-{% for key, label, sev in cols[typ] %}{% set p = pos[key] %}<a class="{{ typ }}" href="{% if typ == 'incident' %}/incidents/{{ key[9:] }}{% elif typ == 'host' %}/explorer?agent_name={{ label }}{% elif typ == 'user' %}/explorer?user={{ label }}&range=7d{% else %}/explorer?ip={{ label }}&range=7d{% endif %}">
+{% for key, label, sev in cols[typ] %}{% set p = pos[key] %}<a class="{{ typ }}" href="{% if typ == 'incident' %}/incidents/{{ key[9:] }}{% elif typ == 'host' %}/explorer?agent_name={{ label|urlencode }}{% elif typ == 'user' %}/explorer?user={{ label|urlencode }}&range=7d{% else %}/explorer?ip={{ label|urlencode }}&range=7d{% endif %}">
 <rect x="{{ p[0] }}" y="{{ p[1] }}" width="200" height="24" rx="2"/><text x="{{ p[0] + 8 }}" y="{{ p[1] + 16 }}" data-raw>{{ label|truncate(26, True, "…", 0) }}</text><title>{{ label }}</title></a>{% endfor %}{% endfor %}
 </svg>
 {% if left_out %}<p class="hint" id="left-out">{{ _('여러 사건에 연결된 것부터 유형마다 24개까지 그립니다. 그리지 않은 것:') }} {% for typ, title in [('host', _('호스트')), ('user', _('사용자')), ('ip', 'IP')] if left_out[typ] %}{{ title }} {{ left_out[typ] }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}

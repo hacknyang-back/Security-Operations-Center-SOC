@@ -15,11 +15,20 @@ STEP 01~13. **진행 순서: 05 → 03(UI/UX) → 02 보완 → 06 → 07 → 08
 | 06 | Stable Baseline Release (v1.1.0) | 완료 (12-15). v1.0.0은 `docs/STEP06_REPORT.md`, 태그와 묶음은 로컬에만 두고 **게시하지 않음**(사용자 결정). 게시할 기준선은 v1.1.0: 12-15에 태그를 push하고 GitHub Release로 게시했다 |
 | 07 | GitHub 공개 & README | 완료 (12-14, 06보다 먼저 수행) |
 | 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | 예정 — 04의 "대상 없음" 항목 해소 |
-| 09 | Detection Engineering | 예정 — PLANNED 4개, 위험 점수 실증, Linux 에이전트 설치 스크립트의 비밀번호 인자, 방화벽 꺼진 Windows의 차단 오판 |
+| 09 | Detection Engineering | 예정 — PLANNED 4개, 위험 점수 실증, ~~Linux 에이전트 설치 스크립트의 비밀번호 인자~~(12-24 고침), 방화벽 꺼진 Windows의 차단 오판 |
 | 10 | AI Agent Boarding (+10-A AI 보안 회귀) | 예정 — 실제 Anthropic·OpenAI 호환 Provider |
 | 11 | Soak & Scale | 예정(일부 확인) — 8시간 연속, 보존 실삭제, 한 VM 안의 에이전트 10대는 12-24에 격리 환경에서 확인. 남음: 4 GiB 부하 한계 재측정, 재부팅 뒤 복원, 백업·복원, 설치본 |
 | 12 | Red Team / Blue Team 통합 실증 | 예정 |
 | 13 | Final Security & Regression → v2.0 | 예정 |
+
+## 증거 보강 결함과 두 번째 보안 점검 (2026-12-24~25, v1.2.0)
+
+사용자 지시: 기본 플레이북의 증거 보강이 계정 이름만으로 다른 노드의 로그를 묶는 결함부터 고치고(노드와 시간까지 맞는 것만, 여러 노드에 걸친 진짜 공격은 놓치지 않게), 이어서 전체 보안 점검. 학생이 읽을 기록과 로드맵을 함께 넣고 PR 하나로 올린다. 12-25에는 그 PR을 격리된 시험 환경의 실제 Wazuh로 확인하고, 찾은 것을 고친 뒤 v1.2.0으로 낸다.
+
+- 기록 `docs/SECURITY_LESSONS.md`, 결정 `docs/DECISIONS.md` 31번, 검사 `VERIFICATION.md` 맨 위, 직접 확인할 것과 그 결과 `docs/TO_VERIFY.md`, 바뀌는 동작 `CHANGELOG.md`.
+- 12-24에는 만들어 낸 로그와 가짜 Wazuh 응답으로만 시험했다. 12-25에 실제 Wazuh Manager와 에이전트 6대로 확인했고, 거기서 같은 로그가 증거에 두 번 붙던 것과 붙인 이유가 화면에서 잘리던 것을 찾아 고쳤다.
+- 설치본(`/opt`, systemd), 새 에이전트 설치 스크립트, 실제 AI Provider는 확인하지 않았다.
+- 로드맵 진행도는 7/13 그대로다.
 
 ## 개요 화면 집계와 내구 확인 (2026-12-23~24, v1.1.2)
 

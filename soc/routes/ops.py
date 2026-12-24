@@ -95,7 +95,7 @@ def api_live(ctx: Ctx = Depends(need())):
         after = int(q.get("after") or 0)
         if after == 0:  # 첫 조회는 최근 50건만
             after = max(0, store.max_id(ctx.db) - 50)
-        rows, skipped = store.live(ctx.db, after, q)
+        rows, skipped = store.live(ctx.db, after, {**q, **({} if ctx.can("triage") else {"masked_only": "1"})})
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     st = store.ingest_status(ctx.db)
@@ -104,10 +104,10 @@ def api_live(ctx: Ctx = Depends(need())):
     return {"last": rows[-1]["id"] if rows else after, "skipped": skipped, "lag_bytes": lagb,
             "lag_s": round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
             "rows": [dict(uid=r["uid"], ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
-                          rule_desc=r["rule_desc"], agent_name=r["agent_name"], message=mask(r["message"] or "")[0][:300],
+                          rule_desc=mask(r["rule_desc"] or "")[0], agent_name=r["agent_name"], message=mask(r["message"] or "")[0][:300],
                           sev=sev_of_level(r["rule_level"]),
                           # 규칙이 붙은 행은 사람 말 한 줄(영어 화면은 Wazuh 규칙 설명)
-                          say=(ctx._(r["rule_desc"] or "") if ctx.lang == "en" else mask(humanize.say(r))[0]) if r["rule_id"] and r["rule_level"] else "")
+                          say=mask(ctx._(r["rule_desc"] or "") if ctx.lang == "en" else humanize.say(r))[0] if r["rule_id"] and r["rule_level"] else "")
                      for r in rows]}
 
 

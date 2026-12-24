@@ -1,7 +1,10 @@
 # gitleaks가 잡지만 비밀이 아닌 것. 검사: gitleaks git --redact .
 # - scripts/verify_install.sh: Wazuh 기본 계정(wazuh/wazuh)이 거부되는지 확인하는 줄(공개된 기본값)
 # - tests/test_security.py: 마스킹 테스트용 가짜 토큰
+# - tests/test_hardening.py: 마스킹 테스트용 가짜 비밀번호(hunter2x)
 0df4f67b14b174f68328c54c7ad0c62d997d6b9e:tests/test_security.py:generic-api-key:13
 3d214c2994a2584881ecdd4d4e1dcdabb84945f4:scripts/verify_install.sh:curl-auth-user:17
 scripts/verify_install.sh:curl-auth-user:17
 tests/test_security.py:generic-api-key:13
+0616463743209ecab329089b610edcb579d3afd6:tests/test_hardening.py:curl-auth-user:226
+0616463743209ecab329089b610edcb579d3afd6:tests/test_hardening.py:curl-auth-user:227

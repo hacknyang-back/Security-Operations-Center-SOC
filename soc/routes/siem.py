@@ -14,7 +14,16 @@ FILTER_KEYS = ("q", "kind", "range", "from", "to", "agent", "agent_name", "rule"
 
 def filters(ctx):
     q = ctx.request.query_params
-    return {k: q[k].strip() for k in FILTER_KEYS if q.get(k, "").strip()}
+    f = {k: q[k].strip() for k in FILTER_KEYS if q.get(k, "").strip()}
+    return f if ctx.can("triage") else {**f, "masked_only": "1"}
+
+
+def masked_columns(d):
+    """로그의 값이 들어가는 칸을 가린다. 본문만 가리면 같은 값이 계정·규칙 설명 칸으로 새어 나간다."""
+    for k in ("message", "rule_desc", "src_ip", "dst_ip", "user", "location", "program", "orig_ts"):
+        if isinstance(d.get(k), str):
+            d[k] = mask(d[k])[0]
+    return d
 
 
 @router.get("/explorer")
@@ -46,7 +55,7 @@ def api_search(ctx: Ctx = Depends(need())):
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {"took_ms": round((time.perf_counter() - t0) * 1000, 1), "next": nxt,
-            "rows": [dict(r, message=mask(r["message"] or "")[0]) for r in rows]}  # 원본은 /api/events/{uid}?original=1
+            "rows": [masked_columns(dict(r)) for r in rows]}  # 원본은 /api/events/{uid}?original=1
 
 
 @router.get("/api/events/{uid}")
@@ -58,15 +67,17 @@ def api_event(uid: str, ctx: Ctx = Depends(need())):
     original = ctx.request.query_params.get("original") == "1"
     if original:
         if not ctx.can("triage"):
+            ctx.denied(uid, {"need": "triage", "what": "original"})
             raise HTTPException(403, "원본 보기는 분석가 이상만 가능합니다")
         ctx.audit("event.view_original", uid)
         d["masked"] = 0
     else:
-        d["raw"], n1 = mask_obj(json.loads(d["raw"]))
+        d["raw"], n1 = mask_obj(loads(d["raw"]))
         d["message"], n2 = mask(d["message"])
+        masked_columns(d)
         d["masked"] = n1 + n2
     if isinstance(d["raw"], str):
-        d["raw"] = json.loads(d["raw"])
+        d["raw"] = loads(d["raw"])
     d["mitre"] = json.loads(d["mitre"]) if d["mitre"] else None
     d["say"] = "" if ctx.lang == "en" else mask(humanize.say(r))[0]
     if r["kind"] == "alert":
@@ -81,6 +92,7 @@ from fastapi.responses import RedirectResponse  # noqa: E402
 from .. import correlate, humanize, incidents  # noqa: E402
 from ..db import now_ms  # noqa: E402
 from ..masking import mask, mask_obj  # noqa: E402
+from ..normalize import loads  # noqa: E402
 from ..wazuh import WazuhError  # noqa: E402
 from ..webcore import cfg, state  # noqa: E402
 
@@ -187,7 +199,8 @@ def hunting_save(ctx: Ctx = Depends(need("triage"))):
 
 @router.post("/hunting/{sid}/delete")
 def hunting_delete(sid: int, ctx: Ctx = Depends(need("triage"))):
-    ctx.db.execute("DELETE FROM saved_searches WHERE id=? AND (owner=? OR ?)", (sid, ctx.name, ctx.can("admin")))
+    if not ctx.db.execute("DELETE FROM saved_searches WHERE id=? AND (owner=? OR ?)", (sid, ctx.name, ctx.can("admin"))).rowcount:
+        raise HTTPException(404, "검색이 없거나, 만든 사람이나 관리자가 아니라 지울 수 없습니다")   # 지우지 않은 것을 지웠다고 기록하지 않는다
     ctx.audit("hunt.delete", sid)
     return go("/hunting")
 
@@ -243,12 +256,15 @@ def suppression_create(ctx: Ctx = Depends(need("triage"))):
 def suppression_op(sid: int, op: str, ctx: Ctx = Depends(need("triage"))):
     if op == "approve":
         if not (ctx.can("approve") or ctx.can("admin")):
+            ctx.denied(f"suppression:{sid}", {"need": "approve"})
             raise HTTPException(403, "승인 권한(responder)이 필요합니다")
-        ctx.db.execute("UPDATE suppressions SET approved_by=? WHERE id=? AND approved_by IS NULL", (ctx.name, sid))
+        cur = ctx.db.execute("UPDATE suppressions SET approved_by=? WHERE id=? AND approved_by IS NULL", (ctx.name, sid))
     elif op == "disable":
-        ctx.db.execute("UPDATE suppressions SET enabled=0 WHERE id=?", (sid,))
+        cur = ctx.db.execute("UPDATE suppressions SET enabled=0 WHERE id=? AND enabled=1", (sid,))
     else:
         raise HTTPException(404, "unknown operation")
+    if not cur.rowcount:
+        raise HTTPException(409, "규칙이 없거나 다른 사람이 먼저 처리했습니다")
     ctx.audit(f"suppression.{op}", sid)
     return go("/suppressions")
 

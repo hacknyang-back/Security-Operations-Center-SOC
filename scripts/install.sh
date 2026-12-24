@@ -14,21 +14,23 @@ while [ $# -gt 0 ]; do case "$1" in --bind) BIND="$2"; shift 2;; --no-start) STA
 [ -n "$BIND" ] || BIND=127.0.0.1
 
 echo "== 1/7 패키지"
-command -v setfacl >/dev/null && python3 -c 'import venv, ensurepip' 2>/dev/null || {
+command -v setfacl >/dev/null && python3 -I -c 'import venv, ensurepip' 2>/dev/null || {
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq acl python3-venv openssl >/dev/null; }
 
 echo "== 2/7 계정·디렉터리"
 getent passwd hnsoc >/dev/null || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin hnsoc
 install -d -o root -g root -m 0755 "$APP"
 install -d -o root -g hnsoc -m 0750 "$ETC"
-install -d -o hnsoc -g hnsoc -m 0750 "$DATA" "$DATA/backups" "$DATA/playbooks" "$DATA/measure"
+install -d -o hnsoc -g hnsoc -m 0750 "$DATA"
+# 안쪽 폴더는 서비스 계정이 만든다: 다시 설치할 때 root로 만들면 그 자리에 심어 둔 링크를 따라가 다른 폴더의 주인을 바꾼다
+for d in backups playbooks measure; do (cd / && sudo -u hnsoc mkdir -p -m 0750 "$DATA/$d"); done
 
 echo "== 3/7 코드 배치 ($SRC → $APP)"
 if [ "$SRC" != "$APP" ]; then
   tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=var --exclude=evidence --exclude=__pycache__ --exclude=.pytest_cache --exclude=node_modules -cf - . | tar -C "$APP" -xf -
 fi
 chown -R root:root "$APP"; chmod -R go-w "$APP"
-[ -x "$APP/.venv/bin/python" ] || python3 -m venv "$APP/.venv"
+[ -x "$APP/.venv/bin/python" ] || python3 -I -m venv "$APP/.venv"
 "$APP/.venv/bin/pip" install -q --disable-pip-version-check --require-hashes -r "$APP/requirements.txt"   # 고정된 버전·해시만
 # 무결성 목록: 지금 배치한 파일의 sha256. 서비스 계정은 이 파일을 고칠 수 없다(root 소유). 확인: sudo soc-ctl verify
 (cd "$APP" && find . -path ./.venv -prune -o -name __pycache__ -prune -o \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$ETC/MANIFEST.sha256"

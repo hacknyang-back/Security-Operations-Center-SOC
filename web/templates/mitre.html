@@ -6,6 +6,6 @@
 <form class="filters" method="get"><label>{{ _('기간') }} <select name="days">{% for d in [1, 7, 30] %}<option value="{{ d }}" {{ 'selected' if d == days }}>{{ d }}{{ _('일') }}</option>{% endfor %}</select></label><button>{{ _('적용') }}</button></form>
 {% if tactics and not owner %}<p class="hint">{{ _('Manager의 ATT&CK 자료를 읽지 못해, 전술이 여러 개인 경보의 기법은 경보에 적힌 전술 모두에 표시합니다.') }}</p>{% endif %}
 {% if tactics %}<div class="matrix">{% for tac, techs in tactics.items()|sort %}<section><h3>{{ tac }}</h3>
-{% for tid, t in techs.items()|sort(attribute='1.n', reverse=True) %}<div class="tech"><b>{{ tid }}</b> {{ t.name }}<br><span class="hint">{{ _('경보') }} {{ t.n }} · {{ t.last|ago }}</span><br>{% for rid, d in t.rules.items() %}<a href="/explorer?kind=alert&rule={{ rid }}&range={{ '24h' if days == 1 else '7d' if days == 7 else '30d' }}" title="{{ _(d) }}">{{ rid }}</a> {% endfor %}</div>{% endfor %}</section>{% endfor %}</div>
+{% for tid, t in techs.items()|sort(attribute='1.n', reverse=True) %}<div class="tech"><b>{{ tid }}</b> {{ t.name }}<br><span class="hint">{{ _('경보') }} {{ t.n }} · {{ t.last|ago }}</span><br>{% for rid, d in t.rules.items() %}<a href="/explorer?kind=alert&rule={{ rid|urlencode }}&range={{ '24h' if days == 1 else '7d' if days == 7 else '30d' }}" title="{{ _(d)|masked }}">{{ rid }}</a> {% endfor %}</div>{% endfor %}</section>{% endfor %}</div>
 {% else %}<div class="empty"><h3>{{ _('이 기간에 MITRE 매핑이 있는 경보가 없습니다') }}</h3><p>{{ _('Wazuh 규칙 중 mitre 필드가 있는 규칙이 탐지되면 여기에 나타납니다(예: sshd 무차별 대입 → T1110).') }}</p></div>{% endif %}
 {% endblock %}

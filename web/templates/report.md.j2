@@ -1,38 +1,38 @@
-# HackNyang SOC Sentinel 사건 보고서 #{{ inc.id }} — {{ inc.title }}
+# HackNyang SOC Sentinel 사건 보고서 #{{ inc.id }} — {{ inc.title|md }}
 
 - 생성 시각: {{ generated|ts }} ({{ tzname }}) / HackNyang SOC Sentinel (센티넬)
 - 상태: {{ inc.status }}{% if inc.classification %} ({{ inc.classification }}){% endif %} / 심각도: {{ inc.severity }} / 위험 점수: {{ inc.risk_score }}
-- 담당자: {{ inc.assignee or '-' }} / 출처: {{ inc.corr_rule or inc.source }}{% if inc.is_test %} / **테스트·훈련 사건 (실제 침해사고 아님)**{% endif %}
+- 담당자: {{ (inc.assignee or '-')|md }} / 출처: {{ inc.corr_rule or inc.source }}{% if inc.is_test %} / **테스트·훈련 사건 (실제 침해사고 아님)**{% endif %}
 - 관측 구간: {{ inc.first_event_ts|ts }} ~ {{ inc.last_event_ts|ts }}
 - 사건 생성: {{ inc.created|ts }} / 확인: {{ inc.acked_at|ts }} / 종료: {{ inc.closed_at|ts }}
-{% if inc.close_reason %}- 종료 사유: {{ inc.close_reason }}
+{% if inc.close_reason %}- 종료 사유: {{ inc.close_reason|md }}
 {% endif %}
 > 이 보고서의 로그 내용은 마스킹 사본입니다. 원본 스냅샷은 SOC의 증거 저장소에 SHA-256과 함께 보존됩니다.
 
 ## 위험 점수 근거
-{% for name, pts, why in risk %}- {{ name }}: +{{ pts }} — {{ why }}
+{% for name, pts, why in risk %}- {{ name }}: +{{ pts }} — {{ why|md }}
 {% else %}- (없음)
 {% endfor %}
 ## 엔터티 (동시 발생, 인과 아님)
-{% for t, v, n in ents %}- {{ t }}: {{ v }} ({{ n }}건)
+{% for t, v, n in ents %}- {{ t }}: {{ v|md }} ({{ n }}건)
 {% endfor %}
 ## 타임라인
-{% for t in timeline %}- {{ t.ts|ts }} [{{ '관측' if t.type == 'observed' else '의견' if t.type == 'analysis' else '대응' if t.type == 'response' else '기록' }}] {{ t.actor }}: {{ t.body }}{% if t.evidence_id %} (E{{ t.evidence_id }}){% endif %}
+{% for t in timeline %}- {{ t.ts|ts }} [{{ '관측' if t.type == 'observed' else '의견' if t.type == 'analysis' else '대응' if t.type == 'response' else '기록' }}] {{ t.actor|md }}: {{ t.body|md }}{% if t.evidence_id %} (E{{ t.evidence_id }}){% endif %}
 {% endfor %}
 ## 증거 ({{ ev|length }}건)
 | ID | 시각 | 유형 | 요약 | SHA-256 | 무결성 |
 |---|---|---|---|---|---|
-{% for e in ev %}| E{{ e.id }} | {{ e.event_ts|ts }} | {{ e.kind }} | {{ e.masked_summary|replace('|', '\\|') }} | `{{ e.sha256[:16] }}…` | {{ '확인' if e.ok else '불일치' }} |
+{% for e in ev %}| E{{ e.id }} | {{ e.event_ts|ts }} | {{ e.kind }} | {{ e.masked_summary|md }} | `{{ e.sha256[:16] }}…` | {{ '확인' if e.ok else '불일치' }} |
 {% endfor %}
 {% if iocs %}## IOC
-{% for i in iocs %}- {{ i.type }}: `{{ i.value }}` {{ i.note or '' }}
+{% for i in iocs %}- {{ i.type }}: {{ i.value|md }} {{ (i.note or '')|md }}
 {% endfor %}{% endif %}
-{% if analysis %}## AI 분석 의견 (#{{ analysis.id }}, {{ analysis.model }}, 사람의 검토 필요)
-- 판단: {{ analysis.res.verdict }} (신뢰도 {{ '%.2f'|format(analysis.res.confidence) }}), 근거: {{ analysis.res.evidence_ids|join(', ') }}{% if analysis.bad %} / **근거 불일치: {{ analysis.bad|join(', ') }}**{% endif %}
-- 요약: {{ analysis.res.summary }}
-{% for f in analysis.res.findings %}- {{ f.statement }} [{{ f.evidence_ids|join(', ') }}]
+{% if analysis %}## AI 분석 의견 (#{{ analysis.id }}, {{ analysis.model|md }}, 사람의 검토 필요)
+- 판단: {{ analysis.res.verdict }} (신뢰도 {{ '%.2f'|format(analysis.res.confidence) }}), 근거: {{ analysis.res.evidence_ids|join(', ')|md }}{% if analysis.bad %} / **근거 불일치: {{ analysis.bad|join(', ')|md }}**{% endif %}
+- 요약: {{ analysis.res.summary|md }}
+{% for f in analysis.res.findings %}- {{ f.statement|md }} [{{ f.evidence_ids|join(', ')|md }}]
 {% endfor %}{% endif %}
 ## 대응 실행
-{% for r in runs %}- #{{ r.id }} {{ r.playbook }} 대상 {{ r.target }} → **{{ r.status }}** (요청 {{ r.requested_by }}, 승인 {{ r.approved_by or '-' }}, {{ r.started|ts }} ~ {{ r.finished|ts }}){% if r.error %} — {{ r.error }}{% endif %}
+{% for r in runs %}- #{{ r.id }} {{ r.playbook }} 대상 {{ r.target|md }} → **{{ r.status }}** (요청 {{ r.requested_by }}, 승인 {{ r.approved_by or '-' }}, {{ r.started|ts }} ~ {{ r.finished|ts }}){% if r.error %} — {{ r.error|md }}{% endif %}
 {% else %}- (없음)
 {% endfor %}
