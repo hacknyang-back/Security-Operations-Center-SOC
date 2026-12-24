@@ -236,6 +236,26 @@ def test_incident_without_evidence_and_twins(lab):
     assert enrich(iid)[0]["added"] == 0
 
 
+def test_archive_copy_with_another_wazuh_id_is_still_a_copy(lab):
+    """실제 Wazuh는 같은 로그의 id를 alerts.json과 archives.json에 다르게 적을 때가 많다(실측 59,982건 가운데 61%).
+    id로 짝을 찾으면 같은 로그인이 증거에 두 번 붙고, 붙일 수 있는 수(limit)도 두 배로 쓴다."""
+    c, log, enrich, attached = lab
+    uids = brute(log, "001", 10)
+    iid = incident(c)
+    login = log("001", 11, OK, ip=S, rule="5715", level=3)
+    w = db.init_events(c.execute("PRAGMA database_list").fetchall()[1][2])
+    for n, uid in enumerate([*uids, login]):
+        j = json.loads(c.execute("SELECT raw FROM ev.events WHERE uid=?", (uid,)).fetchone()[0])
+        j["id"] = "1798124874.33944"                                                        # archives에서는 여러 줄이 같은 id를 갖기도 한다
+        w.execute(INSERT_SQL, normalize(json.dumps(j), "event", 2, n, db.now_ms()))
+        if uid == login:                                                                    # 같은 때의 다른 로그는 사본이 아니다
+            w.execute(INSERT_SQL, normalize(json.dumps({**j, "full_log": "another line"}), "event", 3, n, db.now_ms()))
+    enrich(iid)
+    got = attached(iid)
+    assert login in got
+    assert [r[0] for r in c.execute("SELECT message FROM ev.events WHERE kind='event' AND uid IN (SELECT event_uid FROM evidence WHERE incident_id=?)", (iid,))] == ["another line"]
+
+
 def test_host_option_means_the_node_not_the_name(lab):
     c, log, enrich, attached = lab
     brute(log, "001", 10)

@@ -607,6 +607,16 @@ def test_entity_map_keeps_the_shared_ones_and_says_what_it_left_out(site):
     c.execute(f"UPDATE incidents SET status='closed', closed_at=1 WHERE id IN ({ids[0]},{ids[1]})")
 
 
+def test_the_reason_an_evidence_was_attached_is_shown_in_full(site):
+    """증거를 왜 붙였는지는 한 줄로 잘리는 칸(.msg code)이 아니라 줄이 바뀌는 칸에 적는다. 실제 화면에서 '±30분 · …'까지만 보였다."""
+    import re
+    c = site["db"]
+    iid = c.execute("SELECT id FROM incidents WHERE corr_rule='auth_bruteforce'").fetchone()[0]
+    page = site["admin"].get(f"/incidents/{iid}?tab=evidence").text
+    note = c.execute("SELECT note FROM evidence WHERE incident_id=? AND note!='' ORDER BY id LIMIT 1", (iid,)).fetchone()[0]
+    assert re.search(r'<span class="ident wrap">' + re.escape(note) + "</span>", page)
+
+
 def test_evidence_and_timeline_are_split_into_pages(site, monkeypatch):
     import re
     from soc.routes import invest

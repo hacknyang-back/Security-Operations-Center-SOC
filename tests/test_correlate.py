@@ -176,7 +176,7 @@ def test_enrichment_search_skips_the_archive_copy_of_an_alert(env):
     from soc import store
     c, alert = env
     alert(["sshd"], wid="100.5", sec=1)                         # 경보
-    alert(["sshd"], wid="100.5", sec=1, kind="event")           # 같은 로그의 archives 사본(같은 id·규칙)
+    alert(["sshd"], wid="99.7", sec=1, kind="event")            # 같은 로그의 archives 사본. 실제 Wazuh는 id를 다르게 적기도 한다
     alert(["sshd"], wid="100.5", sec=1, kind="event", rule=None, level=None)  # 같은 초의 다른 로그(규칙 없음)는 남는다
     f = {"from": 0, "to": 2 ** 42, "ip": "203.0.113.7"}
     assert len(store.search(c, f)[0]) == 3

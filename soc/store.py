@@ -115,6 +115,13 @@ def time_window(f, now=None):
     return now - secs * 1000, now
 
 
+# 경보가 된 로그는 archives에도 한 번 더 있다. 그 사본(e)을 뺀다.
+# Wazuh의 id로는 짝을 찾지 못한다: 같은 로그인데 두 파일의 id가 다를 때가 많고, archives에서는 여러 줄이 같은 id를 갖기도 한다(실측 59,982건 가운데 39%만 찾음).
+# 시각(ms)·자산·위치·규칙·원문은 두 파일에 똑같이 적힌다(같은 자료에서 모두 찾음).
+_NOT_TWIN = ("NOT (e.kind='event' AND e.rule_id IS NOT NULL AND EXISTS (SELECT 1 FROM ev.events a WHERE a.agent_id IS e.agent_id AND a.ts=e.ts"
+             " AND a.kind='alert' AND a.rule_id=e.rule_id AND a.location IS e.location AND a.message IS e.message))")
+
+
 def where(f, scan=False, by_level=False):
     """전문 조건의 형태 두 가지(결과는 같고 비용이 다르다. 실측은 DECISIONS 18·22):
     기본 — 일치 집합을 먼저 만들고 그 행들을 읽는다. 드문 단어에 빠르다.
@@ -151,9 +158,7 @@ def where(f, scan=False, by_level=False):
     if not f.get("test"):
         w.append("e.test=0")
     if f.get("no_twins"):
-        # 경보가 된 로그는 archives에도 같은 Wazuh id·규칙으로 한 번 더 있다(실데이터 확인). 그 이벤트 쪽을 뺀다.
-        w.append("NOT (e.kind='event' AND e.rule_id IS NOT NULL AND EXISTS (SELECT 1 FROM ev.events a"
-                 " WHERE a.uid = 'a:' || iif(json_valid(e.raw), json_extract(e.raw, '$.id'), NULL) AND a.rule_id = e.rule_id))")
+        w.append(_NOT_TWIN)
     q = fts_query(f.get("q"))
     if q:
         # scan: 단항 +로 rowid 조회를 막아 인덱스를 훑으며 일치 여부만 본다
@@ -391,9 +396,7 @@ _RELATED = ("SELECT * FROM (SELECT *, row_number() OVER (" + _PART + " ORDER BY 
             " FROM (SELECT uid, id, ts, kind, agent_id, agent_name, location, user, src_ip, dst_ip, rule_id, rule_level, rule_groups,"
             " e.uid IN (SELECT event_uid FROM evidence WHERE incident_id=?) have"
             " FROM ev.events e WHERE ({cond}) AND e.ts BETWEEN ? AND ? AND e.test=0{extra}"
-            # 경보가 된 로그의 archives 사본은 뺀다(where의 no_twins와 같은 조건)
-            " AND NOT (e.kind='event' AND e.rule_id IS NOT NULL AND EXISTS (SELECT 1 FROM ev.events a"
-            " WHERE a.uid = 'a:' || iif(json_valid(e.raw), json_extract(e.raw, '$.id'), NULL) AND a.rule_id = e.rule_id))))"
+            " AND " + _NOT_TWIN + "))"
             " WHERE nth<=? OR old=1 ORDER BY min(nth, old), kind, rule_level DESC, ts DESC LIMIT 5000")
 
 
