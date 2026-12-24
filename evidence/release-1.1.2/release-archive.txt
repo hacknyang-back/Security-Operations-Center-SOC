@@ -1,0 +1,9 @@
+# v1.1.2 릴리스 묶음 확인 — 2026-12-24
+태그: v1.1.2 (annotated, 커밋 49691fe)
+묶음: hacknyang-soc-sentinel-1.1.2.tar.gz (11780621 bytes, 파일 202개, evidence/ 없음)
+7dba0f570439626e7fbc8737e234e72ace717cb13553934cce346b90e7a4e795  hacknyang-soc-sentinel-1.1.2.tar.gz
+태그를 붙이기 전 저장소에서: 자동 시험 289건 통과, gitleaks 유출 0
+묶음을 푼 폴더에서: 자동 시험 289건 통과(세 부분으로 나눠 실행: 49 + 139 + 101)
+묶음의 콘솔을 127.0.0.1에 띄워: 첫 로그인과 비밀번호 변경, 메뉴의 화면 29개가 모두 200, 검증 상태 화면이 "시험한 판 v1.1.0 · 지금 판 v1.1.2"와 다시 하지 않은 항목이 있다는 안내를 보임, 서버 로그의 오류 추적 0 (Wazuh 없이)
+GitHub Release: 공개 주소에서 로그인 없이 내려받아 sha256sum -c 성공, /releases/latest가 v1.1.2를 가리킴
+하지 않은 것: 설치본(/opt, systemd)에 올리는 것(soc-ctl update/verify/rollback, verify_install.sh). 이 VM에 설치본이 없고 root 암호가 필요하다
