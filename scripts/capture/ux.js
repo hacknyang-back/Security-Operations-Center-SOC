@@ -96,8 +96,9 @@ function contrast() {
   const lum = v => { const [r, g, b] = v.slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const low = new Map(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; (n = w.nextNode());) {
-    const e = n.parentElement; if (!n.nodeValue.trim() || !e || e.closest('script,style,template,svg,[hidden],:disabled,.hn-skip,.soon,[aria-hidden=true]')) continue;
+    const e = n.parentElement; if (!n.nodeValue.trim() || !e || e.closest('script,style,template,svg,[hidden],:disabled,.hn-skip,.hn-sr,.soon,[aria-hidden=true]')) continue;
     const r = e.getBoundingClientRect(), st = getComputedStyle(e); if (!r.width || !r.height || st.visibility === 'hidden') continue;
+    let read = false; for (let x = e; x && !read; x = x.parentElement) { const q = x.getBoundingClientRect(); read = q.width <= 1 && q.height <= 1; } if (read) continue;   // 화면 낭독기만 읽는 1px 글자(레일로 접힌 제품 이름)
     const stack = []; let op = 1, image = false;
     for (let x = e; x; x = x.parentElement) { const cs = getComputedStyle(x); op *= +cs.opacity; if (cs.backgroundImage !== 'none') image = true; const b = rgba(cs.backgroundColor); if (b[3]) { stack.push(b); if (b[3] === 1) break; } }
     if (op < .5 || image) continue;

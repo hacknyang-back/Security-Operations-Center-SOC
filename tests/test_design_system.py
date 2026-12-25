@@ -185,3 +185,13 @@ def test_every_static_file_is_in_the_repository():
     if r.returncode:
         pytest.skip("git을 쓸 수 없다")
     assert not [f for f in r.stdout.split("\n") if f and "__pycache__" not in f and "node_modules" not in f]
+
+
+def test_narrow_tables_do_not_stand_words_on_end():
+    """390px에서 표의 제목이 한 글자씩 세로로 서고 점수 "+48"이 "+4"와 "8"로 갈라졌다. 실제 브라우저의 확인은 scripts/capture의 '끊긴 낱말'이 한다."""
+    css = _plain((STATIC / "app.css").read_text(encoding="utf-8"))
+    assert re.search(r"\.grid td:is\(\.keep,\s*\.r\),\s*\.parts td\s*\{overflow-wrap:\s*normal", css)
+    narrow = css[css.index(".gsearch{order:9"):css.index("(scripting:none)")]
+    assert ".hn-main .grid{display:block;overflow-x:auto}" in narrow       # 옆으로 넘길 수 있어야 낱말을 지킬 수 있다
+    assert ".hn-main .grid td{overflow-wrap:break-word" in narrow
+    assert ".hn-frame>.hn-statusbar>*{flex:none}" in narrow

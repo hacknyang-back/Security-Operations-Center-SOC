@@ -55,10 +55,33 @@ function inspect(lang) {
     if (!vis(t)) continue; const p = t.parentElement, o = getComputedStyle(p).overflowX;
     if (o !== 'auto' && o !== 'scroll' && t.getBoundingClientRect().width > p.clientWidth + 2) { out.issues.push('표가 칸보다 넓음: table.' + t.className + ' ' + Math.round(t.getBoundingClientRect().width) + ' > ' + p.clientWidth); break; }
   }
+  // 글자 단위로 끊겨 여러 줄에 선 낱말("+48"이 "+4"와 "8"로, 제목이 한 글자씩 세로로), 서로 겹친 글자
+  const broken = new Set(), box = [], tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let t; (t = tw.nextNode());) {
+    const e = t.parentElement;
+    if (!t.nodeValue.trim() || !e || e.closest('script, style, template, svg, option, textarea, .hn-sr, .hn-skip, [aria-hidden=true]') || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    let read = false; for (let x = e; x && !read; x = x.parentElement) { const q = x.getBoundingClientRect(); read = q.width <= 1 && q.height <= 1; } if (read) continue;   // 화면 낭독기만 읽는 글자
+    const g = document.createRange();
+    if (!e.closest('pre, code, .hash, .kv dd')) for (const m of t.nodeValue.matchAll(/(?:\+(?=\d))?[^\s\-\/·,.:;=_@()\[\]`→×\\+~]{2,20}/g)) {
+      g.setStart(t, m.index); g.setEnd(t, m.index + m[0].length);
+      const n = new Set([...g.getClientRects()].filter(b => b.width > 1).map(b => Math.round(b.top))).size;
+      if (n > 1) broken.add(m[0] + ' ' + n + '줄 <' + e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0] + '>');
+    }
+    g.selectNodeContents(t);
+    for (const b of g.getClientRects()) {   // 한 점이라도 보이면 보이는 글자다. 가운데 점만 보면 서로 겹친 한쪽을 '가려졌다'고 놓친다
+      const y = (b.top + b.bottom) / 2;
+      if (b.width > 2 && b.height > 2 && [.02, .25, .5, .75, .98].some(k => { const h = document.elementFromPoint(b.left + b.width * k, y); return h && (h === e || e.contains(h)); })) box.push([b, e, t.nodeValue.trim().slice(0, 30)]);
+    }
+  }
+  for (const x of [...broken].slice(0, 5)) out.issues.push('끊긴 낱말: ' + x);
+  for (let i = 0; i < box.length; i++) for (let j = i + 1; j < box.length; j++) {
+    const [a, ea, ta] = box[i], [b, eb, tb] = box[j]; if (ea === eb || ea.contains(eb) || eb.contains(ea)) continue;
+    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 3 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 5) { out.issues.push('겹친 글자: ' + ta + ' ↔ ' + tb); i = box.length; break; }
+  }
   // 이름 없는 입력·버튼(접근성), 깨진 이미지
   // pattern 속성은 브라우저가 v 플래그로 해석한다. 틀리면 검증이 조용히 꺼진다
   for (const i of document.querySelectorAll('input[pattern]')) { try { new RegExp(i.pattern, 'v'); } catch (e) { out.issues.push('잘못된 pattern 속성: ' + (i.name || '') + ' ' + i.pattern); } }
-  for (const b of document.querySelectorAll('button, a.btn')) if (vis(b) && !b.innerText.trim() && !b.getAttribute('aria-label') && !b.title) out.issues.push('이름 없는 버튼: ' + b.outerHTML.slice(0, 80));
+  for (const b of document.querySelectorAll('button, a.btn')) if (vis(b) && !b.textContent.trim() && !b.getAttribute('aria-label') && !b.title) out.issues.push('이름 없는 버튼: ' + b.outerHTML.slice(0, 80));
   for (const i of main.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea'))
     if (vis(i) && !i.getAttribute('aria-label') && !i.placeholder && !i.title && !(i.id && document.querySelector('label[for="' + i.id + '"]')) && !i.closest('label')) out.issues.push('이름 없는 입력: ' + (i.name || i.outerHTML.slice(0, 60)));
   // 글자는 보이는데 정작 누를 칸이 눌려 사라졌거나 줄 전체로 늘어난 입력(일반 입력칸의 폭 규칙이 체크 상자에 걸린 경우)

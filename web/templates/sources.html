@@ -17,7 +17,7 @@
 <table class="grid"><thead><tr><th>{{ _('소스') }}</th><th>{{ _('상태') }}</th><th>{{ _('설명') }}</th></tr></thead>
 <tr><td>Suricata EVE JSON ({{ _('독립 센서') }})</td><td>{{ m.label('NOT CONNECTED') }}</td><td>{{ _('센서가 있는 호스트의 에이전트 localfile(json)로 수집. SOC VM에는 센서를 설치하지 않습니다.') }}</td></tr>
 <tr><td>FAC Aegis</td><td>{{ m.label('NOT CONNECTED') }}</td><td>{{ _('방화벽 로그·Suricata 경보 제공(선택). 연결 정보가 제공되면 Connector로 등록합니다.') }}</td></tr>
-{% for cn in connectors %}<tr><td>{{ cn.name }} <span class="hint">{{ cn.type }}</span></td><td>{{ m.label(cn.status) }}</td><td>{{ cn.detail or '' }}</td></tr>{% endfor %}
+{% for cn in connectors %}<tr><td>{{ cn.name }} <span class="hint">{{ cn.type }}</span></td><td>{{ m.label(cn.status) }}</td><td>{{ _(cn.detail or '') }}</td></tr>{% endfor %}
 <tr><td>{{ _('HackNyang 제품 감사 이벤트 (JSONL)') }}</td><td>{{ m.label('PLANNED') }}</td><td>{{ _('계약 문서: docs/CONNECTOR_CONTRACT.md') }}</td></tr></table>
 <p><a href="/integrations">{{ _('제품 연동 관리') }}</a></p>
 {% endblock %}

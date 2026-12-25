@@ -947,6 +947,19 @@ def test_connector_test_connects_to_the_address_it_checked(site, monkeypatch):
     a.post(f"/integrations/connectors/{cid}/delete", data={"_csrf": a.csrf})
 
 
+def test_connector_result_is_translated(site):
+    """연결 테스트의 결과는 DB에 한국어로 적힌다. 영어 화면에서는 번역해 보여야 한다(실제 https 서버로 시험하다 찾았다)."""
+    a, db = site["admin"], site["db"]
+    db.execute("INSERT INTO connectors(name,type,base_url,status,detail,last_test) VALUES ('tr','y','https://h.example/','PARTIAL','HTTPS 도달 확인 (HTTP 403). 수집·대응 계약은 미검증',1)")
+    a.cookies.set("lang", "en")
+    try:
+        for path in ("/integrations", "/sources"):
+            assert "HTTPS reachable (HTTP 403)" in a.get(path).text, path
+    finally:
+        a.cookies.delete("lang")
+        db.execute("DELETE FROM connectors WHERE name='tr'")
+
+
 def test_connector_certificate_is_checked_against_the_name(site, tmp_path, monkeypatch):
     """주소로 연결해도 인증서는 이름으로 확인하고, 상대에게는 이름을 보낸다."""
     import shutil

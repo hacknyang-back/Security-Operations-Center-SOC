@@ -131,7 +131,7 @@ table.grid{width:100%;border-collapse:separate;border-spacing:0;background:var(-
 .tfind{display:flex;align-items:center;gap:8px;margin:0 0 8px}.tfind .tfilter{width:240px;max-width:100%}
 .grid .msg{max-width:0;width:50%}.grid .msg code{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--hn-text-2)}
 .grid td.r,.grid th.r{text-align:right}
-.grid td.keep{overflow-wrap:normal}  /* 짧은 이름 열(계정, 단계, 동작)은 좁아져도 글자 단위로 끊지 않는다 */.grid td code{word-break:break-all}.grid td.req{min-width:180px}
+.grid td:is(.keep,.r),.parts td{overflow-wrap:normal}  /* 짧은 이름 열(계정, 단계, 동작)과 숫자 열은 좁아져도 글자 단위로 끊지 않는다 */.grid td code{word-break:break-all}.grid td.req{min-width:180px}.grid td.tgt{min-width:7em}
 .grid input[type=checkbox]{vertical-align:-2px}
 /* 패널 안의 표: 패널 테두리를 그대로 쓰고 머리 띠를 겹치지 않는다 */
 .panel>table.grid{width:calc(100% + 32px);margin:0 -16px;border:0;border-radius:0;box-shadow:none;background:transparent}
@@ -349,10 +349,12 @@ body.login{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-
 @media (max-width:860px){
   .gsearch{order:9;flex-basis:100%;max-width:none;margin-left:0}.hn-shell[data-hn-shell] .hn-nav button.hn-nav-label{min-height:38px}
   .look .hn-pop{top:56px;right:8px}
-  .hn-frame>.hn-statusbar{overflow-x:auto;scrollbar-width:none}
+  .hn-frame>.hn-statusbar{overflow-x:auto;scrollbar-width:none}.hn-frame>.hn-statusbar>*{flex:none}  /* 줄어들면 상태와 판 번호가 겹친다 */
   .grid th{position:static}.split,.cols2,.todo{grid-template-columns:minmax(0,1fr)}
   .hn-main :is(button,.btn){max-width:100%;padding-top:5px;padding-bottom:5px;white-space:normal}.chk{white-space:normal}.stack,.inline,.row{min-width:0;max-width:100%}.inline{flex-wrap:wrap}
   .hn-main .grid{display:block;overflow-x:auto}  /* 열이 많은 표는 화면을 밀지 않고 제 칸 안에서 옆으로 넘긴다 */
+  .hn-main .grid td{overflow-wrap:break-word;max-width:300px}.hn-main .grid .what{min-width:200px}.hn-main .grid .msg{width:240px;min-width:240px;max-width:240px}  /* 옆으로 넘길 수 있으니 낱말을 글자 단위로 끊어 세로로 세우지 않는다 */
+  .todo-steps li{flex-wrap:wrap}.todo-steps li>span{flex-basis:200px}  /* 할 일 문장과 단추가 한 줄에 안 들어가면 단추가 아래로 내려간다 */
 }
 @media (max-width:860px) and (scripting:none){
   .hn-shell[data-hn-shell]{display:block;height:auto}.hn-shell[data-hn-shell] .hn-side{position:static;width:auto;visibility:visible;transform:none;box-shadow:none}

@@ -48,6 +48,7 @@
 "DB 레코드": "DB record",
 "FIM 데이터가 없습니다.": "No FIM data.",
 "HNSOC-HUNT 검색": "Search HNSOC-HUNT",
+"HTTPS 도달 확인 (HTTP {}). 수집·대응 계약은 미검증": "HTTPS reachable (HTTP {0}). The collection and response contracts are not verified",
 "HackNyang SOC 검증 표식 이벤트": "HackNyang SOC verification marker event",
 "HackNyang 사용자 규칙 100000~120000": "HackNyang user rules 100000~120000",
 "HackNyang 제품 감사 이벤트 (JSONL)": "HackNyang product audit events (JSONL)",
