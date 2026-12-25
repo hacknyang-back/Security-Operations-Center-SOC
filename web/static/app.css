@@ -26,7 +26,7 @@ kbd{font-family:var(--hn-font-mono);font-size:var(--hn-fs-2xs);color:var(--hn-te
 
 /* ── 틀: 메뉴, 상단, 상태 줄. 뼈대와 폭·높이는 HSF가 정하고(data-hn-shell), 여기는 이 제품에만 있는 것을 적는다 ── */
 .hn-brand:hover,.hn-nav a:hover,.hn-pills a:hover,.hn-skip:hover{text-decoration:none}
-.hn-shell .hn-wordmark b{flex:none}.hn-wordmark small{flex-basis:100%;margin-top:1px;font-size:var(--hn-fs-xs);font-weight:600;letter-spacing:0;color:var(--hn-text-2)}
+.hn-shell .hn-wordmark b{flex:none}.hn-wordmark small{display:block;flex-basis:100%;margin-top:1px;font-size:var(--hn-fs-xs);font-weight:600;letter-spacing:0;color:var(--hn-text-2)}
 /* 묶음 이름은 접는 버튼이다. 여닫은 상태는 app.js가 기억한다 */
 button.hn-nav-label{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:0;border:0;border-radius:var(--hn-r-btn);background:none;box-shadow:none;text-align:left;cursor:pointer}
 button.hn-nav-label:hover{color:var(--hn-text);background:none}
