@@ -16,7 +16,7 @@ async function crawl() {
   // 상세 화면의 대상은 실제 데이터에서 고른다
   const s0 = await session();
   await s0.page.goto(base + '/');
-  const nav = await s0.page.evaluate(() => [...document.querySelectorAll('nav.side a')].map(a => a.getAttribute('href')));
+  const nav = await s0.page.evaluate(() => [...document.querySelectorAll('nav.side a[data-id][href]')].map(a => a.getAttribute('href')));
   const pick = async (path, sel) => { await s0.page.goto(base + path); return s0.page.evaluate(s => { const a = document.querySelector(s); return a && a.getAttribute('href'); }, sel); };
   // 대응 실행·AI 분석까지 있는 실제 사건을 먼저 고른다(없으면 가장 최근 사건)
   const inc = await pick('/runs', 'main table a[href^="/incidents/"]') || await pick('/incidents?status=all&test=1', 'main table a[href^="/incidents/"]');

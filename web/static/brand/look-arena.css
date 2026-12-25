@@ -1,0 +1,18 @@
+/* 아레나 스킨에서 SOC 화면 부품을 그리는 법(look-ember.css 다음에 읽는다). 각진 모서리와 기울인 굵은 제목은 HSF skins/arena.css의 규칙을 app.css의 부품 이름에 옮긴 것이다.
+   위험도·상태 표시의 막대 수, 색, 글자는 그대로 둔다. 색 값은 쓰지 않는다. */
+:root[data-skin="arena"]{
+  h1,.kpi b,.now h2,.panel>:is(h2,h3):first-child,.panel-head :is(h2,h3){font-style:italic;font-weight:800;letter-spacing:-.02em}
+  h1{font-size:28px}.panel>:is(h2,h3):first-child,.panel-head :is(h2,h3){font-size:17px}
+  h1 small,.panel-head .hint{font-style:normal}
+  .panel,.filters,.facets,.acc,.matrix>section,.empty{border-radius:0 var(--hn-cut) 0 var(--hn-cut);corner-shape:bevel}
+  .panel:not(.opinion,.approve),.filters,.facets,.acc,table.grid{border-color:transparent}
+  .kpi{padding-left:20px;border-color:transparent;border-radius:0 var(--hn-cut) 0 0;corner-shape:bevel}
+  .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--hn-line-strong)}
+  a.kpi:hover::before{background:var(--hn-brand)}.kpi.bad::before{background:var(--hn-err-dot)}.kpi.warn::before{background:var(--hn-warn-dot)}
+  .hn-main :is(button,.btn):not(.cite,.hn-look),.gsearch,.hn-main :is(input:not([type=checkbox],[type=radio],[type=file]),select){border-radius:0 calc(var(--hn-cut) * .6) 0 calc(var(--hn-cut) * .6);corner-shape:bevel}
+  .tabs{gap:0}.tabs a{padding:0 22px;border-radius:0;font-weight:640;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%)}.tabs a[aria-current]:focus-visible{outline-color:var(--hn-on-ink);outline-offset:-4px}
+  .todo a{border-radius:0}.bar,.meter,.scale svg{border-radius:0}
+  .look .hn-look,.look .hn-seg button{border-radius:0}.look .hn-seg button[aria-pressed=true]{background:var(--hn-ink);color:var(--hn-on-ink)}
+}
+@media (min-width:861px){:root[data-skin="arena"] .hn-avatar{text-decoration:none}}
+@media (forced-colors:active){:root[data-skin="arena"] :is(.kpi,.panel){border:1px solid CanvasText}}

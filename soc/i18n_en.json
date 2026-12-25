@@ -370,8 +370,6 @@
 "등록된 Action만": "Registered Actions only",
 "등록된 IOC가 없습니다.": "No IOCs registered.",
 "디스크 사용 (여유": "Disk usage (free",
-"디자인: Classic으로 바꾸기": "Design: switch to Classic",
-"디자인: Ember로 바꾸기": "Design: switch to Ember",
 "디코더": "Decoder",
 "디코더 / 프로그램": "Decoder / program",
 "디코더 → 규칙 → 경보": "Decoder → rule → alert",
@@ -1208,5 +1206,15 @@
 "base_url에 아이디, 비밀번호, 물음표(?) 뒤의 값을 넣을 수 없습니다. 화면과 감사 기록에 그대로 남습니다. 키는 secrets.env에 두세요.": "base_url cannot contain a user name, a password, or anything after a question mark; it would show on screen and in the audit log. Keep keys in secrets.env.",
 "URL에 아이디, 비밀번호, 물음표(?) 뒤의 값을 넣을 수 없습니다. 모든 사용자의 화면과 감사 기록에 그대로 남습니다": "The URL cannot contain a user name, a password, or anything after a question mark; it would show on every user's screen and in the audit log",
 "URL 형식이 올바르지 않습니다": "The URL is not valid",
-"{}는 범위(%)가 붙은 표기입니다. 주소만 적어 주세요.": "{0} has a scope (%) suffix. Enter the address only."
+"{}는 범위(%)가 붙은 표기입니다. 주소만 적어 주세요.": "{0} has a scope (%) suffix. Enter the address only.",
+"화면 모드": "Appearance",
+"밝기": "Brightness",
+"클래식": "Classic",
+"아레나": "Arena",
+"한 화면": "One screen",
+"이름이 보이는 메뉴로 작업하기": "Labelled menu for working",
+"아이콘 레일로 넓게 보기": "Icon rail, more room for tables",
+"게임 화면처럼 전황으로 보기": "The state as a match in play",
+"스크롤을 줄여 한꺼번에 보기": "Everything at once, little scrolling",
+"메뉴 접기·펼치기": "Fold or unfold the menu"
 }

@@ -1,6 +1,6 @@
 // 조작감·디자인 점검.  scripts/capture/run.sh ux.js <출력 폴더> [keys] [design]   (인자를 빼면 둘 다)
 //   keys:   키보드 초점, 늦게 온 응답, 실시간 화면의 조건 변경, 끝난 세션, 좁은 화면 메뉴
-//   design: Ember 디자인으로 모든 메뉴를 라이트/다크 × 한국어/영어 × 1366/390 폭으로 열어 넘침·미번역·대비를 본다
+//   design: 디자인 네 개로 모든 메뉴를 라이트/다크 × 한국어/영어 × 1366/390 폭으로 열어 넘침·미번역·대비를 본다
 // 읽기만 한다(GET, 서랍 열기, 필터). 저장된 데이터를 바꾸지 않는다.
 const fs = require('fs');
 const { session, inspect, base } = require('./lib');
@@ -77,11 +77,13 @@ async function keys() {
   await s.browser.close();
   // 7. 좁은 화면: 메뉴가 접혀 있고 버튼으로 연다
   const m = await session({ width: 390, height: 780 }); await m.page.goto(base + '/alerts');
-  const navShown = () => m.page.evaluate(() => document.querySelector('#nav').getBoundingClientRect().height > 0);
+  const navShown = () => m.page.evaluate(() => getComputedStyle(document.querySelector('.hn-side')).visibility === 'visible');
   ok('390 폭: 메뉴가 접힌 채로 시작한다', !(await navShown()));
   const top = await m.page.evaluate(() => Math.round(document.querySelector('main h1').getBoundingClientRect().top));
   ok(`390 폭: 제목이 첫 화면 안에 있다(${top}px)`, top < 780);
-  await m.page.click('.nav-toggle'); ok('390 폭: 메뉴 버튼으로 연다', await navShown());
+  await m.page.click('.hn-menu-btn'); await m.page.waitForTimeout(400); ok('390 폭: 메뉴 버튼으로 연다', await navShown());
+  await m.page.keyboard.press('Escape'); await m.page.waitForTimeout(400); ok('390 폭: Esc로 닫는다', !(await navShown()));
+  await m.page.click('.hn-menu-btn'); await m.page.waitForTimeout(400);
   await m.page.screenshot({ path: out + '/narrow-menu.png' });
   await m.browser.close();
 }
@@ -94,7 +96,7 @@ function contrast() {
   const lum = v => { const [r, g, b] = v.slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const low = new Map(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; (n = w.nextNode());) {
-    const e = n.parentElement; if (!n.nodeValue.trim() || !e || e.closest('script,style,template,svg,[hidden],:disabled,.skip')) continue;
+    const e = n.parentElement; if (!n.nodeValue.trim() || !e || e.closest('script,style,template,svg,[hidden],:disabled,.hn-skip,.soon,[aria-hidden=true]')) continue;
     const r = e.getBoundingClientRect(), st = getComputedStyle(e); if (!r.width || !r.height || st.visibility === 'hidden') continue;
     const stack = []; let op = 1, image = false;
     for (let x = e; x; x = x.parentElement) { const cs = getComputedStyle(x); op *= +cs.opacity; if (cs.backgroundImage !== 'none') image = true; const b = rgba(cs.backgroundColor); if (b[3]) { stack.push(b); if (b[3] === 1) break; } }
@@ -107,14 +109,16 @@ function contrast() {
   return [...low];
 }
 
+const LOOKS = ['classic', 'ember', 'arena', 'dense'];
 async function design() {
   const pages0 = ['/account/password', '/alerts?status=all&range=7d&view=list', '/explorer?range=7d'];
-  const profiles = []; for (const width of [1366, 390]) for (const theme of ['light', 'dark']) profiles.push({ width, theme, lang: theme === 'light' ? 'ko' : 'en' });
-  await Promise.all(profiles.map(async pr => {
-    const name = `ember-${pr.width}-${pr.theme}-${pr.lang}`, s = await session({ ...pr, height: 768 }), p = s.page;
-    await s.ctx.addCookies([{ name: 'design', value: 'ember', url: base }]);
+  const profiles = []; for (const look of LOOKS) for (const width of [1366, 390]) for (const theme of ['light', 'dark']) profiles.push({ look, width, theme, lang: theme === 'light' ? 'ko' : 'en' });
+  // 디자인 하나씩, 그 안의 네 가지(폭 × 밝기)는 함께 돈다
+  for (const look of LOOKS) await Promise.all(profiles.filter(x => x.look === look).map(async pr => {
+    const name = `${look}-${pr.width}-${pr.theme}-${pr.lang}`, s = await session({ ...pr, height: 768 }), p = s.page;
+    await s.ctx.addCookies([{ name: 'design', value: look, url: base }]);
     await p.goto(base + '/');
-    const nav = await p.evaluate(() => [...document.querySelectorAll('nav.side a')].map(a => a.getAttribute('href')));
+    const nav = await p.evaluate(() => [...document.querySelectorAll('nav.side a[data-id][href]')].map(a => a.getAttribute('href')));
     const inc = await p.goto(base + '/incidents?status=all&test=1').then(() => p.evaluate(() => { const a = document.querySelector('main table a[href^="/incidents/"]'); return a && a.getAttribute('href'); }));
     s.take(); const bad = [], low = new Map();
     for (const u of [...nav, ...pages0, ...(inc ? [inc] : [])]) {
@@ -131,13 +135,20 @@ async function design() {
     ok(`${name}: ${nav.length + pages0.length + (inc ? 1 : 0)}개 화면에 넘침·오류·미번역 없음`, !bad.length, [...new Set(bad)].slice(0, 6).join(' | '));
     ok(`${name}: 글자 대비 4.5:1(큰 글자 3:1) 이상`, !low.size, [...low].slice(0, 8).map(x => x.join(' ')).join(' | '));
     if (pr.width === 1366) {
-      await p.goto(base + '/'); await p.mouse.move(800, 400); await p.waitForTimeout(400);
-      const w = () => p.evaluate(() => Math.round(document.querySelector('.hn-side').getBoundingClientRect().width));
-      const w0 = await w(); await p.screenshot({ path: `${out}/${name}-overview.png` });
-      await p.focus('.hn-nav a[aria-current=page]'); await p.keyboard.press('Tab'); await p.waitForTimeout(400);
-      const w1 = await w(), rail = await p.evaluate(contrast); await p.screenshot({ path: `${out}/${name}-rail-open.png` });
-      ok(`${name}: 펼친 레일의 글자 대비`, !rail.length, rail.map(x => x.join(' ')).join(' | '));
-      ok(`${name}: 레일이 ${w0}px로 접히고 Tab으로 들어가면 ${w1}px로 펼쳐진다`, w0 < 70 && w1 > 200);
+      await p.goto(base + '/'); await p.mouse.move(800, 400); await p.waitForTimeout(300); await p.screenshot({ path: `${out}/${name}-overview.png` });
+      const box = sel => p.evaluate(q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, sel);
+      if (look === 'ember' || look === 'arena') {
+        await p.hover('[data-g="2"] .hn-rail'); await p.waitForTimeout(400); const fly = await box('[data-g="2"] .hn-nsec-l'), low2 = await p.evaluate(contrast);
+        await p.screenshot({ path: `${out}/${name}-rail-open.png` });
+        ok(`${name}: 레일에 올리면 메뉴가 창 안에 펼쳐진다`, await p.evaluate(() => getComputedStyle(document.querySelector('[data-g="2"] .hn-nsec-l')).visibility === 'visible') && fly[1] >= 0 && fly[3] <= 768, fly.join(','));
+        ok(`${name}: 펼친 메뉴의 글자 대비`, !low2.length, low2.map(x => x.join(' ')).join(' | '));
+        await p.focus('[data-g="3"] .hn-rail'); await p.keyboard.press('ArrowRight'); ok(`${name}: 키보드로 펼침 메뉴에 들어간다`, await p.evaluate(() => !!document.activeElement.closest('[data-g="3"] .hn-nsec-l')));
+      } else {
+        const w0 = (await box('.hn-side'))[2]; await p.click('.hn-menu-btn'); const w1 = (await box('.hn-side'))[2]; await p.reload(); const w2 = (await box('.hn-side'))[2];
+        ok(`${name}: 메뉴를 접으면(${w0} → ${w1}px) 새로 열어도 접혀 있다`, w1 < 90 && w2 === w1); await p.click('.hn-menu-btn');
+      }
+      await p.click('.look summary'); await p.waitForTimeout(200); const pop = await box('.look .hn-pop'), low3 = await p.evaluate(contrast); await p.screenshot({ path: `${out}/${name}-looks.png` });
+      ok(`${name}: 화면 모드 창이 화면 안에 열리고 글자가 읽힌다`, pop[0] >= 0 && pop[2] <= 1366 && pop[3] <= 768 && !low3.length, pop.join(',') + ' ' + low3.map(x => x.join(' ')).join(' | '));
       await p.goto(base + '/alerts?status=all&range=7d&view=list'); await p.mouse.move(800, 400); await p.waitForTimeout(300); await p.screenshot({ path: `${out}/${name}-alerts.png` });
     } else { await p.goto(base + '/'); await p.screenshot({ path: `${out}/${name}-overview.png` }); }
     await s.browser.close();

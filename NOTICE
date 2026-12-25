@@ -59,12 +59,14 @@ Sysmon (선택) — Microsoft Sysinternals Software License Terms
 
   이 저장소에 들어 있고 웹 콘솔이 직접 내려 주는 것입니다(외부 주소에서 받지 않음).
 
-  HackNyang Admin Design System (HADS) 1.0.0 — Apache License 2.0
-    web/static/hn/ (css/, js/, 문서, SHA256SUMS). Copyright 2026 HackNyang
-    출처: github.com/hacknyang-back/linux-administration-center 태그 v1.1.0의
-    packages/hacknyang-design-system 을 고치지 않고 복사했습니다(examples/ 제외).
-    원본과 같은지는 tests/test_design_system.py 가 SHA256SUMS로 확인합니다.
-    라이선스 전문: web/static/hn/LICENSE
+  HackNyang Shared Foundation (HSF) 1.3.0 — Apache License 2.0
+    web/static/hn/ (dist/, 잠금 파일 hn-foundation.lock.json). Copyright 2026 HackNyang
+    출처: github.com/hacknyang-back/Shared-Foundation-HSF 릴리스 v1.3.0 (커밋 750bc0de)의
+    묶음에서 이 콘솔이 쓰는 CSS와 글꼴만 고치지 않고 가져왔습니다(tools/vendor.py --only).
+    원본과 같은지는 tests/test_design_system.py 가 잠금 파일의 해시로 확인합니다.
+    web/static/app.js 의 메뉴 틀 움직임은 HSF src/js/hn-shell.js 의 규칙을 서버가 그린
+    화면에 맞춰 다시 쓴 것입니다.
+    라이선스 전문: web/static/hn/LICENSE, 고지: web/static/hn/NOTICE
 
   Pretendard Variable — SIL Open Font License 1.1
     web/static/hn/fonts/PretendardVariable.woff2  (sha256 9599f12f…d900b4)
@@ -79,7 +81,7 @@ Sysmon (선택) — Microsoft Sysinternals Software License Terms
     (https://github.com/JetBrains/JetBrainsMono)
     라이선스 전문: web/static/hn/fonts/LICENSE.JetBrainsMono.txt
 
-  글꼴 파일은 LAC 저장소 v1.1.0의 lac/static/vendor/fonts/ 에서 고치지 않고 복사했습니다.
+  글꼴 파일은 HSF 1.3.0 릴리스 묶음의 fonts/ 와 같습니다(고치지 않았습니다).
   글꼴 버전은 그 저장소가 실은 것을 따르며, 이 파일에는 확인한 해시만 적습니다.
   글꼴만 따로 팔지 않습니다(OFL 조건).
 
@@ -87,7 +89,7 @@ Sysmon (선택) — Microsoft Sysinternals Software License Terms
     마스코트(분홍 귀의 로봇 고양이)와 모니터 아이콘, 워드마크는 HackNyang의 것입니다.
     web/static/brand/sentinel-*.png, apple-touch-icon.png, web/static/favicon.png 는
     assets/brand/soc-sentinel-card.png 에서 고양이와 모니터 부분을 자르기만 한 것입니다.
-    web/static/icons.svg 의 선 아이콘은 HADS 규격에 맞춰 이 저장소에서 그렸습니다.
+    web/static/icons.svg 의 선 아이콘은 HSF(.hn-i) 규격에 맞춰 이 저장소에서 그렸습니다.
 
 
 5. 상표

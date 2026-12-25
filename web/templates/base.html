@@ -1,17 +1,11 @@
 <!doctype html>
-<html lang="{{ lang }}" data-theme="{{ theme }}"{% if design == 'ember' %} data-design="ember"{% endif %}>
+{# 디자인 네 개(HSF 1.3.0): 틀은 두 가지(classic, ember)이고 dense는 classic 위에, arena는 ember 위에 얹는다. 마크업은 하나고 <html>의 속성과 CSS만 바뀐다 #}
+<html lang="{{ lang }}" data-theme="{{ theme }}" data-design="{{ look.layout }}"{% if look.skin %} data-skin="{{ look.skin }}"{% endif %}>
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{% endblock %} · HackNyang SOC Sentinel</title>
-{# 순서가 중요하다: 글꼴 → 공통 토큰 → 제품 브랜드 → 공통 컴포넌트 → 제품 CSS. hn/ 폴더는 HADS 패키지 원본 그대로다(고치지 않는다) #}
-<link rel="stylesheet" href="/static/hn/css/hn-fonts.css?v={{ asset }}">
-<link rel="stylesheet" href="/static/hn/css/hn-tokens.css?v={{ asset }}">
-<link rel="stylesheet" href="/static/brand/sentinel.css?v={{ asset }}">
-<link rel="stylesheet" href="/static/hn/css/hn-components.css?v={{ asset }}">
-<link rel="stylesheet" href="/static/hn/css/hn-gauge.css?v={{ asset }}">
-<link rel="stylesheet" href="/static/app.css?v={{ asset }}">
-{% if design == 'ember' %}<link rel="stylesheet" href="/static/brand/ember.css?v={{ asset }}">
-{% endif %}<link rel="icon" type="image/png" href="/static/favicon.png?v={{ asset }}"><link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png?v={{ asset }}">
+{% include "_styles.html" %}
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png?v={{ asset }}">
 <meta name="csrf" content="{{ csrf }}">
 </head>
 {% from "_macros.html" import ic with context %}
@@ -19,34 +13,50 @@
   '/correlation': 'link', '/hunting': 'target', '/suppressions': 'belloff', '/mitre': 'matrix', '/sigma': 'code', '/alerts': 'bell', '/incidents': 'flag', '/cve': 'bug',
   '/entities': 'nodes', '/watchlist': 'eye', '/intel': 'globe', '/ai': 'ai', '/ai/provider': 'plug', '/ai/evaluation': 'clipcheck', '/playbooks': 'book', '/runs': 'bolt',
   '/integrations': 'blocks', '/playbook-designer': 'flow', '/learn': 'cap', '/lab': 'flask', '/reports': 'file', '/trust': 'shieldcheck', '/settings': 'sliders', '/audit': 'history'} %}
-{% set here = namespace(group='', label='') %}{% for group, items in nav %}{% for path, label, tag in items if path == active %}{% set here.group = group %}{% set here.label = label %}{% endfor %}{% endfor %}
+{% set group_icon = {'관제': 'grid', '탐지·검색': 'search', '조사': 'flag', 'AI 분석': 'ai', '대응': 'bolt', '학습·시스템': 'cap'} %}
+{% set here = namespace(group='', label='', items=[]) %}{% for group, items in nav %}{% for path, label, tag in items if path == active %}{% set here.group = group %}{% set here.label = label %}{% set here.items = items %}{% endfor %}{% endfor %}
+{# 메뉴 한 줄. 화면이 아직 없는 기능은 주소 없이 '준비 중'으로 보인다 #}
+{% macro navlink(path, label, tag, icon=True) %}{% if path in routes %}<a href="{{ path }}" data-id="{{ path }}"{% if path == active %} aria-current="page"{% endif %}>
+      {%- else %}<a class="soon" data-id="{{ path }}" role="link" aria-disabled="true" title="{{ _('아직 구현되지 않은 기능입니다. 검증 상태 화면에서 범위를 확인할 수 있습니다.') }}">{% endif %}
+      {%- if icon %}{{ ic(nav_icon.get(path, 'list')) }}{% endif %}<span class="lbl">{{ _(label) }}</span>{% if tag and icon %} <span class="lab {{ 'not-connected' if path in routes else 'planned' }}">{{ _(tag) }}</span>{% endif %}</a>{% endmacro %}
 <body class="hn" data-tz="{{ tzname }}">
-<a class="skip" href="#main">{{ _('본문으로 건너뛰기') }}</a>
-<div class="hn-shell">
-<aside class="hn-side">
-  <a class="hn-brand brand" href="/"><img class="hn-mascot" src="/static/brand/sentinel-96.png?v={{ asset }}" alt="" width="36" height="36"><span class="hn-wordmark"><span>HackNyang</span><b>SOC</b><small>Sentinel</small></span></a>
-  <button type="button" class="hn-btn sm nav-toggle" aria-expanded="true" aria-controls="nav">{{ ic('list', 'sm') }}{{ _('메뉴') }}</button>
+<div class="hn-shell hn{% if folded %} folded{% endif %}" data-hn-shell>
+<a class="hn-skip" href="#main">{{ _('본문으로 건너뛰기') }}</a>
+<aside class="hn-side" id="side" aria-label="{{ _('메뉴') }}">
+  <a class="hn-brand brand" href="/" title="HackNyang SOC Sentinel"><img class="hn-mascot" src="/static/brand/sentinel-96.png?v={{ asset }}" alt="" width="36" height="36"><span class="hn-wordmark"><span>HackNyang</span><b>SOC</b><small>Sentinel</small></span></a>
   <nav class="hn-nav side" id="nav" aria-label="{{ _('주 메뉴') }}">
-    {% for group, items in nav %}<details data-g="{{ loop.index }}"{% if loop.first or group == '조사' or items|selectattr(0, 'equalto', active)|list %} open{% endif %}><summary class="hn-nav-label">{{ _(group) }}</summary>
-    <ul>{% for path, label, tag in items %}<li>{% if path in routes %}<a href="{{ path }}"{% if path == active %} aria-current="page"{% endif %}>{{ ic(nav_icon.get(path, 'list')) }}<span>{{ _(label) }}</span>{% if tag %} <span class="lab not-connected">{{ _(tag) }}</span>{% endif %}</a>
-      {%- else %}<span class="soon" title="{{ _('아직 구현되지 않은 기능입니다. 검증 상태 화면에서 범위를 확인할 수 있습니다.') }}">{{ ic(nav_icon.get(path, 'list')) }}<span>{{ _(label) }}</span> <span class="lab planned">{{ _(tag) }}</span></span>{% endif %}</li>{% endfor %}</ul></details>
-    {% endfor %}
+    {% for group, items in nav %}{% set open = loop.first or group == '조사' or group == here.group %}{% set first = (items|selectattr(0, 'in', routes)|list)[:1] %}
+    <div class="hn-nsec{% if group == here.group %} current{% endif %}" data-g="{{ loop.index }}">
+      <button type="button" class="hn-nav-label" aria-expanded="{{ 'true' if open else 'false' }}" aria-controls="nav-g{{ loop.index }}">{{ _(group) }}</button>
+      <a class="hn-rail" href="{{ first[0][0] if first else '/' }}"{% if group == here.group %} aria-current="true"{% endif %}>{{ ic(group_icon.get(group, 'list')) }}<span class="hn-sr">{{ _(group) }}</span></a>
+      <div class="hn-nsec-l" id="nav-g{{ loop.index }}" role="group" aria-label="{{ _(group) }}"><div class="hn-nsec-t" aria-hidden="true">{{ _(group) }}</div>
+        {% for path, label, tag in items %}{{ navlink(path, label, tag) }}
+        {% endfor %}</div>
+    </div>{% endfor %}
   </nav>
-  <div class="hn-side-foot who"><span class="hn-avatar" aria-hidden="true">{{ user.username[:1]|upper }}</span>
-    <span class="who-id"><a href="/account/password" title="{{ _('비밀번호 변경') }}">{{ user.username }}</a><span class="role">{{ user.role }}{% if user.responder %}+responder{% endif %}</span></span>
+  <div class="hn-side-foot"><a class="hn-avatar" href="/account/password" tabindex="-1" aria-hidden="true" title="{{ user.username }} · {{ _('비밀번호 변경') }}">{{ user.username[:1]|upper }}</a>
+    <span class="who who-id"><a href="/account/password" title="{{ _('비밀번호 변경') }}">{{ user.username }}</a><span class="role">{{ user.role }}{% if user.responder %}+responder{% endif %}</span></span>
     <form method="post" action="/logout">{{ csrf_field }}<button class="hn-btn ghost icon sm" title="{{ _('로그아웃') }}" aria-label="{{ _('로그아웃') }}">{{ ic('logout') }}</button></form></div>
 </aside>
 <div class="hn-frame">
   <header class="hn-topbar top">
-    <span class="hn-crumb">{% if here.label %}{{ _(here.group) }} / <b>{{ _(here.label) }}</b>{% else %}<b>{{ self.title() }}</b>{% endif %}</span>
+    <button type="button" class="hn-btn ghost icon hn-menu-btn" aria-controls="side" aria-expanded="{{ 'false' if folded else 'true' }}" title="{{ _('메뉴 접기·펼치기') }}" aria-label="{{ _('메뉴 접기·펼치기') }}">{{ ic('menu') }}</button>
+    <span class="hn-crumb">{% if here.label %}<span class="sec">{{ _(here.group) }} /</span> <b>{{ _(here.label) }}</b>{% else %}<b>{{ self.title() }}</b>{% endif %}</span>
+    {% if here.items|length > 1 %}<nav class="hn-pills" aria-label="{{ _(here.group) }}">{% for path, label, tag in here.items %}{{ navlink(path, label, tag, False) }}{% endfor %}</nav>{% endif %}
     <form class="gsearch" action="/explorer" method="get" role="search">{{ ic('search', 'sm') }}
       <input name="q" placeholder="{{ _('전체 로그 검색 — 예: sshd \"Failed password\"') }}" aria-label="{{ _('전체 로그 검색') }}"><kbd class="hn-kbd" aria-hidden="true">/</kbd>
     </form>
     <span class="spacer"></span>
-    <form method="post" action="/prefs" class="prefs">{{ csrf_field }}
+    <form method="post" action="/prefs" class="prefs hn-tools">{{ csrf_field }}
       <button class="hn-btn sm" name="lang" value="{{ 'en' if lang == 'ko' else 'ko' }}" title="Language">{{ ic('globe', 'sm') }}{{ 'EN' if lang == 'ko' else '한국어' }}</button>
-      <button class="hn-btn ghost icon" name="design" value="{{ 'classic' if design == 'ember' else 'ember' }}" title="{{ _('디자인: Classic으로 바꾸기') if design == 'ember' else _('디자인: Ember로 바꾸기') }}" aria-label="{{ _('디자인: Classic으로 바꾸기') if design == 'ember' else _('디자인: Ember로 바꾸기') }}">{{ ic('palette') }}</button>
       <button class="hn-btn ghost icon" name="theme" value="{{ 'light' if theme == 'dark' else 'dark' }}" title="{{ _('라이트 모드로 전환') if theme == 'dark' else _('다크 모드로 전환') }}" aria-label="{{ _('라이트 모드로 전환') if theme == 'dark' else _('다크 모드로 전환') }}">{{ ic('sun' if theme == 'dark' else 'moon') }}</button>
+      {# 화면 모드 고르기: 스크립트가 없어도 열리고 바뀐다 #}
+      <details class="look"><summary class="hn-btn ghost icon" title="{{ _('화면 모드') }}" aria-label="{{ _('화면 모드') }}">{{ ic('look') }}</summary>
+        <div class="hn-pop" role="group" aria-label="{{ _('화면 모드') }}"><div class="hn-pop-h"><b>{{ _('화면 모드') }}</b></div>
+          {% for key, name, note in looks %}<button class="hn-look" name="design" value="{{ key }}" aria-pressed="{{ 'true' if key == look.name else 'false' }}"><span class="hn-thumb {{ key }}" aria-hidden="true"><i></i><i></i><i></i></span><span><b>{{ _(name) }}</b><small>{{ _(note) }}</small></span></button>
+          {% endfor %}
+          <div class="hn-pop-r"><span>{{ _('밝기') }}</span><div class="hn-seg">{% for key, name in (('light', '라이트'), ('dark', '다크')) %}<button name="theme" value="{{ key }}" aria-pressed="{{ 'true' if key == theme else 'false' }}">{{ _(name) }}</button>{% endfor %}</div></div></div>
+      </details>
     </form>
   </header>
   {# 스크롤은 바깥 칸이 맡는다: 진행 중 화면이 main을 통째로 바꿔 끼워도(app.js) 스크롤 위치가 남는다 #}
@@ -63,6 +73,7 @@
     <span class="spacer"></span><span class="ver">v{{ version }} Lab Edition</span><span class="hn-mono">{{ tzname }}</span><button type="button" class="hn-btn ghost sm" data-keys title="{{ _('키보드 단축키') }}"><kbd class="hn-kbd">?</kbd></button>
   </footer>
 </div>
+<div class="hn-backdrop" data-nav-close></div>
 </div>
 <aside id="drawer" hidden role="dialog" aria-label="{{ _('상세') }}" tabindex="-1"><button class="close hn-btn ghost icon sm" data-close aria-label="{{ _('닫기') }}">{{ ic('x') }}</button><div id="drawer-body"></div></aside>
 {% if lang == 'en' %}<script type="application/json" id="i18n">{{ js_i18n|tojson }}</script>{% endif %}

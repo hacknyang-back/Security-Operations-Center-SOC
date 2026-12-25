@@ -1,10 +1,8 @@
 <!doctype html>
-<html lang="{{ lang }}" data-theme="{{ theme }}">
+<html lang="{{ lang }}" data-theme="{{ theme }}" data-design="{{ look.layout }}"{% if look.skin %} data-skin="{{ look.skin }}"{% endif %}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ _('로그인') }} · HackNyang SOC Sentinel</title>
-<link rel="stylesheet" href="/static/hn/css/hn-fonts.css?v={{ asset }}"><link rel="stylesheet" href="/static/hn/css/hn-tokens.css?v={{ asset }}">
-<link rel="stylesheet" href="/static/brand/sentinel.css?v={{ asset }}"><link rel="stylesheet" href="/static/hn/css/hn-components.css?v={{ asset }}">
-<link rel="stylesheet" href="/static/app.css?v={{ asset }}"><link rel="icon" type="image/png" href="/static/favicon.png?v={{ asset }}"></head>
+{% include "_styles.html" %}</head>
 <body class="hn login">
 <aside class="login-brand">
   <p class="login-id"><img src="/static/brand/sentinel-384.png?v={{ asset }}" width="64" height="64" alt=""><span class="hn-wordmark"><span>HackNyang</span><b>SOC</b><small>Sentinel · Security Operations Center</small></span></p>

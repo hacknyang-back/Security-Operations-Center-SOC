@@ -39,6 +39,14 @@ NAV = [
     ("학습·시스템", [("/learn", "학습 센터", "read"), ("/lab", "실습 랩", "read"), ("/reports", "보고서", "read"),
                 ("/trust", "검증 상태", "read"), ("/settings", "시스템 설정", "admin"), ("/audit", "감사 로그", "admin")]),
 ]
+# 화면 디자인(HSF 1.3.0): 쿠키 값 → (틀, 스킨, 이름, 설명). 틀은 둘이고 dense는 classic 위에, arena는 ember 위에 얹는다.
+# 첫 항목이 기본이다: 지금까지의 화면과 가장 가까운 classic. 예전 쿠키(classic, ember)는 뜻이 그대로다
+LOOKS = {
+    "classic": ("classic", None, "클래식", "이름이 보이는 메뉴로 작업하기"),
+    "ember": ("ember", None, "Ember", "아이콘 레일로 넓게 보기"),
+    "arena": ("ember", "arena", "아레나", "게임 화면처럼 전황으로 보기"),
+    "dense": ("classic", "dense", "한 화면", "스크롤을 줄여 한꺼번에 보기"),
+}
 ROUTES = set()  # 실제 등록된 GET 경로(web.py에서 채움) — 여기에 없는 메뉴는 링크 없이 '준비 중'으로 표시한다
 
 
@@ -281,6 +289,14 @@ def topbar_health(c):
             "ai": auth.setting(c, "ai", cfg["ai"]).get("provider", "none")}
 
 
+def look_of(request):
+    """쿠키가 고른 디자인과 밝기. 모르는 값(손댄 쿠키, 앞으로의 판에서 온 값)은 기본으로 연다."""
+    name = request.cookies.get("design")
+    name = name if name in LOOKS else next(iter(LOOKS))
+    return {"look": {"name": name, "layout": LOOKS[name][0], "skin": LOOKS[name][1]},
+            "theme": "dark" if request.cookies.get("theme") == "dark" else "light"}
+
+
 def render(ctx, name, status_code=200, **kw):
     c = ctx.db
     health = topbar_health(c)
@@ -296,7 +312,8 @@ def render(ctx, name, status_code=200, **kw):
                  key=len, default=path)
     base = dict(ctx=ctx, user=ctx.user, _=ctx._, lang=ctx.lang, csrf=ctx.user["csrf"], can=ctx.can,
                 nav=[(g, i) for g, i in nav if i], active=active, health=health, routes=ROUTES,
-                theme=ctx.request.cookies.get("theme", "light"), design=ctx.request.cookies.get("design", "classic"), flash=ctx.request.query_params.get("m"),
+                **look_of(ctx.request), looks=[(k, v[2], v[3]) for k, v in LOOKS.items()],
+                folded=ctx.request.cookies.get("nav") == "folded", flash=ctx.request.query_params.get("m"),
                 version=config.VERSION, tzname=cfg["timezone"], now=db.now_ms(),
                 csrf_field=Markup(f'<input type="hidden" name="_csrf" value="{ctx.user["csrf"]}">'),
                 js_i18n=i18n.js_dict(ctx.lang))

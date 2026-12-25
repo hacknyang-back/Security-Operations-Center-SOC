@@ -60,6 +60,8 @@ def keys():
     for group, items in webcore.NAV:
         out.add(group)
         out.update(name for _path, name, _perm in items)
+    for _layout, _skin, name, note in webcore.LOOKS.values():
+        out.update((name, note))
     for a in soar.ACTIONS.values():
         out.update(str(a[k]) for k in ("title", "effect", "reversible", "method", "verify_desc", "rollback_desc") if a.get(k))
     out.update(soar.FORBIDDEN)

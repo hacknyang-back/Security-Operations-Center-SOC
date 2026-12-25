@@ -1,0 +1,30 @@
+/* '한 화면' 스킨에서 SOC 화면 부품을 그리는 법. 틀의 폭과 어두운 메뉴는 HSF skins/dense.css가 정하고, 여기는 app.css의 부품 간격을 줄여 한 화면에 더 많은 행이 보이게 한다.
+   위험도·상태 표시는 줄이지 않는다. 색 값은 쓰지 않는다. */
+:root[data-skin="dense"]{
+  .hn-main{padding:10px 12px 20px}
+  h1{margin-bottom:8px;font-size:18px;line-height:24px}h2{margin:14px 0 6px;font-size:14px}h3{margin:10px 0 4px;font-size:13px}
+  .lead{font-size:12px}h1+.lead{margin-top:-6px;margin-bottom:8px}.page-head{gap:10px;margin-bottom:8px;align-items:center}
+  p{margin:4px 0}.chain{margin-bottom:8px}.flash{margin-bottom:8px;padding:6px 10px}
+  .panel{margin-bottom:8px;padding:10px}
+  .panel>:is(h2,h3,.panel-head):first-child{min-height:28px;margin:-10px -10px 8px;padding:2px 10px;font-size:13px;font-weight:700}.panel-head :is(h2,h3){font-size:13px;font-weight:700}
+  .panel>table.grid{width:calc(100% + 20px);margin:0 -10px}.panel>table.grid:last-child{margin-bottom:-10px}
+  .panel>:is(h2,h3,.panel-head):first-child+table.grid{margin-top:-8px}.panel>h3:first-child+.ents{margin-top:-8px}.ents{margin:0 -10px}.ents li{padding:4px 10px}
+  .grid th{padding:5px 10px}.grid td{padding:4px 10px}.panel>table.grid :is(th,td){padding-left:10px;padding-right:10px}
+  .filters{gap:6px;padding:6px 8px;margin-bottom:8px}.actions{padding:4px 8px}.facets{padding:2px 10px 8px}.facets h3{margin-top:8px}.facets li{padding:0}
+  .cols,.cols2,.split,.kpis{gap:8px;margin-bottom:8px}.split{margin-bottom:0}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  .kpi{min-height:0;padding:6px 10px}.kpi b{margin:0;font-size:21px;line-height:26px}.kpi>span{font-size:12px}
+  .kpi .viz{top:6px;right:8px}.kpi .hn-gauge{width:44px;height:44px}.kpi .hn-gauge-num{font-size:11px}.spark{width:64px;height:26px}
+  .kpi.has-viz>.label,.kpi.has-viz>b{margin-right:70px}
+  .tabs{margin:4px 0 8px}.tabs a{padding:5px 0 6px}
+  .todo{gap:6px}.todo a{padding:4px 10px}.todo b{font-size:18px}.issues li{padding:5px 0}.now h2{font-size:15px}
+  .hist{height:72px}.panel .hist{height:96px}
+  .tl li{padding:2px 0 6px 16px}.tl li::before{top:6px}.flow{margin:4px 0 8px}.flow li{padding:4px 10px}.todo-steps li{min-height:30px;padding-top:3px;padding-bottom:3px}.todo-steps li::before{top:3px}
+  .acc{margin-bottom:4px}.acc>summary{padding:5px 10px}.empty{padding:10px 14px}.stack{gap:8px}
+  .kv{gap:3px 12px;margin:4px 0}pre{padding:8px 10px}
+  /* 메뉴는 두 칸으로 접힌다. 상태 라벨까지 넣으면 이름이 잘리므로 라벨이 있는 줄은 한 줄을 다 쓴다 */
+  .hn-nav a:has(.lab){flex-basis:100%}
+  .hn-shell :is(.hn-side,.hn-topbar) :is(.hn-pop,.gsearch){color:var(--hn-text)}
+  .hn-nav button.hn-nav-label{padding-right:4px}
+}
+@media (max-width:860px){:root[data-skin="dense"] .hn-main{padding:8px 8px 20px}}

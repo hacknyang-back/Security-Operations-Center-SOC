@@ -417,6 +417,12 @@ def test_admin_deletes_only_disabled_accounts(site):
 
 
 # ---- v1.1.1 --------------------------------------------------------------------
+def httpx_get(client, path, cookie):
+    """쿠키 머리글을 글자 그대로 보낸다(클라이언트가 들고 있는 쿠키는 빼고)."""
+    from fastapi.testclient import TestClient
+    return TestClient(client.app, base_url=str(client.base_url), follow_redirects=False).get(path, headers={"cookie": cookie})
+
+
 def add_alert(uid, ts=None, agent=("001", "db-02"), ip="198.51.100.1", rule="99100", level=3):
     import sqlite3
     from soc import db
@@ -515,17 +521,66 @@ def test_live_api_reports_what_it_skipped(site):
     assert len(d["rows"]) == 100 and d["skipped"] == 20 and d["last"] > last
 
 
-def test_design_is_a_preference_and_classic_is_the_default(site):
+LOOK = {"classic": ('data-design="classic"', None), "ember": ('data-design="ember"', None),
+        "arena": ('data-design="ember"', "arena"), "dense": ('data-design="classic"', "dense")}
+
+
+def test_four_looks_and_classic_is_the_default(site):
     v = site["viewer"]
-    assert "data-design" not in v.get("/").text and "ember.css" not in v.get("/").text
-    r = v.post("/prefs", data={"design": "ember"}, headers={"x-csrf-token": v.csrf})
-    assert "design=ember" in r.headers["set-cookie"]
-    page = v.get("/").text
-    assert 'data-design="ember"' in page and "brand/ember.css" in page
-    v.post("/prefs", data={"design": "../x"}, headers={"x-csrf-token": v.csrf})
-    assert 'data-design="ember"' in v.get("/").text          # 모르는 값은 무시한다
-    v.post("/prefs", data={"design": "classic"}, headers={"x-csrf-token": v.csrf})
-    assert "data-design" not in v.get("/").text
+    first = v.get("/").text
+    assert 'data-design="classic"' in first and "data-skin" not in first and "look-" not in first       # 처음에는 지금까지의 화면과 가장 가까운 것
+    try:
+        for name, (layout, skin) in LOOK.items():
+            r = v.post("/prefs", data={"design": name}, headers={"x-csrf-token": v.csrf})
+            assert f"design={name}" in r.headers["set-cookie"]
+            for path in ("/", "/alerts", "/login"):
+                page = v.get(path).text
+                assert layout in page, (name, path)
+                assert (f'data-skin="{skin}"' in page) if skin else ("data-skin" not in page)
+                for css in re.findall(r'<link rel="stylesheet" href="([^"?]+)', page):
+                    assert v.get(css).status_code == 200, css
+            assert re.search(rf'value="{name}" aria-pressed="true"', v.get("/").text)
+            v.post("/prefs", data={"design": "../x"}, headers={"x-csrf-token": v.csrf})
+            assert layout in v.get("/").text                       # 모르는 값은 무시한다
+    finally:
+        v.post("/prefs", data={"design": "classic"}, headers={"x-csrf-token": v.csrf})
+
+
+def test_saved_display_settings_still_open_a_working_screen(site):
+    """예전 판이 브라우저에 남긴 쿠키(classic·ember × 밝기 × 언어)와 망가진 값. 어느 것도 화면을 깨거나 그대로 화면에 끼어들지 않는다."""
+    v = site["viewer"]
+    base = {k: c for k, c in v.cookies.items() if k not in ("design", "theme", "lang", "nav")}
+    odd = ["", "Ember", "orbit", '"><script>x</script>', "ember arena", "%00", "x" * 3000]
+    combos = [(d, t, lang, n) for d in ("classic", "ember") for t in ("light", "dark") for lang in ("ko", "en") for n in (None,)]
+    combos += [(o, o, o, o) for o in odd] + [("dense", "dark", "ko", "folded"), ("classic", "light", "en", "full")]
+    for design, theme, lang, nav in combos:
+        c = {**base, "design": design, "theme": theme, "lang": lang}
+        if nav is not None:
+            c["nav"] = nav
+        head = "; ".join(f"{k}={x}" for k, x in c.items())
+        r = httpx_get(v, "/alerts", head)
+        assert r.status_code == 200 and "</html>" in r.text, (design, theme)
+        tag = re.search(r"<html[^>]*>", r.text)[0]
+        want = LOOK.get(design, LOOK["classic"])
+        assert want[0] in tag and f'data-theme="{"dark" if theme == "dark" else "light"}"' in tag, (design, tag)
+        assert "<script>x" not in r.text and ('class="hn-shell hn folded"' in r.text) == (nav == "folded")
+
+
+def test_menu_shows_every_page_in_every_look(site):
+    """디자인을 바꿔도 갈 수 있는 화면은 같다. 레일의 아이콘도 실제로 열리는 화면을 가리킨다."""
+    a = site["admin"]
+    seen = {}
+    for name in LOOK:
+        a.post("/prefs", data={"design": name}, headers={"x-csrf-token": a.csrf})
+        page = a.get("/runs").text
+        nav = page[page.index('<nav class="hn-nav'):page.index('<div class="hn-side-foot')]
+        seen[name] = re.findall(r'<a href="([^"]+)" data-id', nav)
+        rails = re.findall(r'class="hn-rail" href="([^"]+)"', nav)
+        assert len(rails) == 6 and set(rails) <= set(seen[name])
+        assert nav.count('aria-current="page"') == 1 and page.count('aria-current="page"') == 2      # 메뉴와 상단 단추
+        assert "준비 중" in nav and 'action="/logout"' in page and "/account/password" in page
+    a.post("/prefs", data={"design": "classic"}, headers={"x-csrf-token": a.csrf})
+    assert len(seen["classic"]) >= 25 and all(x == seen["classic"] for x in seen.values())
 
 
 def bulk_form(page):

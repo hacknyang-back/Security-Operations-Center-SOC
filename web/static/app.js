@@ -1,4 +1,4 @@
-// HackNyang SOC Sentinel — 최소 JS: 이벤트 상세 서랍, 실시간 모니터, 진행 중 화면 자동 갱신, 표 정렬·찾기, 키보드 단축키.
+// HackNyang SOC Sentinel — 최소 JS: 메뉴 틀의 움직임, 이벤트 상세 서랍, 실시간 모니터, 진행 중 화면 자동 갱신, 표 정렬·찾기, 키보드 단축키.
 // 프레임워크·빌드 없음. 화면에 나가는 문자열은 T()로 감싼다(영어 사전은 base.html의 #i18n 블록).
 (function () {
   const $ = (s, el) => (el || document).querySelector(s);
@@ -24,6 +24,101 @@
     if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
     return d;
   }
+
+  // ---- 틀: 묶음 접기, 아이콘 레일의 펼침 메뉴(Ember·아레나), 좁은 화면의 메뉴 서랍, 메뉴 폭 접기(클래식·한 화면), 화면 모드 창 ----
+  // 마크업과 모양은 HSF 1.3.0의 틀 규격이고, 서버가 그려 보낸 메뉴에 움직임만 붙인다. 움직임의 규칙은 HSF hn-shell.js를 따른다.
+  let closeFrame = () => false;                 // Esc: 틀이 연 것을 닫았으면 true
+  (function frame() {
+    const shell = $('.hn-shell'); if (!shell) return;
+    const root = document.documentElement, nav = $('.hn-nav', shell), side = $('.hn-side', shell), page = $('.hn-frame', shell);
+    const menuBtn = $('.hn-menu-btn', shell), look = $('details.look', shell), phone = matchMedia('(max-width: 860px)');
+    root.classList.add('js');
+    const secs = $$('.hn-nsec', nav), rail = () => root.dataset.design === 'ember' && !phone.matches;
+
+    // 묶음: 여닫은 상태를 브라우저에 기억한다. 지금 화면이 든 묶음은 서버가 연 그대로 둔다
+    const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) { return null; } };   // 저장소를 못 쓰는 브라우저: 서버가 정한 상태로 동작
+    for (const sec of secs) {
+      const b = $('.hn-nav-label', sec), k = 'hnsoc-nav' + sec.dataset.g, saved = store(k);
+      if (saved !== null && !sec.classList.contains('current')) b.setAttribute('aria-expanded', String(saved === '1'));
+      b.addEventListener('click', () => { const on = b.getAttribute('aria-expanded') !== 'true'; b.setAttribute('aria-expanded', String(on)); store(k, on ? '1' : '0'); });
+    }
+
+    // 펼침 메뉴: 마우스를 올리거나 Tab으로 들어가면 열리고, 창 밖으로 나가지 않는다
+    let open = null, closing = 0;
+    function fly(sec) {
+      clearTimeout(closing);
+      if (open === sec) return;
+      if (open) open.classList.remove('open');
+      open = sec;
+      if (!sec) return;
+      const list = $('.hn-nsec-l', sec), r = sec.getBoundingClientRect(), h = list.offsetHeight;
+      sec.classList.toggle('long', list.scrollHeight > innerHeight - 16);
+      list.style.setProperty('--y', Math.round(Math.max(8, Math.min(r.top + r.height / 2 - h / 2, innerHeight - h - 8))) + 'px');
+      sec.classList.add('open');
+    }
+    nav.addEventListener('pointerover', e => { const n = e.pointerType !== 'touch' && rail() && e.target.closest('.hn-nsec'); if (n) fly(n); });
+    nav.addEventListener('pointerout', e => {
+      if (!open || open.contains(e.relatedTarget)) return;
+      clearTimeout(closing);
+      closing = setTimeout(() => { if (open && !open.querySelector(':focus-visible')) fly(null); }, open.classList.contains('long') ? 400 : 140);
+    });
+    nav.addEventListener('focusin', e => { if (rail() && e.target.matches(':focus-visible')) fly(e.target.closest('.hn-nsec')); });
+    nav.addEventListener('focusout', e => { if (!nav.contains(e.relatedTarget)) fly(null); });
+    nav.addEventListener('scroll', () => fly(null));
+    // 터치에는 올리기가 없다: 레일 아이콘의 첫 탭은 목록을 열고, 열린 아이콘을 다시 누르면 첫 화면으로 간다
+    let touch = false;
+    nav.addEventListener('pointerdown', e => { touch = e.pointerType === 'touch'; });
+    nav.addEventListener('click', e => {
+      const r = e.target.closest('.hn-rail'), sec = r && r.closest('.hn-nsec');
+      if (r && touch && rail() && open !== sec) { e.preventDefault(); fly(sec); }
+    });
+    document.addEventListener('pointerdown', e => {
+      if (open && !nav.contains(e.target)) fly(null);
+      if (look.open && !look.contains(e.target)) look.open = false;
+    });
+    // 방향키: 레일에서는 아이콘 사이, 그 밖에서는 화면 사이. → 로 목록에 들어가고 ← 로 아이콘에 돌아온다
+    nav.addEventListener('keydown', e => {
+      const a = e.target.closest('a, button'), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!a || e.ctrlKey || e.metaKey || e.altKey) return;
+      const sec = a.closest('.hn-nsec'), icon = a.classList.contains('hn-rail');
+      let to = null;
+      if (step) {
+        const list = rail() ? (icon ? $$('.hn-rail', nav) : $$('.hn-nsec-l a[href]', sec)) : $$('.hn-nav-label, .hn-nsec-l a[href]', nav).filter(x => x.offsetParent);
+        to = list[(list.indexOf(a) + step + list.length) % list.length];
+      } else if (rail() && e.key === 'ArrowRight' && icon) { fly(sec); to = $('.hn-nsec-l a[href]', sec); }
+      else if (rail() && e.key === 'ArrowLeft' && !icon) to = $('.hn-rail', sec);
+      if (to) { e.preventDefault(); to.focus(); }
+    });
+
+    // 메뉴 버튼: 좁은 화면에서는 서랍, 넓은 화면에서는 폭 접기(쿠키에 기억해 다음 화면이 처음부터 접힌 채로 온다)
+    function menuDrawer(on) {
+      if (shell.classList.contains('nav-open') === on) return;
+      shell.classList.toggle('nav-open', on); menuBtn.setAttribute('aria-expanded', String(on)); page.inert = on;
+      if (on) { const at = $('.hn-nsec-l a[aria-current]', nav) || $('.hn-nsec-l a[href]', nav); if (at) at.focus(); }
+      else if (side.contains(document.activeElement)) menuBtn.focus();
+    }
+    const expanded = () => menuBtn.setAttribute('aria-expanded', String(phone.matches ? shell.classList.contains('nav-open') : !shell.classList.contains('folded')));
+    menuBtn.addEventListener('click', () => {
+      if (phone.matches) { menuDrawer(!shell.classList.contains('nav-open')); return; }
+      const folded = shell.classList.toggle('folded');
+      document.cookie = `nav=${folded ? 'folded' : 'full'}; path=/; max-age=31536000; samesite=strict; secure`;
+      expanded();
+    });
+    phone.addEventListener('change', () => { menuDrawer(false); fly(null); expanded(); });
+    expanded();
+    $('[data-nav-close]', shell).addEventListener('click', () => menuDrawer(false));
+    closeFrame = () => {
+      if (look.open) { look.open = false; $('summary', look).focus(); return true; }
+      if (shell.classList.contains('nav-open')) { menuDrawer(false); return true; }
+      if (open) { if (open.contains(document.activeElement)) $('.hn-rail', open).focus(); fly(null); return true; }
+      return false;
+    };
+
+    // 긴 메뉴에서도 지금 화면이 보이게 한다(페이지는 움직이지 않는다)
+    const pills = $('.hn-pills', shell), on = pills && $('[aria-current]', pills), row = $('.hn-nsec.current .hn-nsec-l a[aria-current]', nav);
+    if (on && pills.clientWidth) pills.scrollLeft = Math.max(0, on.offsetLeft - pills.offsetLeft - 40);
+    if (row && row.offsetParent && !rail()) { const r = row.getBoundingClientRect(), n = nav.getBoundingClientRect(); if (r.top < n.top || r.bottom > n.bottom) nav.scrollTop += r.top - n.top - n.height / 2; }
+  })();
 
   // ---- 서랍: 연 곳을 기억했다가 닫을 때 초점을 돌려준다 ----
   let opener = null, viaRow = false, asked = 0;
@@ -98,8 +193,6 @@
 
   document.addEventListener('click', e => {
     if (e.target.closest('[data-close]')) { hideDrawer(); return; }
-    const nav = e.target.closest('.nav-toggle');
-    if (nav) { nav.setAttribute('aria-expanded', nav.getAttribute('aria-expanded') !== 'true'); return; }
     if (e.target.closest('[data-keys]')) { showKeys(); return; }
     const o = e.target.closest('[data-original]');
     if (o) { const v = o.dataset.original; v[0] === 'e' && /^e\d+$/.test(v) ? openEvent(null, v.slice(1), true) : openEvent(v, null, true); return; }
@@ -129,7 +222,7 @@
   let gAt = 0;
   document.addEventListener('keydown', e => {
     const typing = e.target.matches('input, textarea, select, [contenteditable]');
-    if (e.key === 'Escape') { if (typing) e.target.blur(); else if (drawer) hideDrawer(); return; }   // 아직 열리지 않았어도 부른다: 오는 중인 답을 버린다
+    if (e.key === 'Escape') { if (closeFrame()) return; if (typing) e.target.blur(); else if (drawer) hideDrawer(); return; }   // 아직 열리지 않았어도 부른다: 오는 중인 답을 버린다
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('table.sortable thead th')) { e.preventDefault(); sortBy(e.target); return; }
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest('svg.hist')) {
@@ -201,8 +294,6 @@
   function initBars(root) { for (const s of $$('svg.hist', root)) $$('a', s).forEach((a, i, all) => a.setAttribute('tabindex', i === all.length - 1 ? 0 : -1)); }
   initTables(document);
   initBars(document);
-  // 좁은 화면의 메뉴는 접어 둔다(스크립트가 없으면 펼친 채로 남는다)
-  if ($('.nav-toggle') && matchMedia('(max-width: 860px)').matches) $('.nav-toggle').setAttribute('aria-expanded', 'false');
 
   // ---- 진행 중인 화면(대응 실행, AI 분석)은 스스로 갱신한다. 입력 중이거나 탭이 가려져 있으면 건너뛴다 ----
   (function poll() {
@@ -255,14 +346,5 @@
     $('#live-form').addEventListener('change', () => { turn++; last = 0; tbody.replaceChildren(); });
     tick();
   }
-  // 메뉴 묶음: 여닫은 상태를 브라우저에 기억한다. 지금 화면이 든 묶음은 서버가 연 그대로 둔다.
-  document.querySelectorAll('.side details').forEach(d => {
-    const k = 'hnsoc-nav' + d.dataset.g;
-    try {
-      const v = localStorage.getItem(k);
-      if (v !== null && !d.querySelector('[aria-current]')) d.open = v === '1';
-      d.addEventListener('toggle', () => localStorage.setItem(k, d.open ? '1' : '0'));
-    } catch (e) { /* 저장소를 못 쓰는 브라우저: 서버가 정한 기본 상태로 동작 */ }
-  });
   window.hnsoc = { csrf };
 })();

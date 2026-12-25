@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import auth, config, db, i18n, routes
-from .webcore import COOKIE, ROUTES, Ctx, Redirect, cfg, get_db, need, render, state, templates
+from .webcore import COOKIE, LOOKS, ROUTES, Ctx, Redirect, cfg, get_db, look_of, need, render, state, templates
 
 log = logging.getLogger("hnsoc.web")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, title="HackNyang SOC Sentinel")
@@ -55,9 +55,8 @@ async def on_redirect(request, exc):
 
 def login_form(request, error=None, status=200):
     lang = "en" if request.cookies.get("lang") == "en" else "ko"
-    theme = "dark" if request.cookies.get("theme") == "dark" else "light"
     return templates.TemplateResponse(request, "login.html", {"error": error, "_": i18n.translator(lang), "lang": lang,
-                                                              "theme": theme, "version": config.VERSION}, status_code=status)
+                                                              **look_of(request), "version": config.VERSION}, status_code=status)
 
 
 @app.exception_handler(HTTPException)
@@ -134,7 +133,7 @@ def prefs(ctx: Ctx = Depends(need())):
     resp = RedirectResponse(ctx.back("/"), 303)
     if ctx.f("lang") in ("ko", "en"):
         resp.set_cookie("lang", ctx.f("lang"), max_age=31536000, samesite="strict", secure=True)
-    if ctx.f("design") in ("classic", "ember"):
+    if ctx.f("design") in LOOKS:
         resp.set_cookie("design", ctx.f("design"), max_age=31536000, samesite="strict", secure=True)
     if ctx.f("theme") in ("light", "dark"):
         resp.set_cookie("theme", ctx.f("theme"), max_age=31536000, samesite="strict", secure=True)
