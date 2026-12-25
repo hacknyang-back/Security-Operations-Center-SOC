@@ -21,12 +21,12 @@ STEP 01~13. **진행 순서: 05 → 03(UI/UX) → 02 보완 → 06 → 07 → 08
 | 12 | Red Team / Blue Team 통합 실증 | 예정 |
 | 13 | Final Security & Regression → v2.0 | 예정 |
 
-## 디자인 네 개와 남은 약점 (2026-12-25, PR. 릴리스 전)
+## 디자인 네 개와 남은 약점 (2026-12-25, 완료. v1.3.0 릴리스, PR 2)
 
-사용자 지시: LAC, DAC와 같은 방식으로 HSF 1.3.0의 디자인 네 개를 입히되 지금과 가장 가까운 디자인으로 열리고 기능과 쓰던 설정이 깨지지 않게 한다. 이어서 앞 점검에서 미룬 약점을 다시 보고 간단한 것부터 재현하고 고친다. 병합, 태그, 릴리스는 하지 않는다.
+사용자 지시: LAC, DAC와 같은 방식으로 HSF 1.3.0의 디자인 네 개를 입히되 지금과 가장 가까운 디자인으로 열리고 기능과 쓰던 설정이 깨지지 않게 한다. 이어서 앞 점검에서 미룬 약점을 다시 보고 간단한 것부터 재현하고 고친다. 같은 날 이어진 지시: 정식 발행한다. 실습망에서만 되는 확인은 3월에 한다.
 
-- 과정 `docs/DEVELOPMENT_LOG.md`, 약점 `docs/SECURITY_LESSONS.md` 21~27번, 결정 `docs/DECISIONS.md` 32번, 검사 `VERIFICATION.md` 맨 위, 바뀌는 동작 `CHANGELOG.md` 맨 위.
-- 만들어 낸 로그로만 시험했다. 실제 브라우저, 실제 Wazuh, 설치본에서 할 일은 `docs/TO_VERIFY.md` 7번.
+- 과정 `docs/DEVELOPMENT_LOG.md`, 약점 `docs/SECURITY_LESSONS.md` 21~28번, 결정 `docs/DECISIONS.md` 32~33번, 검사 `VERIFICATION.md` 맨 위, 바뀌는 동작 `CHANGELOG.md` 맨 위.
+- 실제 Wazuh Manager를 깐 우분투 22.04에서 v1.2.0 설치본을 v1.3.0으로 올려 확인했다(GitHub Actions). 실습망의 SOC VM에는 아직 올리지 않았다. 남은 것은 `docs/TO_VERIFY.md`의 NOT RUN.
 - 로드맵 진행도는 7/13 그대로다.
 
 ## 증거 보강 결함과 두 번째 보안 점검 (2026-12-24~25, v1.2.0)

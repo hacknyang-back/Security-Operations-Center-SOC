@@ -126,4 +126,4 @@ git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hackn
 
 - 지원 환경은 Ubuntu 22.04(Python 3.10) 한 가지다. 다른 Python 버전에서는 고정 파일의 해시 목록에 맞는 휠이 없을 수 있다.
 - 검증 도구는 설치된 콘솔의 검증 계정(`soc-verify`)과 실습망의 에이전트를 전제로 한다. 다른 환경에서는 `HNSOC_BASE`, `HNSOC_USER`를 바꾼다.
-- CI는 없다. 모든 점검은 SOC VM에서 손으로 돌린다.
+- 커밋마다 도는 CI는 없다. 점검은 SOC VM에서 손으로 돌린다. SOC VM이 없을 때는 GitHub Actions의 우분투를 빌릴 수 있다: `check/`로 시작하는 임시 브랜치에 `evidence/release-1.3.0/check/release-check.yml`을 `.github/workflows/`로 복사해 올리면 실제 Wazuh 설치, 앞 판에서 올리기, 두 브라우저의 화면, 로그 100만 건까지 약 35분에 돈다. 끝나면 브랜치를 지운다. **저장소가 공개라서 그 로그도 공개된다.** 고치지 않은 약점의 재현을 거기서 돌리지 않는다.

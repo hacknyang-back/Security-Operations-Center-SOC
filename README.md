@@ -4,7 +4,7 @@
   <p><strong>Security Operations Center · SIEM + SOAR + AI Analysis</strong></p>
   <p>실제 Wazuh Manager 위에서, RAM 4 GiB VM 한 대로 로그 수집부터 탐지·사건 조사·승인 대응·AI 분석까지 한 콘솔에서 하는 보안 관제 콘솔 겸 실습 환경</p>
   <p>
-    <img src="https://img.shields.io/badge/version-v1.2.0_Lab_Edition-E6218F" alt="v1.2.0 Lab Edition">
+    <img src="https://img.shields.io/badge/version-v1.3.0_Lab_Edition-E6218F" alt="v1.3.0 Lab Edition">
     <img src="https://img.shields.io/badge/Ubuntu-22.04_LTS-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 LTS">
     <img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
     <img src="https://img.shields.io/badge/FastAPI-server_rendered-009688?logo=fastapi&logoColor=white" alt="FastAPI, 서버 렌더링">
@@ -21,9 +21,9 @@
 HackNyang SOC Sentinel(센티넬)은 Wazuh 에이전트·Syslog·JSON 파일로 들어온 로그를 **실제 Wazuh Manager**가 탐지하게 하고, 그 결과를 SQLite에 반입해 검색·상관분석·사건 조사·대응 화면으로 보여 줍니다. Wazuh Indexer와 Dashboard는 설치하지 않습니다. 다른 HackNyang 제품(FAC Aegis, LAC 등) 없이 단독으로 동작하며, 그 제품들은 선택 연동 대상입니다.
 
 > [!NOTE]
-> **v1.1.0 Lab Edition은 안정 기준선(Stable Baseline)입니다.** 기능 검증과 보안 검증을 마친 독립형 제품이고, 화면은 HackNyang 공통 디자인 체계(HADS 1.0.0) 위에 있으며, 의존성은 버전과 해시로 고정돼 있습니다. 제품군 연동과 AI 에이전트 연동(로드맵 08·10)은 이 기준선 위에서 진행합니다. 아래 수치는 실습망의 VM 3대에서 잰 값이고, 운영 환경을 보증하지 않습니다.
+> **v1.1.0 Lab Edition은 안정 기준선(Stable Baseline)입니다.** 기능 검증과 보안 검증을 마친 독립형 제품이고, 화면은 HackNyang 공통 디자인 체계 위에 있으며(그때는 HADS 1.0.0, 지금은 HSF 1.3.0), 의존성은 버전과 해시로 고정돼 있습니다. 제품군 연동과 AI 에이전트 연동(로드맵 08·10)은 이 기준선 위에서 진행합니다. 아래 수치는 실습망의 VM 3대에서 잰 값이고, 운영 환경을 보증하지 않습니다.
 >
-> **지금 판은 v1.2.0입니다.** 상관없는 노드의 로그가 사건에 섞이던 결함과 두 번째 보안 점검에서 찾은 약점을 고쳤습니다. 한 노드를 뚫고 다른 노드로 옮겨 간 로그인은 이제 같은 사건에 붙습니다. 어떤 약점을 어떻게 찾아 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md)에 있습니다. 앞선 v1.1.1은 결함 수정, v1.1.2는 개요 화면을 빠르게 한 판입니다. 세 판 모두 격리된 시험 환경의 실제 Wazuh로 확인했고, 설치본(`/opt`, systemd)에 올려 보지는 않았습니다. 올린 뒤 `sudo soc-ctl verify`로 확인하고, 문제가 있으면 `sudo soc-ctl rollback`으로 되돌리세요. 무엇이 달라졌는지는 [CHANGELOG](CHANGELOG.md), 어디까지 확인했는지는 [VERIFICATION](VERIFICATION.md)에 있습니다.
+> **지금 판은 v1.3.0입니다.** 화면 디자인을 네 가지 중에서 고를 수 있고, 두 번째 보안 점검에서 남겨 두었던 약점을 고쳤습니다. 요청한 사람이 스스로 승인하지 못하게 했고, viewer의 느린 검색이 콘솔을 붙잡지 않습니다. 어떤 약점을 어떻게 찾아 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md)에, 만들며 틀린 곳은 [개발 기록](docs/DEVELOPMENT_LOG.md)에 있습니다. 실제 Wazuh를 깐 우분투에서 v1.2.0 설치본을 올려 보고 냈습니다. 올린 뒤 `sudo soc-ctl verify`로 확인하고, 문제가 있으면 `sudo soc-ctl rollback`으로 되돌리세요. **승인 규칙처럼 달라지는 것**은 [CHANGELOG](CHANGELOG.md), 어디까지 확인했는지는 [VERIFICATION](VERIFICATION.md)에 있습니다.
 
 ![보안 개요 화면. 마스코트가 있는 "지금 처리할 일" 카드와 세 칸, 열린 사건 목록, 수집 이상, 연결 비율 고리와 경보 추이 선이 든 숫자 타일](docs/screenshots/readme/dashboard.png)
 
@@ -134,6 +134,7 @@ flowchart LR
 | 안정화·정확성 (v1.1.1) | 2026-12-23 | 격리된 시험 환경의 실제 Wazuh에서 로그인·차단·승인 흐름 85/85, 동작 회귀 207/207, 탐지 정확성 32/32, 자동 테스트 277건. 연속 수집은 **79분만** 측정(가상 머신이 멈춰 중단, 앞선 후보 판): 193,291줄에서 유실·중복 0. 설치본에서는 확인하지 않음([기록](VERIFICATION.md)) |
 | 집계·내구 (v1.1.2) | 2026-12-24 | 격리된 시험 환경의 실제 Wazuh에서 8시간 연속 수집 1,209,585줄 유실·중복·순서 뒤바뀜 0, 보존 기한이 지난 240,187건 삭제, 한 VM 안의 에이전트 10대. 자동 테스트 289건. 개요 화면은 하루 100만 건에서 2.4 → 0.74초. 설치본에서는 확인하지 않음([기록](VERIFICATION.md)) |
 | 증거 보강·보안 점검 (v1.2.0) | 2026-12-25 | 격리된 시험 환경의 실제 Wazuh와 sshd에서 같은 공격을 두 판에 해 봄: 상관없는 노드의 기록이 사건에 섞인 것 v1.1.2는 14건, v1.2.0은 0건. A → B → C로 옮겨 간 로그인이 한 사건에 붙고 배포 서버의 로그인은 붙지 않음. 자동 테스트 435건. 설치본에서는 확인하지 않음([기록](VERIFICATION.md)) |
+| 디자인 네 개·남은 약점 (v1.3.0) | 2026-12-25 | **설치본에서 확인**: 우분투 22.04에 실제 Wazuh Manager와 v1.2.0을 깔고 v1.3.0으로 올림 → 없어지거나 달라진 행 0, 되돌리기와 백업·복구 통과. 네 디자인 × 라이트·다크 × 1366·390px을 Chromium과 Firefox로 304장. 로그 100만 건에서 viewer의 7일 검색 1초 안(예전 로그를 확인하는 약 2분 뒤). 자동 테스트 598건. 에이전트를 붙인 다른 컴퓨터, Safari, 실제 AI는 확인하지 않음([기록](VERIFICATION.md)) |
 
 **검증하지 않은 것**: 실제 외부 센서(Suricata·방화벽 장비), Sysmon 이벤트 수집(설치 부담만 측정), 외부 제품 연동, Anthropic API·OpenAI 호환 Provider, 서로 다른 컴퓨터에 둔 노드 5~10대, 재부팅 뒤 복원, 3노드 부하 한계, 방화벽이 꺼진 Windows에서의 차단 판정, 수동 침투 테스트·외부 감사.
 
@@ -178,7 +179,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | **12-22~23** 안정화·정확성 (v1.1.1) | 새 기능 없이 수집 복구, SSH 출발지 위조, 상관분석, SOAR 상태, 화면 정확성의 결함 수정, 조회·유휴 부담 감소, 선택 디자인 Ember | 자동 테스트 84 → 277건, 실제 Wazuh로 회전 중 강제 종료·DB 잠금·79분 연속 수집(앞선 후보 판)에서 유실·중복 0 ([결과](SOC-RESULT.md)) |
 | **12-23~24** 개요 집계·내구 확인 (v1.1.2) | 새 기능 없이 데이터 소스 요약을 시간별 집계로 바꿈. 8시간 연속 수집, 보존 삭제, 에이전트 10대 확인 | 자동 테스트 289건, 8시간 수집에서 유실·중복 0 ([기록](VERIFICATION.md)) |
 | **12-24~25** 증거 보강 결함·보안 점검 (v1.2.0) | 사건에 로그를 묶는 기준을 노드·시간·주소로 바꿈, 노드 사이 이동 탐지, 로그·비밀값·로그인·대응 쪽 약점 수정, 학생용 [보안 점검 기록](docs/SECURITY_LESSONS.md) | 자동 테스트 435건, 실제 Wazuh에서 확인 ([기록](VERIFICATION.md)) |
-| **12-25** 디자인 네 개·남은 약점 (릴리스 전) | 공통 디자인 체계 HSF 1.3.0으로 클래식(기본)·Ember·아레나·한 화면, viewer의 느린 검색과 필터로 맞히기, 자기 승인, 느린 연결 등 수정, [개발 기록](docs/DEVELOPMENT_LOG.md) | 자동 테스트 435 → 567건. 실제 브라우저와 실제 Wazuh에서는 확인 전([할 일](docs/TO_VERIFY.md)) |
+| **12-25** 디자인 네 개·남은 약점 (v1.3.0) | 공통 디자인 체계 HSF 1.3.0으로 클래식(기본)·Ember·아레나·한 화면, viewer의 느린 검색과 필터로 맞히기, 자기 승인, 느린 연결 등 수정, [개발 기록](docs/DEVELOPMENT_LOG.md) | 자동 테스트 435 → 598건. 실제 Wazuh를 깐 우분투에서 설치본 v1.2.0 → v1.3.0, Chromium과 Firefox ([기록](VERIFICATION.md)) |
 
 개발 중 단계 이름과 실제 작업이 어긋난 적이 있습니다. "STEP 02"와 "STEP 03"이라는 이름으로 한 일은 각각 화면 동작 검증과 수집 범위 확장이었고, 지시서의 STEP 03(UI/UX 재설계)은 STEP 05 뒤에 했습니다. 위 표와 아래 로드맵은 지시서의 단계 이름을 기준으로 적었습니다. 날짜별 기록은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
 
@@ -204,7 +205,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | 12 | Red Team / Blue Team 통합 실증 | Planned |
 | 13 | Final Security & Regression → AI-Integrated Release (v2.0) | Planned |
 
-단계 밖에서 한 일: 수집 범위 확장(Windows, Syslog·JSON, 새 설치, 3노드 측정) — Completed, 안정화·경량화·디자인 개선(12-22~23) — Completed(v1.1.1), 개요 화면 집계(12-23~24) — Completed(v1.1.2), 증거 보강 결함과 두 번째 보안 점검(12-24~25) — Completed(v1.2.0). 단계별 범위는 [ROADMAP](docs/ROADMAP.md)에 있습니다. SOC는 다른 HackNyang 제품의 로그와 경보를 모으는 허브라서, AI를 붙이기 전에 제품군 연동(08)이 먼저입니다.
+단계 밖에서 한 일: 수집 범위 확장(Windows, Syslog·JSON, 새 설치, 3노드 측정) — Completed, 안정화·경량화·디자인 개선(12-22~23) — Completed(v1.1.1), 개요 화면 집계(12-23~24) — Completed(v1.1.2), 증거 보강 결함과 두 번째 보안 점검(12-24~25) — Completed(v1.2.0), 디자인 네 개와 남은 약점(12-25) — Completed(v1.3.0). 단계별 범위는 [ROADMAP](docs/ROADMAP.md)에 있습니다. SOC는 다른 HackNyang 제품의 로그와 경보를 모으는 허브라서, AI를 붙이기 전에 제품군 연동(08)이 먼저입니다.
 
 ## 시스템 요구 사항
 
@@ -216,7 +217,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | RAM | 4 GiB | 4 GiB (노드 3대 이하 실습) · 8 GiB (노드가 더 많거나 부하가 이어질 때) | 4 GiB는 **실측**: 65분 부하(최대 500 EPS) 중 가용 메모리 최저 1.8 GiB, v1.1.0에서 13분 화면 작업 중 최저 1.4 GiB, 둘 다 OOM 0. 4 GiB 미만과 8 GiB는 재지 않았습니다(**추정**) |
 | CPU | 2 vCPU | 4 vCPU | 2 vCPU는 **실측**: 300 EPS까지 유실 0, 300~500 EPS 단계에서 load 최대 5.7~6.7. 먼저 닿는 한계가 메모리가 아니라 CPU와 Wazuh 수집 큐였습니다. 4 vCPU는 그 결과에서 미룬 **추정**입니다 |
 | 디스크 | 20 GiB | 40 GiB 이상 | 구성 요소별 크기는 **실측**(아래 표). 합계는 **추정**: OS 크기를 깨끗한 서버 설치에서 재지 못했습니다. 40 GiB는 검증에 쓴 VM의 크기입니다 |
-| 브라우저 | Chromium 계열 최신 | 같음, 화면 폭 1366 px 이상 | **실측**: 헤드리스 Chromium 159로 1366·1920 폭을 점검했습니다. Firefox와 Safari는 확인하지 않았습니다 |
+| 브라우저 | Chromium 계열 최신 | 같음, 화면 폭 1366 px 이상 | **실측**: Chromium 159로 1366·1920·390 폭, Firefox 159로 1366·390 폭을 점검했습니다. Safari는 확인하지 않았습니다 |
 | 네트워크 | 콘솔 8443/tcp, 에이전트 1514·1515/tcp | Syslog를 받으면 514 | 설치할 때만 인터넷(Wazuh 저장소, PyPI)이 필요합니다. 콘솔 화면은 외부 주소를 부르지 않습니다 |
 
 ### 디스크 실측 (2026-12-15, v1.1.0 설치본)
