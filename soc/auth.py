@@ -31,6 +31,20 @@ def can(user, perm):
     return ROLE_RANK[user["role"]] >= ROLE_RANK[PERMS[perm]]
 
 
+SELF_APPROVAL = "본인이 요청한 것은 본인이 승인할 수 없습니다. 승인 권한이 있는 다른 사람이 승인해야 합니다"
+
+
+def self_approval(c, username, admins=False):
+    """자기 요청을 자기가 승인해도 되는가. 반환: None(안 됨) 또는 되는 까닭('only' = 다른 승인자가 없음, 'setting' = 관리자가 허용함).
+    대응은 두 사람이 보아야 한다: 한 계정이 털리거나 한 사람이 착각해도 다른 사람의 눈을 거친다. 다만 혼자 운영하는 곳에서는 막으면 아무것도 할 수 없으므로 허용하고 기록에 남긴다.
+    임시 비밀번호를 아직 바꾸지 않은 계정은 세지 않는다: 그 사람은 아직 아무것도 승인할 수 없어서, 계정을 만든 순간 혼자 일하던 사람이 막힌다.
+    admins: 관리자도 승인할 수 있는 일(경보 억제)인가. 부르는 쪽이 승인과 같은 트랜잭션 안에서 물어야 그 사이 승인자가 바뀌지 않는다."""
+    if setting(c, "self_approval") is True:
+        return "setting"
+    who = "(responder=1 AND role IN ('analyst','admin'))" + (" OR role='admin'" if admins else "")
+    return None if c.execute(f"SELECT 1 FROM users WHERE disabled=0 AND must_change=0 AND username!=? AND ({who}) LIMIT 1", (username,)).fetchone() else "only"
+
+
 def check_password_policy(pw):
     if len(pw) > MAX_PASSWORD:
         return f"비밀번호는 {MAX_PASSWORD}자까지 쓸 수 있습니다."

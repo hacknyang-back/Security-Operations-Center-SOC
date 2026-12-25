@@ -10,8 +10,8 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, config, db, i18n, routes
-from .webcore import COOKIE, ROUTES, Ctx, Redirect, cfg, get_db, need, render, state, templates
+from . import auth, config, db, i18n, routes, slowguard
+from .webcore import COOKIE, LOOKS, ROUTES, Ctx, Redirect, cfg, get_db, look_of, need, render, state, templates
 
 log = logging.getLogger("hnsoc.web")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, title="HackNyang SOC Sentinel")
@@ -55,9 +55,8 @@ async def on_redirect(request, exc):
 
 def login_form(request, error=None, status=200):
     lang = "en" if request.cookies.get("lang") == "en" else "ko"
-    theme = "dark" if request.cookies.get("theme") == "dark" else "light"
     return templates.TemplateResponse(request, "login.html", {"error": error, "_": i18n.translator(lang), "lang": lang,
-                                                              "theme": theme, "version": config.VERSION}, status_code=status)
+                                                              **look_of(request), "version": config.VERSION}, status_code=status)
 
 
 @app.exception_handler(HTTPException)
@@ -134,7 +133,7 @@ def prefs(ctx: Ctx = Depends(need())):
     resp = RedirectResponse(ctx.back("/"), 303)
     if ctx.f("lang") in ("ko", "en"):
         resp.set_cookie("lang", ctx.f("lang"), max_age=31536000, samesite="strict", secure=True)
-    if ctx.f("design") in ("classic", "ember"):
+    if ctx.f("design") in LOOKS:
         resp.set_cookie("design", ctx.f("design"), max_age=31536000, samesite="strict", secure=True)
     if ctx.f("theme") in ("light", "dark"):
         resp.set_cookie("theme", ctx.f("theme"), max_age=31536000, samesite="strict", secure=True)
@@ -202,10 +201,20 @@ def main():
     if not (w["tls_cert"] and w["tls_key"]):
         raise SystemExit("web.tls_cert / web.tls_key가 설정되지 않았습니다. 세션 쿠키는 HTTPS에서만 전송되므로 "
                          "평문 HTTP로는 시작하지 않습니다 (scripts/gen-tls.sh).")
-    uvicorn.run(app, host=w["host"], port=w["port"], ssl_certfile=w["tls_cert"] or None,
-                ssl_keyfile=w["tls_key"] or None, workers=1, access_log=False, server_header=False,
-                proxy_headers=False,
-                timeout_graceful_shutdown=5)  # 열어 둔 브라우저 연결을 끝없이 기다리면 재시작이 늦어진다(실측: 유휴 연결 하나로 30초 넘게 안 꺼짐)
+    slowguard.raise_open_files()
+    server = uvicorn.Server(uvicorn.Config(app, host=w["host"], port=w["port"], ssl_certfile=w["tls_cert"] or None,
+                                           ssl_keyfile=w["tls_key"] or None, workers=1, access_log=False, server_header=False,
+                                           proxy_headers=False,
+                                           http="soc.slowguard:GuardedProtocol", loop="soc.slowguard:GuardedLoop",
+                                           timeout_graceful_shutdown=5))  # 열어 둔 브라우저 연결을 끝없이 기다리면 재시작이 늦어진다(실측: 유휴 연결 하나로 30초 넘게 안 꺼짐)
+    sockets = slowguard.listen(w["host"], w["port"])
+    log.info("https://%s:%s", w["host"], w["port"])
+    try:
+        server.run(sockets=sockets)
+    except KeyboardInterrupt:
+        pass
+    if not server.started:
+        raise SystemExit(3)      # systemd가 실패로 알게 한다(uvicorn.run과 같은 값)
 
 
 if __name__ == "__main__":

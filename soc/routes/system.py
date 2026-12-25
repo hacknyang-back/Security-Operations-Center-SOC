@@ -37,6 +37,11 @@ def do_backup(c, include_events=False):
     return out
 
 
+def _approvers(c):
+    return {"self_approval": auth.setting(c, "self_approval") is True,
+            "approvers": [r[0] for r in c.execute("SELECT username FROM users WHERE disabled=0 AND responder=1 AND role IN ('analyst','admin') ORDER BY id")]}
+
+
 @router.get("/settings")
 def settings(ctx: Ctx = Depends(need("admin"))):
     c = ctx.db
@@ -44,7 +49,7 @@ def settings(ctx: Ctx = Depends(need("admin"))):
     return render(ctx, "settings.html", users=c.execute("SELECT * FROM users ORDER BY id").fetchall(),
                   retention={**cfg["retention"], **auth.setting(c, "retention", {})}, cfg=cfg,
                   backups=[(os.path.basename(b), os.path.getsize(b), int(os.path.getmtime(b) * 1000)) for b in backups],
-                  w=state["wazuh"], totals=store.totals(c), new_pw=None)
+                  w=state["wazuh"], totals=store.totals(c), new_pw=None, **_approvers(c))
 
 
 @router.post("/settings/users")
@@ -93,7 +98,7 @@ def user_save(ctx: Ctx = Depends(need("admin"))):
         backups = []
         return render(ctx, "settings.html", users=c.execute("SELECT * FROM users ORDER BY id").fetchall(),
                       retention={**cfg["retention"], **auth.setting(c, "retention", {})}, cfg=cfg, backups=backups,
-                      w=state["wazuh"], totals=store.totals(c), new_pw=(username, new_pw))
+                      w=state["wazuh"], totals=store.totals(c), new_pw=(username, new_pw), **_approvers(c))
     return go("/settings", "사용자를 삭제했습니다" if op == "delete" else "사용자 정보를 저장했습니다")
 
 
@@ -106,6 +111,15 @@ def retention_save(ctx: Ctx = Depends(need("admin"))):
     auth.set_setting(ctx.db, "retention", r)
     ctx.audit("settings.retention", None, r)
     return go("/settings", "보존 정책을 저장했습니다. 반입기가 10분 안에 적용합니다(사건 증거 스냅샷은 삭제되지 않음).")
+
+
+@router.post("/settings/approval")
+def approval_save(ctx: Ctx = Depends(need("admin"))):
+    """급할 때의 예외: 다른 승인자가 있어도 자기 요청을 승인할 수 있게 한다. 바꾼 사실과 그렇게 한 승인이 모두 감사 기록에 남는다."""
+    on = ctx.f("self_approval") == "1"
+    auth.set_setting(ctx.db, "self_approval", on)
+    ctx.audit("settings.self_approval", None, {"allowed": on})
+    return go("/settings", "승인 정책을 저장했습니다")
 
 
 @router.post("/settings/backup")

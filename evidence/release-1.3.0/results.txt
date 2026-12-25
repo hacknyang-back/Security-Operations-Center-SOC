@@ -1,0 +1,129 @@
+# v1.3.0 발행 전 점검 결과 — 2026-12-25
+코드: f58ae0b (그 뒤의 커밋은 문서와 이 기록뿐). GitHub Actions 실행 51779078660. 스크립트는 check/
+
+## 자동 시험과 소스 점검
+[우분투 22.04, Python 3.10]
+598 passed in 50.98s
+pip-audit: No known vulnerabilities found
+gitleaks(전체 이력): no leaks found
+bandit: HIGH 0, MEDIUM 38, LOW 36
+[우분투 24.04, Python 3.13]
+598 passed in 55.61s
+
+## 로그 100만 건 (저장소 폴더에서 띄움)
+올린 직후     viewer {'sshd': '8.19초에 멈춤(검색이 오래 걸려 멈췄습니다. 기간을 줄이거…)', 'Failed': '8.17초에 멈춤(검색이 오래 걸려 멈췄습니다. 기간을 줄이거…)'} 분석가 {'sshd': '0.76초', 'Failed': '0.74초'}
+예전 로그를 다 확인하는 데 140초(초당 50줄을 받으면서). 그동안 수집 지연 최대 0.4초, 반입기 메모리 최대 49 MB, 보낸 줄 6990 = 들어온 줄 6990: True
+다 확인한 뒤   viewer {'sshd': '0.86초', 'Failed': '0.83초'} 분석가 {'sshd': '0.77초', 'Failed': '0.74초'}
+
+## 실제 Wazuh를 깐 설치본: v1.2.0 → v1.3.0 → 복구 → 되돌리기 → 다시 올리기
+PASS  서비스 wazuh-manager active
+PASS  서비스 hnsoc-ingest active
+PASS  서비스 hnsoc-web active
+PASS  서비스 계정 hnsoc는 로그인 불가
+PASS  hnsoc는 wazuh 그룹이 아님
+PASS  hnsoc-web이 root가 아님
+PASS  Wazuh API가 127.0.0.1에만 바인딩
+PASS  웹 콘솔이 0.0.0.0에 바인딩되지 않음
+PASS  secrets.env 권한 640 root:hnsoc
+PASS  Indexer·Dashboard·Filebeat 미설치
+PASS  wazuh-manager 버전 고정(apt-mark hold)
+PASS  웹 응답(로그인 화면)
+PASS  기본 Wazuh API 비밀번호(wazuh/wazuh) 거부
+PASS  설치본이 설치 때의 무결성 목록과 같음(soc-ctl verify)
+PASS  새 비밀번호로 로그인
+PASS  사건 만들기 — 303
+PASS  워치리스트 — 303
+PASS  검색 저장 — 303
+PASS  플레이북 저장 — 303
+PASS  보존 정책 — 303
+PASS  억제 규칙 — 303
+PASS  로그를 사건으로 — 303
+PASS  AI 설정 — 303
+PASS  메모 — 303
+PASS  담당자 — 303
+PASS  실행 요청 203.0.113.51 — 303
+PASS  실행 요청 203.0.113.52 — 303
+PASS  상관분석이 만든 사건이 있음
+실패 0건
+실패 0건
+PASS  서비스 wazuh-manager active
+PASS  서비스 hnsoc-ingest active
+PASS  서비스 hnsoc-web active
+PASS  서비스 계정 hnsoc는 로그인 불가
+PASS  hnsoc는 wazuh 그룹이 아님
+PASS  hnsoc-web이 root가 아님
+PASS  Wazuh API가 127.0.0.1에만 바인딩
+PASS  웹 콘솔이 0.0.0.0에 바인딩되지 않음
+PASS  secrets.env 권한 640 root:hnsoc
+PASS  Indexer·Dashboard·Filebeat 미설치
+PASS  wazuh-manager 버전 고정(apt-mark hold)
+PASS  웹 응답(로그인 화면)
+PASS  기본 Wazuh API 비밀번호(wazuh/wazuh) 거부
+PASS  설치본이 설치 때의 무결성 목록과 같음(soc-ctl verify)
+PASS  없어진 행 0 — 366364
+PASS  달라진 행 0
+PASS  설정·비밀값·인증서·플레이북 파일이 같음 — 8개
+PASS  올리기 전의 로그인이 살아 있음
+PASS  다섯 계정 모두 예전 비밀번호로 로그인 — {'admin': 303, 'soc-verify': 303, 'analyst1': 303, 'resp1': 303, 'viewer1': 303}
+PASS  내 플레이북이 열리고 오류가 없음
+PASS  보존 정책이 그대로
+PASS  AI 설정이 그대로
+PASS  판 표시 — 1.3.0
+PASS  admin: 화면 29개 — {}
+PASS  analyst1: 화면 29개 — {'/audit': 403, '/settings': 403}
+PASS  resp1: 화면 29개 — {'/audit': 403, '/settings': 403}
+PASS  viewer1: 화면 29개 — {'/audit': 403, '/settings': 403}
+PASS  승인을 기다리던 실행이 남아 있음 — [3, 4]
+PASS  다른 승인자가 있으면 자기 요청은 승인할 수 없음 — 400
+PASS  다른 승인자가 승인하면 끝까지 됨 — (303, 'succeeded')
+PASS  설정에서 풀면 자기 요청도 승인됨 — (303, 'succeeded')
+PASS  둘 다 감사 기록에 남음
+PASS  분석가가 비밀번호 든 줄을 찾으면 값이 가려져 나옴
+PASS  viewer가 가려진 값으로 찾으면 나오지 않음
+PASS  viewer가 가려질 값으로 거르면 맞든 틀리든 같은 안내
+실패 0건
+PASS  연동 등록
+PASS  실제 https 서버로 연결 테스트 — HTTPS 도달 확인 (HTTP 403). 수집·대응 계약은 미검증 · 0.3초
+PASS  AI 주소가 실제 https 서버에 닿음(AI 서버가 아니므로 오류 응답을 받는다) — AIError: HTTPStatusError: Client error '403 Forbidden' for url 'https://packages.wazuh.com/v1/chat/completions'
+PASS  같은 서버의 AI로 사건 분석(가짜 응답) — {'status': 'done', 'error': None, 'model': 'fake-1', 'duration_ms': 33, 'invalid_refs': '[]', 'sent_evidence': '["E44", "E45", "E46", "E47", "E48", "E49", "E50", "E51", "E52", "E53", "E54", "E55", "E56", "E57", "E58", "E59", "E39", "E40", "E41", "E60", "E42", "E61", "E62", "E63", "E64", "E65", "E66", "E67", "E68", "E43"]'}
+PASS  AI에 보낸 글에 비밀값이 없음
+PASS  한 글자씩 답하는 AI는 정한 시간(10초, 재시도 한 번)에 끝남 — {'status': 'failed', 'error': 'AIError: ReadTimeout: timed out', 'model': 'm', 'duration_ms': 20004, 'invalid_refs': '[]', 'sent_evidence': '["E44", "E45", "E46", "E47", "E48", "E49", "E50", "E51", "E52", "E53", "E54", "E55", "E56", "E57", "E58", "E59", "E39", "E40", "E41", "E60", "E42", "E61", "E62", "E63", "E64", "E65", "E66", "E67", "E68", "E43"]'}
+PASS  아무것도 보내지 않는 연결은 약 10초 뒤 끊김 — 10.0초
+실패 0건
+PASS  복구 명령 — 복구 완료. 직전 상태는 /var/lib/hacknyang-soc/backups/pre-restore-20261225-115745 에 보관했습니다.
+PASS  백업 뒤에 만든 사건이 사라짐
+PASS  모두 로그아웃됨
+PASS  다시 로그인됨
+실패 0건
+PASS  서비스 wazuh-manager active
+PASS  서비스 hnsoc-ingest active
+PASS  서비스 hnsoc-web active
+PASS  서비스 계정 hnsoc는 로그인 불가
+PASS  hnsoc는 wazuh 그룹이 아님
+PASS  hnsoc-web이 root가 아님
+PASS  Wazuh API가 127.0.0.1에만 바인딩
+PASS  웹 콘솔이 0.0.0.0에 바인딩되지 않음
+PASS  secrets.env 권한 640 root:hnsoc
+PASS  Indexer·Dashboard·Filebeat 미설치
+PASS  wazuh-manager 버전 고정(apt-mark hold)
+PASS  웹 응답(로그인 화면)
+PASS  기본 Wazuh API 비밀번호(wazuh/wazuh) 거부
+PASS  설치본이 설치 때의 무결성 목록과 같음(soc-ctl verify)
+PASS  로그인되고 화면이 열림 — {'/': 200, '/alerts': 200, '/explorer?range=7d&q=sshd': 200, '/incidents?status=all': 200, '/playbooks': 200, '/runs': 200, '/settings': 200}
+실패 0건
+PASS  로그인되고 화면이 열림 — {'/': 200, '/alerts': 200, '/explorer?range=7d&q=sshd': 200, '/incidents?status=all': 200, '/playbooks': 200, '/runs': 200, '/settings': 200}
+실패 0건
+
+## 화면
+chromium 159.0.8154.6
+chromium: 화면 152장, 지적 0, 스크립트 오류 0
+firefox 159.0
+firefox: 화면 152장, 지적 0, 스크립트 오류 0
+✗ classic-1366-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /rules 끊긴 낱말: xml 2줄 <td.hint>
+확인 78건: 통과 77, 실패 1
+pages 41 × profiles 8, links 405, forms 35
+지적(묶음 기준): {"화면":1} 합계 1
+
+## 버튼 (앞이 v1.2.0, 뒤가 v1.3.0. 안 되는 8건은 두 판이 같다: 에이전트가 있어야 하는 6건, AI Provider가 있어야 하는 2건)
+버튼·동작 101개, 확인 200건: 통과 191, 실패 9
+버튼·동작 100개, 확인 197건: 통과 189, 실패 8

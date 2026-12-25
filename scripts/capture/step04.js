@@ -77,7 +77,14 @@ const steps = {
     await submit(s.page, 'form[action="/runs"]', { playbook: 'pb-block-ip', agent_id: '001', src_ip: ip });
     const rid = Number((s.page.url().match(/\/runs\/(\d+)/) || [])[1]);
     await until(() => one('SELECT status v FROM playbook_runs WHERE id=?', rid).v === 'waiting_approval', 20);
-    await submit(s.page, 'form[action$="/approve"]', { reason: `${TAG} 재시작 시 중단 표시 확인` });
+    // 이 점검은 한 계정이 요청과 승인을 모두 한다: 승인 정책을 잠깐 풀고 바로 되돌린다(둘 다 감사 기록에 남는다)
+    const policy = on => s.page.evaluate(v => fetch('/settings/approval', { method: 'POST', headers: { 'x-csrf-token': document.querySelector('meta[name=csrf]').content }, body: new URLSearchParams(v ? { self_approval: '1' } : {}) }).then(r => r.status), on);
+    const had = (one("SELECT value v FROM settings WHERE key='self_approval'") || {}).v === 'true';
+    try {
+      if (!had) await policy(true);
+      await s.page.reload();
+      await submit(s.page, 'form[action$="/approve"]', { reason: `${TAG} 재시작 시 중단 표시 확인` });
+    } finally { if (!had) await policy(false); }      // 중간에 실패해도 풀어 둔 채로 두지 않는다
     const ar = q => db('events', "SELECT count(*) n FROM events WHERE kind='alert' AND agent_id='001' AND rule_id=? AND raw LIKE ? AND ts>=?", q, `%"${ip}"%`, t0)[0].n;
     if (!note('재시작 중단', 'db-02가 차단 적용을 보고(규칙 651)', await until(() => ar('651') > 0, 60), `실행 #${rid}`)) return;
     const before = one('SELECT status v FROM playbook_runs WHERE id=?', rid).v;

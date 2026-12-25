@@ -1,13 +1,14 @@
 /* HackNyang SOC Sentinel — 제품 CSS.
-   공통 디자인 체계 HADS(web/static/hn, 패키지 원본 그대로)가 틀·버튼·패널·토큰을 정하고, 이 파일은 그 토큰(--hn-*)으로 SOC 화면의 부품만 그린다.
-   색 값은 여기에 직접 쓰지 않는다(브랜드·위험도 색은 brand/sentinel.css). 불러오는 순서: hn-fonts → hn-tokens → brand/sentinel → hn-components → hn-gauge → app.
+   공통 디자인 체계 HSF 1.3.0(web/static/hn, 릴리스 원본 그대로)이 틀·버튼·토큰과 디자인 네 개를 정하고, 이 파일은 그 토큰(--hn-*)으로 SOC 화면의 부품만 그린다.
+   색 값은 여기에 직접 쓰지 않는다(브랜드·위험도 색은 brand/sentinel.css). 불러오는 순서는 web/templates/_styles.html에 있다.
+   디자인마다 다르게 그릴 부품은 brand/look-ember.css, look-arena.css, look-dense.css에만 적는다(고른 것 하나만 불러온다).
 
    화면 전체가 지키는 규칙
    1. 면은 세 겹이다: 바탕(--hn-bg-page) → 패널(--hn-bg-panel, 머리는 --hn-bg-head 띠) → 입력·버튼(--hn-bg-surface).
    2. 위험도(치명·높음·중간·낮음)는 막대 수(4·3·2·1) + 색 + 글자로 함께 표시한다. 빨강·주황·노랑은 적록 색각에서 색만으로 구분되지 않기 때문이다.
-   3. 상태(정상·주의·위험)는 HADS 상태색 배지 + 글자. 브랜드 분홍은 위험도·상태에 쓰지 않는다(워드마크, 포커스, 지금 메뉴, 링크, 선택 표시에만).
+   3. 상태(정상·주의·위험)는 HSF 상태색 배지 + 글자. 브랜드 분홍은 위험도·상태에 쓰지 않는다(워드마크, 포커스, 지금 메뉴, 링크, 선택 표시에만).
    4. 숫자는 본문 글꼴의 고정폭 숫자(.num), 고정폭 글꼴은 식별자(IP, 규칙 번호, 해시, 명령)에만 쓴다.
-   5. 실선은 관측 사실, 점선은 의견·기록이다(HADS .hn-prov와 같은 규칙): 타임라인, AI 분석 패널, 출처 표시. */
+   5. 실선은 관측 사실, 점선은 의견·기록이다(HSF .hn-prov와 같은 규칙): 타임라인, AI 분석 패널, 출처 표시. */
 
 /* ── 기본 ───────────────────────────────────────────────────────────── */
 .hn{word-break:keep-all;overflow-wrap:break-word}  /* 한글은 단어 단위로, 긴 영문·해시는 칸 안에서 끊는다 */
@@ -21,26 +22,38 @@ code,pre,.mono{font-family:var(--hn-font-mono);font-size:.92em;letter-spacing:0}
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}
 pre{background:var(--hn-code-bg);color:var(--hn-code-text);border:1px solid var(--hn-code-line);border-radius:var(--hn-r-btn);padding:12px 14px;overflow:auto;margin:8px 0;white-space:pre-wrap;word-break:break-all;font-size:12.5px;line-height:1.6}
 kbd{font-family:var(--hn-font-mono);font-size:var(--hn-fs-2xs);color:var(--hn-text-2);background:var(--hn-bg-head);border:1px solid var(--hn-line);border-radius:var(--hn-r-chip);padding:1px 5px;white-space:nowrap}
-.skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:var(--hn-bg-surface);padding:8px;z-index:9}
 .nw,.nowrap{white-space:nowrap}.w60{width:60%}
 
-/* ── 틀: 메뉴, 상단, 상태 줄 ─────────────────────────────────────────── */
-.hn-brand{color:var(--hn-text)}.hn-brand:hover{text-decoration:none}
-.hn-wordmark{line-height:1.15}.hn-wordmark small{display:block;margin-top:1px;font-size:var(--hn-fs-xs);font-weight:600;letter-spacing:0;color:var(--hn-text-2)}
-.hn-nav summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;list-style:none;border-radius:var(--hn-r-btn)}  /* 묶음은 접힌다. 여닫은 상태는 app.js가 기억한다 */
-.hn-nav summary::-webkit-details-marker{display:none}.hn-nav summary:hover{color:var(--hn-text)}
-.hn-nav summary::after{content:"";width:5px;height:5px;margin-right:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);opacity:.7}
-.hn-nav details[open]>summary::after{transform:rotate(45deg)}
-.hn-nav ul{list-style:none;margin:0;padding:0}
-.hn-nav a:hover{text-decoration:none}.hn-nav :focus-visible{outline-offset:-2px}  /* 메뉴는 넘치면 스크롤하는 칸이라 바깥쪽 테두리는 좌우가 잘린다 */
-.hn-nav a>span:first-of-type,.hn-nav .soon>span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hn-nav .soon{display:flex;align-items:center;gap:10px;height:var(--hn-h-nav);padding:0 8px;margin:1px 0;color:var(--hn-text-3);cursor:default}.hn-nav .soon .hn-i{opacity:.6}
-.who{gap:8px}.who-id{flex:1;min-width:0;display:grid;line-height:1.3}.who-id a{color:var(--hn-text);font-weight:600;overflow:hidden;text-overflow:ellipsis}
-.who .role{font-size:var(--hn-fs-2xs);color:var(--hn-text-3)}.who form{display:flex}
-.gsearch{flex:1 1 280px;max-width:520px;display:flex;align-items:center;gap:8px;height:34px;margin-left:12px;padding:0 8px 0 10px;border:1px solid var(--hn-line-strong);border-radius:var(--hn-r-btn);background:var(--hn-bg-surface);color:var(--hn-text-3)}
+/* ── 틀: 메뉴, 상단, 상태 줄. 뼈대와 폭·높이는 HSF가 정하고(data-hn-shell), 여기는 이 제품에만 있는 것을 적는다 ── */
+.hn-brand:hover,.hn-nav a:hover,.hn-pills a:hover,.hn-skip:hover{text-decoration:none}
+.hn-shell .hn-wordmark b{flex:none}.hn-wordmark small{display:block;flex-basis:100%;margin-top:1px;font-size:var(--hn-fs-xs);font-weight:600;letter-spacing:0;color:var(--hn-text-2)}
+/* 묶음 이름은 접는 버튼이다. 여닫은 상태는 app.js가 기억한다 */
+button.hn-nav-label{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:0;border:0;border-radius:var(--hn-r-btn);background:none;box-shadow:none;text-align:left;cursor:pointer}
+button.hn-nav-label:hover{color:var(--hn-text);background:none}
+button.hn-nav-label::after{content:"";width:5px;height:5px;margin-right:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);opacity:.7}
+button.hn-nav-label[aria-expanded=true]::after{transform:rotate(45deg)}
+/* 접힌 묶음: 스크립트가 여닫을 수 있을 때만 감춘다(스크립트가 없으면 전부 펼쳐 둔다). html.js는 scripting 조건을 모르는 옛 브라우저용 */
+/* 여닫는 버튼이 보이는 자리에서만 감춘다: 아이콘 레일(Ember·아레나)과 폭을 접은 메뉴에는 버튼이 없어서, 감추면 열 길이 없다 */
+@media (scripting:enabled) and (max-width:860px){.hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}}
+@media (scripting:enabled) and (min-width:861px){html:not([data-design=ember]) .hn-shell:not(.folded) .hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}}
+@media (max-width:860px){.js .hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}}
+@media (min-width:861px){html.js:not([data-design=ember]) .hn-shell:not(.folded) .hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}
+  html:not([data-design=ember]) .hn-shell.folded .hn-nav .lab{display:none}}
+.hn-nav-label:focus-visible{outline-offset:-2px}
+.hn-shell .hn-nav a.soon{color:var(--hn-text-3);opacity:1}.hn-nav a.soon .hn-i{opacity:.6}
+.hn-nav .hn-rail,.hn-avatar{text-decoration:none}
+.who-id{display:grid;line-height:1.3}.who-id a{color:var(--hn-text);font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.who-id .role{font-size:var(--hn-fs-2xs);color:var(--hn-text-3);overflow:hidden;text-overflow:ellipsis}.hn-side-foot{gap:8px}.hn-side-foot form{display:flex}
+.gsearch{flex:1 1 280px;min-width:120px;max-width:520px;display:flex;align-items:center;gap:8px;height:34px;margin-left:12px;padding:0 8px 0 10px;border:1px solid var(--hn-line-strong);border-radius:var(--hn-r-btn);background:var(--hn-bg-surface);color:var(--hn-text-3)}
 .gsearch input{flex:1;min-width:0;height:100%;padding:0;border:0;background:transparent;font-size:13px}.gsearch input:focus-visible{outline:0}
 .gsearch:focus-within{border-color:var(--hn-brand);box-shadow:0 0 0 3px var(--hn-brand-ring)}
-.prefs{display:flex;gap:4px;align-items:center}
+.hn-topbar .spacer{flex:1 1 0}.prefs{gap:4px}
+/* 화면 모드 고르기: 스크립트 없이도 열리는 <details>. 창과 목록의 모양은 HSF(.hn-pop, .hn-look, .hn-seg) */
+.look{position:relative}.look>summary{display:flex;list-style:none}.look>summary::-webkit-details-marker{display:none}
+.look .hn-pop{position:fixed;top:60px;right:16px;max-height:calc(100dvh - 76px)}
+.look .hn-look{min-height:0;box-shadow:none;white-space:normal;justify-content:start}.look .hn-look:not([aria-pressed=true]):not(:hover){background:none;border-color:transparent}
+.look .hn-look[aria-pressed=true]{border-color:var(--hn-brand);background:var(--hn-brand-soft)}.hn-look small{font-weight:400}
+.look .hn-seg button{min-height:28px;border:0;box-shadow:none;background:none}.look .hn-seg button[aria-pressed=true]{background:var(--hn-bg-surface);box-shadow:var(--hn-shadow-1)}
 .hstat{display:flex;gap:16px;min-width:0}.hstat a{display:inline-flex;align-items:center;gap:6px;color:var(--hn-text-2);font-weight:520}
 .dot::before{content:"";width:8px;height:8px;border-radius:50%;flex:none;background:var(--hn-text-3)}
 .dot.ok::before{background:var(--hn-ok-dot)}.dot.warn::before{background:var(--hn-warn-dot)}.dot.down::before{background:var(--hn-err-dot)}
@@ -106,19 +119,19 @@ button:disabled{opacity:.45;cursor:not-allowed}
 /* ── 표 ──────────────────────────────────────────────────────────────── */
 table.grid{width:100%;border-collapse:separate;border-spacing:0;background:var(--hn-bg-panel);border:1px solid var(--hn-line);border-radius:var(--hn-r-panel);box-shadow:var(--hn-shadow-1)}
 .grid th{position:sticky;top:0;z-index:1;padding:9px 14px;text-align:left;vertical-align:bottom;background:var(--hn-bg-head);color:var(--hn-text-2);font-size:var(--hn-fs-xs);font-weight:600;border-bottom:1px solid var(--hn-line)}
-.grid th:first-child{border-top-left-radius:9px}.grid th:last-child{border-top-right-radius:9px}
+.grid th:first-child{border-top-left-radius:max(0px,var(--hn-r-panel) - 1px)}.grid th:last-child{border-top-right-radius:max(0px,var(--hn-r-panel) - 1px)}
 .grid td{padding:8px 14px;border-bottom:1px solid var(--hn-line-soft);vertical-align:top;overflow-wrap:anywhere}  /* 공백 없는 긴 값이 표를 칸 밖으로 밀지 않게 */
 @media (max-width:1440px){.grid th,.grid td{padding-left:10px;padding-right:10px}}  /* 1366 폭: 열이 많은 표가 화면을 넘지 않게 */
-.grid tr:last-child td{border-bottom:0}.grid tr:last-child td:first-child{border-bottom-left-radius:9px}.grid tr:last-child td:last-child{border-bottom-right-radius:9px}
+.grid tr:last-child td{border-bottom:0}.grid tr:last-child td:first-child{border-bottom-left-radius:max(0px,var(--hn-r-panel) - 1px)}.grid tr:last-child td:last-child{border-bottom-right-radius:max(0px,var(--hn-r-panel) - 1px)}
 .grid tbody tr:hover td{background:var(--hn-bg-hover)}.rows-click tbody tr{cursor:pointer}
-/* 키보드로 고른 현재 행(HADS의 선택 행: 옅은 면 + 3px 잉크 막대), 눌러서 정렬하는 머리글, 표에서 찾기 */
+/* 키보드로 고른 현재 행(HSF의 선택 행: 옅은 면 + 3px 잉크 막대), 눌러서 정렬하는 머리글, 표에서 찾기 */
 .grid tr.cur>td,.grid tr.sel>td{background:var(--hn-bg-select)}.grid tr.cur>td:first-child{box-shadow:inset 3px 0 0 var(--hn-ink)}
 .sortable thead th[tabindex]{cursor:pointer}.sortable thead th[tabindex]:hover,.sortable thead th[aria-sort]{color:var(--hn-text)}
 .sortable thead th[aria-sort=ascending]::after{content:" ▲";font-size:.7em;color:var(--hn-brand)}.sortable thead th[aria-sort=descending]::after{content:" ▼";font-size:.7em;color:var(--hn-brand)}
 .tfind{display:flex;align-items:center;gap:8px;margin:0 0 8px}.tfind .tfilter{width:240px;max-width:100%}
 .grid .msg{max-width:0;width:50%}.grid .msg code{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--hn-text-2)}
 .grid td.r,.grid th.r{text-align:right}
-.grid td.keep{overflow-wrap:normal}  /* 짧은 이름 열(계정, 단계, 동작)은 좁아져도 글자 단위로 끊지 않는다 */.grid td code{word-break:break-all}.grid td.req{min-width:180px}
+.grid td:is(.keep,.r),.parts td{overflow-wrap:normal}  /* 짧은 이름 열(계정, 단계, 동작)과 숫자 열은 좁아져도 글자 단위로 끊지 않는다 */.grid td code{word-break:break-all}.grid td.req{min-width:180px}.grid td.tgt{min-width:7em;max-width:16em;overflow-wrap:break-word}
 .grid input[type=checkbox]{vertical-align:-2px}
 /* 패널 안의 표: 패널 테두리를 그대로 쓰고 머리 띠를 겹치지 않는다 */
 .panel>table.grid{width:calc(100% + 32px);margin:0 -16px;border:0;border-radius:0;box-shadow:none;background:transparent}
@@ -135,7 +148,7 @@ table.grid{width:100%;border-collapse:separate;border-spacing:0;background:var(-
 /* ── 라벨 ────────────────────────────────────────────────────────────── */
 .lab,.sev,.risk{display:inline-block;padding:1px 7px;border:1px solid var(--hn-line);border-radius:var(--hn-r-chip);background:var(--hn-bg-surface);color:var(--hn-text-2);
   font-size:var(--hn-fs-xs);font-weight:600;line-height:18px;letter-spacing:0;white-space:nowrap;vertical-align:middle}
-/* 상태: HADS 상태색(.hn-badge와 같은 조합) */
+/* 상태: HSF 상태색(.hn-badge와 같은 조합) */
 .lab.verified,.lab.ok,.lab.active,.lab.succeeded,.lab.connected,.lab.closed{color:var(--hn-ok);background:var(--hn-ok-soft);border-color:var(--hn-ok-ring)}
 .lab.implemented,.lab.running,.lab.verifying,.lab.investigating,.lab.ack{color:var(--hn-info);background:var(--hn-info-soft);border-color:var(--sev-low-ring)}
 .lab.partial,.lab.warn,.lab.waiting_approval,.lab.pending,.lab.new,.lab.not-tested,.lab.interrupted,.lab.never_connected{color:var(--hn-warn);background:var(--hn-warn-soft);border-color:var(--hn-warn-ring)}
@@ -331,21 +344,24 @@ body.login{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-
   .login main{align-self:start;padding-top:32px}
 }
 
-/* ── 좁은 화면: HADS는 메뉴를 숨기지만 이 콘솔은 메뉴가 유일한 이동 수단이라 위에 펼쳐 둔다 ── */
-.nav-toggle{display:none}
+/* ── 좁은 화면: 메뉴는 HSF의 서랍이다(상단의 메뉴 버튼). 스크립트가 없으면 서랍을 열 수 없으므로 본문 위에 펼쳐 둔다 ── */
 .gap td{color:var(--hn-text-2);background:var(--hn-bg-head);text-align:center}
 @media (max-width:860px){
-  .nav-toggle{display:inline-flex;align-self:flex-start}.nav-toggle[aria-expanded="false"]+.hn-nav{display:none}
-  .hn-shell{display:block;height:auto;min-height:100vh}
-  .hn-side{display:flex;overflow:visible;padding:8px 12px}.hn-side .hn-nav{overflow:visible}.hn-nav ul{display:flex;flex-wrap:wrap;gap:0 4px}
-  .hn-frame{display:block;margin:0 8px 8px;overflow:visible}
-  .hn-topbar{flex-wrap:wrap;gap:8px;padding:8px 12px}.gsearch{order:9;flex-basis:100%;max-width:none;margin-left:0}
-  .hn-main{overflow:visible}.hn-statusbar{flex-wrap:wrap;gap:4px 12px;padding:8px 12px;white-space:normal}
+  .gsearch{order:9;flex-basis:100%;max-width:none;margin-left:0}.hn-shell[data-hn-shell] .hn-nav button.hn-nav-label{min-height:38px}
+  .look .hn-pop{top:56px;right:8px}
+  .hn-frame>.hn-statusbar{overflow-x:auto;scrollbar-width:none}.hn-frame>.hn-statusbar>*{flex:none}  /* 줄어들면 상태와 판 번호가 겹친다 */
   .grid th{position:static}.split,.cols2,.todo{grid-template-columns:minmax(0,1fr)}
   .hn-main :is(button,.btn){max-width:100%;padding-top:5px;padding-bottom:5px;white-space:normal}.chk{white-space:normal}.stack,.inline,.row{min-width:0;max-width:100%}.inline{flex-wrap:wrap}
   .hn-main .grid{display:block;overflow-x:auto}  /* 열이 많은 표는 화면을 밀지 않고 제 칸 안에서 옆으로 넘긴다 */
+  .facts dd{white-space:normal}
+  .hn-main .grid td{overflow-wrap:break-word;max-width:300px}.hn-main .grid .what{min-width:200px}.hn-main .grid .msg{width:240px;min-width:240px;max-width:240px}  /* 옆으로 넘길 수 있으니 낱말을 글자 단위로 끊어 세로로 세우지 않는다 */
+  .todo-steps li{flex-wrap:wrap}.todo-steps li>span{flex-basis:200px}  /* 할 일 문장과 단추가 한 줄에 안 들어가면 단추가 아래로 내려간다 */
+}
+@media (max-width:860px) and (scripting:none){
+  .hn-shell[data-hn-shell]{display:block;height:auto}.hn-shell[data-hn-shell] .hn-side{position:static;width:auto;visibility:visible;transform:none;box-shadow:none}
+  .hn-frame{display:block;overflow:visible}.hn-main{overflow:visible}.hn-menu-btn{display:none}
 }
 @media print{
-  .hn-side,.hn-topbar,.hn-statusbar,.filters,.actions,#drawer{display:none}
-  .hn-shell,.hn-frame{display:block;height:auto;margin:0;border:0;box-shadow:none;overflow:visible}.hn-main{overflow:visible;padding:0}.grid th{position:static}
+  .hn-shell[data-hn-shell] :is(.hn-side,.hn-topbar,.hn-statusbar,.hn-backdrop),.filters,.actions,#drawer{display:none}
+  .hn-shell[data-hn-shell],.hn-shell[data-hn-shell] .hn-frame{display:block;height:auto;margin:0;border:0;box-shadow:none;overflow:visible}.hn-main{overflow:visible;padding:0}.grid th{position:static}
 }

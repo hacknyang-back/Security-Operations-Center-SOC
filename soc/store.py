@@ -6,8 +6,11 @@ import ipaddress
 import json
 import re
 import sqlite3
+import threading
 import time
 import unicodedata
+
+from . import maskcheck
 
 RANGES = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000}
 TOP_FIELDS = {"agent_name", "rule_id", "rule_level", "src_ip", "dst_ip", "user", "decoder", "program", "location"}
@@ -76,7 +79,7 @@ def _masked_desc(text):      # 규칙 설명은 몇 가지가 되풀이된다
 def visible(message, rule_desc, q):
     """마스킹한 사본에서도 검색어가 보이는가(1/0). SQL 함수 hn_visible로 쓴다.
     검색 색인은 원문으로 만든다. 화면에서 가려도 '이 단어가 든 줄이 있는가'를 되물으면 가려진 값을 한 글자씩, 또는 후보를 늘어놓아 알아낼 수 있다.
-    shortcut: 일치한 줄마다 마스킹하므로 줄당 약 30 µs가 든다. viewer가 흔한 단어를 긴 기간으로 찾아 느리면 마스킹한 본문의 색인을 따로 만들 것."""
+    줄마다 마스킹하므로 줄당 약 30 µs가 든다. 가릴 것이 없는 줄은 여기까지 오지 않는다(_VISIBLE, maskcheck.py)."""
     from .masking import mask
     masked = [m for m in (mask(message) if message else None, _masked_desc(rule_desc) if rule_desc else None) if m]
     if not any(n for _, n in masked):
@@ -122,11 +125,26 @@ _NOT_TWIN = ("NOT (e.kind='event' AND e.rule_id IS NOT NULL AND EXISTS (SELECT 1
              " AND a.kind='alert' AND a.rule_id=e.rule_id AND a.location IS e.location AND a.message IS e.message))")
 
 
+# CASE로 적는다: OR로 적으면 SQLite가 하위 질의가 없는 쪽(비싼 함수)부터 계산한다
+_VISIBLE = f"CASE WHEN {maskcheck.CLEAN} THEN 1 ELSE hn_visible(e.message, e.rule_desc, ?) END"
+_GUESSABLE = ("user", "ip", "location", "decoder", "agent", "agent_name", "rule", "group")
+
+
+def _no_guessing(f):
+    """마스킹 사본만 보는 역할이 '가려지는 값'을 필터에 넣으면 거절한다. 화면에서는 [MASKED]로 보이는 값도 똑같이 넣으면 줄이 나오고 틀리면 나오지 않아,
+    후보를 늘어놓아 맞혀 볼 수 있었다. 판단은 넣은 값만 보고 한다: 그런 로그가 있는지 없는지는 거절 여부로도 알 수 없다."""
+    if f.get("masked_only"):
+        from .masking import mask
+        if any(mask(str(f[k]))[1] for k in _GUESSABLE if f.get(k)):
+            raise QueryError("화면에서 가려지는 값(비밀번호, 이메일 주소 등)으로는 거를 수 없습니다. 분석가 이상의 권한이 필요합니다")
+
+
 def where(f, scan=False, by_level=False):
     """전문 조건의 형태 두 가지(결과는 같고 비용이 다르다. 실측은 DECISIONS 18·22):
     기본 — 일치 집합을 먼저 만들고 그 행들을 읽는다. 드문 단어에 빠르다.
     scan — 다른 조건에 맞는 인덱스를 따라가며 일치 여부만 본다. 흔한 단어(일치가 많은 검색어)에 쓴다.
     by_level — 레벨 색인으로 찾는다: 범위(>=) 대신 레벨을 하나씩 적어야 뒤의 시간 범위까지 색인으로 좁혀진다. kind의 +는 kind 색인을 고르지 않게 한다."""
+    _no_guessing(f)
     lo, hi = time_window(f)
     w, p = ["e.ts BETWEEN ? AND ?"], [lo, hi]
     if f.get("kind") in ("alert", "event"):
@@ -164,13 +182,44 @@ def where(f, scan=False, by_level=False):
         # scan: 단항 +로 rowid 조회를 막아 인덱스를 훑으며 일치 여부만 본다
         w.append(("+" if scan else "") + "e.id IN (SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ?)"); p.append(q)
         if f.get("masked_only"):      # 마스킹 사본만 보는 역할: 건수·그래프·상위 값까지 모두 이 조건을 지난다
-            w.append("hn_visible(e.message, e.rule_desc, ?)"); p.append(_viewer_query(q))
+            w.append(_VISIBLE); p.append(_viewer_query(q))
     return " AND ".join(w), p
+
+
+# viewer의 전문 검색은 가릴 것이 있는 줄을 Python으로 확인한다. 그런 줄이 많은 검색이 몰려도 콘솔의 나머지가 돌게 한다:
+# 웹의 작업 스레드 8개 가운데 이 검색이 쓰는 것은 줄 서는 것까지 VIEWER_LINE개이고, 실제로 도는 것은 VIEWER_AT_ONCE개, 하나는 VIEWER_SECONDS초까지다.
+VIEWER_AT_ONCE, VIEWER_LINE, VIEWER_SECONDS = 2, 5, 8
+_line, _turn = threading.BoundedSemaphore(VIEWER_LINE), threading.BoundedSemaphore(VIEWER_AT_ONCE)
+
+
+def _run_viewer(c, sql, p):
+    if not _line.acquire(blocking=False):
+        raise QueryError("지금 검색이 몰려 있습니다. 잠시 뒤에 다시 검색하세요")
+    try:
+        if not _turn.acquire(timeout=VIEWER_SECONDS):
+            raise QueryError("지금 검색이 몰려 있습니다. 잠시 뒤에 다시 검색하세요")
+        try:
+            end = time.monotonic() + VIEWER_SECONDS
+            c.set_progress_handler(lambda: time.monotonic() > end, 200)
+            try:
+                return c.execute(sql, p).fetchall()
+            except sqlite3.OperationalError as e:
+                if "interrupted" in str(e):
+                    raise QueryError("검색이 오래 걸려 멈췄습니다. 기간을 줄이거나 더 드문 단어로 찾으세요")
+                if "mask_check" in str(e):      # 예전 판의 DB: 반입기가 새로 떠서 표를 만들 때까지 줄마다 확인한다
+                    return c.execute(sql.replace(maskcheck.CLEAN, "0"), p).fetchall()
+                raise
+            finally:
+                c.set_progress_handler(None, 0)
+        finally:
+            _turn.release()
+    finally:
+        _line.release()
 
 
 def _run(c, sql, p):
     try:
-        return c.execute(sql, p).fetchall()
+        return _run_viewer(c, sql, p) if _VISIBLE in sql else c.execute(sql, p).fetchall()
     except sqlite3.OperationalError as e:
         if "fts5" in str(e) or "syntax" in str(e) or "unterminated" in str(e):
             raise QueryError(f"검색식 오류: {e}")
@@ -594,6 +643,7 @@ def rule_history(c, since, limit=300):
 
 def live(c, after_id, f, limit=100):
     """실시간 모니터: id가 after보다 큰 최신 레코드(반입 순). 반환: (행들, 한 번에 다 싣지 못해 건너뛴 건수)."""
+    _no_guessing(f)
     w, p = ["e.id>?"], [after_id]
     if f.get("kind") in ("alert", "event"):
         w.append("e.kind=?"); p.append(f["kind"])
@@ -607,7 +657,7 @@ def live(c, after_id, f, limit=100):
     if q:
         w.append("e.id IN (SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ? AND rowid>?)"); p += [q, after_id]
         if f.get("masked_only"):
-            w.append("hn_visible(e.message, e.rule_desc, ?)"); p.append(_viewer_query(q))
+            w.append(_VISIBLE); p.append(_viewer_query(q))
     w = " AND ".join(w)
     rows = _run(c, f"SELECT {COLS} FROM ev.events e WHERE {w} ORDER BY e.id DESC LIMIT ?", p + [limit])
     # 목록의 가장 새 행까지만 센다: 그 뒤에 들어온 행은 건너뛴 것이 아니라 다음 조회에 나온다

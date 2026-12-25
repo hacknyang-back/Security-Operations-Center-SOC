@@ -6,7 +6,7 @@
 - **IMPLEMENTED**: 코드와 자동 테스트(Fixture)만 있다. 실제 엔진으로는 아직 확인하지 않았다.
 - **PARTIAL** 일부만 동작 · **BLOCKED** 외부 조건 때문에 진행 불가 · **NOT TESTED** 만들었지만 실행해 보지 못함 · **PLANNED** 이번 단계 범위 밖 · **NOT CONNECTED** 연결 대상이 제공되지 않음
 
-현재 기준일: 2026-12-25(v1.2.0). VERIFIED는 STEP 01~06에서 실제 Wazuh Manager 4.14.11-1과 에이전트 2대(Linux db-02, Windows DESKTOP-EV2DGOM)로 확인한 항목이다. 12-23에는 격리된 시험 환경(같은 판의 Manager, Linux 에이전트 1대)에서 바뀐 부분을 다시 확인했다. Windows 에이전트와 systemd 설치는 이때 다시 하지 않았다(`VERIFICATION.md`). 12-24에는 같은 환경에서 8시간 연속 수집, 보존 기한 삭제, Linux 에이전트 10대를 확인했다. 12-25에는 Linux 에이전트 6대로 증거 보강, 노드 사이 이동, 차단, 로그인 제한을 다시 확인했다.
+현재 기준일: 2026-12-25(v1.3.0). VERIFIED는 STEP 01~06에서 실제 Wazuh Manager 4.14.11-1과 에이전트 2대(Linux db-02, Windows DESKTOP-EV2DGOM)로 확인한 항목이다. 12-23에는 격리된 시험 환경(같은 판의 Manager, Linux 에이전트 1대)에서 바뀐 부분을 다시 확인했다. Windows 에이전트와 systemd 설치는 이때 다시 하지 않았다(`VERIFICATION.md`). 12-24에는 같은 환경에서 8시간 연속 수집, 보존 기한 삭제, Linux 에이전트 10대를 확인했다. 12-25에는 Linux 에이전트 6대로 증거 보강, 노드 사이 이동, 차단, 로그인 제한을 다시 확인했다.
 "자동 테스트"는 `tests/`(289건, Fixture·스텁), "실데이터 화면"은 설치된 콘솔을 실제 Wazuh 데이터로 연 것을 뜻한다. 화면이 열리는 것만 본 항목은 IMPLEMENTED로 둔다.
 
 ## 기반 (엔진·수집·저장)

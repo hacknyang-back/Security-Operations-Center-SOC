@@ -1,7 +1,7 @@
 {# 공통 매크로 #}
-{# 아이콘: web/static/icons.svg의 선 그림(HADS .hn-i 규격). CSP가 인라인 스타일을 막으므로 같은 출처의 외부 묶음을 <use>로 쓴다 #}
+{# 아이콘: web/static/icons.svg의 선 그림(HSF .hn-i 규격). CSP가 인라인 스타일을 막으므로 같은 출처의 외부 묶음을 <use>로 쓴다 #}
 {% macro ic(name, cls='') %}<svg class="hn-i {{ cls }}" aria-hidden="true"><use href="/static/icons.svg?v={{ asset }}#{{ name }}"/></svg>{% endmacro %}
-{# HADS 링 게이지를 서버에서 그린다(반지름 32, 둘레 201.06). pct는 0~100. 색은 상태(state) 또는 위험도(sev)로 정하고, 같은 뜻을 옆에 글자로도 쓴다 #}
+{# HSF 링 게이지를 서버에서 그린다(반지름 32, 둘레 201.06). pct는 0~100. 색은 상태(state) 또는 위험도(sev)로 정하고, 같은 뜻을 옆에 글자로도 쓴다 #}
 {% macro gauge(pct, text, label, state='', sev='') %}<div class="hn-gauge" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct|round|int }}" aria-label="{{ label }}"{% if state %} data-state="{{ state }}"{% endif %}{% if sev %} data-sev="{{ sev }}"{% endif %}>
 <svg viewBox="0 0 76 76" aria-hidden="true"><circle class="track" cx="38" cy="38" r="32"/><circle class="val" cx="38" cy="38" r="32" stroke-dasharray="201.06" stroke-dashoffset="{{ (201.06 * (1 - [[pct, 0]|max, 100]|min / 100))|round(2) }}"/></svg>
 <div class="hn-gauge-num"><span>{{ text }}</span></div></div>{% endmacro %}

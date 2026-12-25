@@ -2,9 +2,11 @@
 서비스 계정(hnsoc)이 뚫렸을 때 root가 돌리는 명령을 통해 서버 전체로 번지지 않는가를 본다."""
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -132,3 +134,57 @@ def test_backup_chosen_inside_the_data_folder_is_read_as_the_service_account(box
     box.log.write_text("")
     assert box("restore", made).returncode == 0
     assert "hnsoc cat -- " + str(outside) in box.log.read_text()
+
+
+# ---- Wazuh 서명 키: 지문이 맞는 키만 apt가 믿는 자리에 둔다 ----------------------------
+def _key_function():
+    text = (ROOT / "deploy" / "agents" / "install-linux-agent.sh").read_text(encoding="utf-8")
+    return re.search(r"^wazuh_key\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
+
+
+@pytest.fixture
+def keys(tmp_path):
+    if not shutil.which("gpg"):
+        pytest.skip("gpg가 없다")
+    home = Path(tempfile.mkdtemp(prefix="hnsoc-gpg-", dir="/tmp"))      # gpg-agent의 소켓 경로는 길면 안 된다
+    gpg = ["gpg", "--homedir", str(home), "--batch", "--quiet", "--passphrase", "", "--pinentry-mode", "loopback"]
+    out = {}
+    for name in ("good", "evil"):
+        subprocess.run([*gpg, "--quick-gen-key", f"{name}@example.com", "ed25519", "sign", "1d"], check=True, capture_output=True)
+        out[name] = subprocess.run([*gpg, "--armor", "--export", f"{name}@example.com"], check=True, capture_output=True, text=True).stdout
+        found = subprocess.run([*gpg, "--with-colons", "--fingerprint", f"{name}@example.com"], check=True, capture_output=True, text=True).stdout
+        out[name + "_secret"] = subprocess.run([*gpg, "--armor", "--export-secret-keys", f"{name}@example.com"], check=True, capture_output=True, text=True).stdout
+        out[name + "_fpr"] = re.search(r"^fpr:+([0-9A-F]{40}):", found, re.M).group(1)
+    subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], capture_output=True)
+    shutil.rmtree(home)
+    return out
+
+
+def _import_key(tmp_path, served, fpr):
+    """curl과 등록 자리를 가짜로 바꿔 함수만 돌린다."""
+    ring = tmp_path / "wazuh.gpg"
+    (tmp_path / "served").write_text(served)
+    me = f"{os.getuid()} -g {os.getgid()}"
+    body = _key_function().replace("/usr/share/keyrings/wazuh.gpg", str(ring)).replace("-o root -g root", f"-o {me}")
+    r = subprocess.run(["bash", "-c", f'set -euo pipefail\nWAZUH_KEY_FPR={fpr}\ncurl() {{ cp "{tmp_path}/served" "${{@: -1}}"; }}\nk=""; trap \'[ -z "$k" ] || rm -rf -- "$k"\' EXIT\n{body}\nwazuh_key'],
+                       capture_output=True, text=True, timeout=60)
+    return r, ring
+
+
+def test_only_the_expected_signing_key_is_trusted(tmp_path, keys):
+    r, ring = _import_key(tmp_path, keys["good"], keys["good_fpr"])
+    assert r.returncode == 0 and ring.stat().st_size > 0, r.stderr
+    ring.unlink()
+    # 다른 키, 진짜 키에 다른 키를 덧붙인 것, 비밀 키 꾸러미를 덧붙인 것(고리에는 그 공개 키가 들어간다), 키가 아닌 것(안내 페이지), 빈 응답
+    for served in (keys["evil"], keys["good"] + keys["evil"], keys["evil"] + keys["good"], keys["good"] + keys["evil_secret"], keys["evil_secret"] + keys["good"], "<html>sign in</html>", ""):
+        r, ring = _import_key(tmp_path, served, keys["good_fpr"])
+        assert r.returncode != 0 and not ring.exists() and "지문" in r.stderr
+
+
+def test_both_installers_check_the_same_key():
+    agent, manager = ((ROOT / "deploy" / p).read_text(encoding="utf-8") for p in ("agents/install-linux-agent.sh", "wazuh/add-key.sh"))
+    assert _key_function() in manager
+    for text in (agent, manager):
+        assert re.search(r"^WAZUH_KEY_FPR=0DCFCA5547B19D2A6099506096B3EE5F29111145$", text, re.M)
+    for text in (agent, manager, (ROOT / "README.md").read_text(encoding="utf-8")):
+        assert not re.search(r"GPG-KEY-WAZUH[^\n]*\|", text)      # 받은 것을 확인 없이 gpg로 흘려 넣지 않는다

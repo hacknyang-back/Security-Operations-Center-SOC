@@ -417,6 +417,12 @@ def test_admin_deletes_only_disabled_accounts(site):
 
 
 # ---- v1.1.1 --------------------------------------------------------------------
+def httpx_get(client, path, cookie):
+    """쿠키 머리글을 글자 그대로 보낸다(클라이언트가 들고 있는 쿠키는 빼고)."""
+    from fastapi.testclient import TestClient
+    return TestClient(client.app, base_url=str(client.base_url), follow_redirects=False).get(path, headers={"cookie": cookie})
+
+
 def add_alert(uid, ts=None, agent=("001", "db-02"), ip="198.51.100.1", rule="99100", level=3):
     import sqlite3
     from soc import db
@@ -515,17 +521,66 @@ def test_live_api_reports_what_it_skipped(site):
     assert len(d["rows"]) == 100 and d["skipped"] == 20 and d["last"] > last
 
 
-def test_design_is_a_preference_and_classic_is_the_default(site):
+LOOK = {"classic": ('data-design="classic"', None), "ember": ('data-design="ember"', None),
+        "arena": ('data-design="ember"', "arena"), "dense": ('data-design="classic"', "dense")}
+
+
+def test_four_looks_and_classic_is_the_default(site):
     v = site["viewer"]
-    assert "data-design" not in v.get("/").text and "ember.css" not in v.get("/").text
-    r = v.post("/prefs", data={"design": "ember"}, headers={"x-csrf-token": v.csrf})
-    assert "design=ember" in r.headers["set-cookie"]
-    page = v.get("/").text
-    assert 'data-design="ember"' in page and "brand/ember.css" in page
-    v.post("/prefs", data={"design": "../x"}, headers={"x-csrf-token": v.csrf})
-    assert 'data-design="ember"' in v.get("/").text          # 모르는 값은 무시한다
-    v.post("/prefs", data={"design": "classic"}, headers={"x-csrf-token": v.csrf})
-    assert "data-design" not in v.get("/").text
+    first = v.get("/").text
+    assert 'data-design="classic"' in first and "data-skin" not in first and "look-" not in first       # 처음에는 지금까지의 화면과 가장 가까운 것
+    try:
+        for name, (layout, skin) in LOOK.items():
+            r = v.post("/prefs", data={"design": name}, headers={"x-csrf-token": v.csrf})
+            assert f"design={name}" in r.headers["set-cookie"]
+            for path in ("/", "/alerts", "/login"):
+                page = v.get(path).text
+                assert layout in page, (name, path)
+                assert (f'data-skin="{skin}"' in page) if skin else ("data-skin" not in page)
+                for css in re.findall(r'<link rel="stylesheet" href="([^"?]+)', page):
+                    assert v.get(css).status_code == 200, css
+            assert re.search(rf'value="{name}" aria-pressed="true"', v.get("/").text)
+            v.post("/prefs", data={"design": "../x"}, headers={"x-csrf-token": v.csrf})
+            assert layout in v.get("/").text                       # 모르는 값은 무시한다
+    finally:
+        v.post("/prefs", data={"design": "classic"}, headers={"x-csrf-token": v.csrf})
+
+
+def test_saved_display_settings_still_open_a_working_screen(site):
+    """예전 판이 브라우저에 남긴 쿠키(classic·ember × 밝기 × 언어)와 망가진 값. 어느 것도 화면을 깨거나 그대로 화면에 끼어들지 않는다."""
+    v = site["viewer"]
+    base = {k: c for k, c in v.cookies.items() if k not in ("design", "theme", "lang", "nav")}
+    odd = ["", "Ember", "orbit", '"><script>x</script>', "ember arena", "%00", "x" * 3000]
+    combos = [(d, t, lang, n) for d in ("classic", "ember") for t in ("light", "dark") for lang in ("ko", "en") for n in (None,)]
+    combos += [(o, o, o, o) for o in odd] + [("dense", "dark", "ko", "folded"), ("classic", "light", "en", "full")]
+    for design, theme, lang, nav in combos:
+        c = {**base, "design": design, "theme": theme, "lang": lang}
+        if nav is not None:
+            c["nav"] = nav
+        head = "; ".join(f"{k}={x}" for k, x in c.items())
+        r = httpx_get(v, "/alerts", head)
+        assert r.status_code == 200 and "</html>" in r.text, (design, theme)
+        tag = re.search(r"<html[^>]*>", r.text)[0]
+        want = LOOK.get(design, LOOK["classic"])
+        assert want[0] in tag and f'data-theme="{"dark" if theme == "dark" else "light"}"' in tag, (design, tag)
+        assert "<script>x" not in r.text and ('class="hn-shell hn folded"' in r.text) == (nav == "folded")
+
+
+def test_menu_shows_every_page_in_every_look(site):
+    """디자인을 바꿔도 갈 수 있는 화면은 같다. 레일의 아이콘도 실제로 열리는 화면을 가리킨다."""
+    a = site["admin"]
+    seen = {}
+    for name in LOOK:
+        a.post("/prefs", data={"design": name}, headers={"x-csrf-token": a.csrf})
+        page = a.get("/runs").text
+        nav = page[page.index('<nav class="hn-nav'):page.index('<div class="hn-side-foot')]
+        seen[name] = re.findall(r'<a href="([^"]+)" data-id', nav)
+        rails = re.findall(r'class="hn-rail" href="([^"]+)"', nav)
+        assert len(rails) == 6 and set(rails) <= set(seen[name])
+        assert nav.count('aria-current="page"') == 1 and page.count('aria-current="page"') == 2      # 메뉴와 상단 단추
+        assert "준비 중" in nav and 'action="/logout"' in page and "/account/password" in page
+    a.post("/prefs", data={"design": "classic"}, headers={"x-csrf-token": a.csrf})
+    assert len(seen["classic"]) >= 25 and all(x == seen["classic"] for x in seen.values())
 
 
 def bulk_form(page):
@@ -862,3 +917,114 @@ def test_urls_with_a_password_are_not_stored(site):
         assert a.post("/integrations/connectors", data={"_csrf": a.csrf, "name": "x", "type": "y", "base_url": url}).status_code == 400
         assert a.post("/ai/provider", data={"_csrf": a.csrf, "provider": "openai_compat" if "[" in url else "none", "base_url": url}).status_code == 303
     assert "pw12345" not in json.dumps([r[0] for r in c.execute("SELECT value FROM settings")] + [r[0] for r in c.execute("SELECT ifnull(detail,'') FROM audit")])
+
+
+# ---- 연동 연결 테스트: 검사한 주소와 연결한 주소가 같은가 ----------------------------
+def test_connector_test_connects_to_the_address_it_checked(site, monkeypatch):
+    """이름을 검사할 때는 멀쩡한 주소, 연결할 때는 자기 자신으로 답하는 DNS(DNS rebinding)."""
+    import socket
+    from soc.webcore import cfg
+    a, real, asked, went = site["admin"], socket.getaddrinfo, [], []
+
+    def dns(host, port, *args, **kw):
+        if host != "h.example":
+            return real(host, port, *args, **kw)
+        asked.append(host)
+        return real("192.0.2.10" if len(asked) <= 2 else "127.0.0.1", port, *args, **kw)      # 등록 때 한 번, 테스트의 검사 때 한 번
+
+    def connect(address, *args, **kw):
+        went.append(dns(address[0], address[1])[0][4][0])
+        raise ConnectionRefusedError("refused")
+    monkeypatch.setitem(cfg, "connectors", {"allowed_hosts": ["h.example"]})
+    monkeypatch.setattr(socket, "getaddrinfo", dns)
+    assert a.post("/integrations/connectors", data={"_csrf": a.csrf, "name": "rebind", "type": "y", "base_url": "https://h.example/"}).status_code == 303
+    cid = site["db"].execute("SELECT id FROM connectors WHERE name='rebind'").fetchone()[0]
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert a.post(f"/integrations/connectors/{cid}/test", data={"_csrf": a.csrf}).status_code == 303
+    assert went == ["192.0.2.10"]
+    row = site["db"].execute("SELECT status, detail FROM connectors WHERE id=?", (cid,)).fetchone()
+    assert row["status"] == "NOT CONNECTED" and "ConnectError" in row["detail"]
+    a.post(f"/integrations/connectors/{cid}/delete", data={"_csrf": a.csrf})
+
+
+def test_connector_result_is_translated(site):
+    """연결 테스트의 결과는 DB에 한국어로 적힌다. 영어 화면에서는 번역해 보여야 한다(실제 https 서버로 시험하다 찾았다)."""
+    a, db = site["admin"], site["db"]
+    db.execute("INSERT INTO connectors(name,type,base_url,status,detail,last_test) VALUES ('tr','y','https://h.example/','PARTIAL','HTTPS 도달 확인 (HTTP 403). 수집·대응 계약은 미검증',1)")
+    a.cookies.set("lang", "en")
+    try:
+        for path in ("/integrations", "/sources"):
+            assert "HTTPS reachable (HTTP 403)" in a.get(path).text, path
+    finally:
+        a.cookies.delete("lang")
+        db.execute("DELETE FROM connectors WHERE name='tr'")
+
+
+def test_connector_certificate_is_checked_against_the_name(site, tmp_path, monkeypatch):
+    """주소로 연결해도 인증서는 이름으로 확인하고, 상대에게는 이름을 보낸다."""
+    import shutil
+    import ssl
+    import subprocess
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    import httpx
+    from soc.routes import respond
+    if not shutil.which("openssl"):
+        pytest.skip("openssl이 없다")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=h.example", "-addext", "subjectAltName=DNS:h.example",
+                    "-keyout", tmp_path / "k.pem", "-out", tmp_path / "c.pem"], check=True, capture_output=True)
+    hosts = []
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hosts.append(self.headers["Host"])
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Page)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "c.pem"))
+    port = server.server_port
+    try:
+        assert respond._reach(f"https://h.example:{port}/x", ["127.0.0.3", "127.0.0.1"]) == 204      # 앞 주소가 닿지 않으면 다음 주소
+        assert hosts == [f"h.example:{port}"]
+        with pytest.raises(httpx.ConnectError):
+            respond._reach(f"https://other.example:{port}/", ["127.0.0.1"])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_connector_test_ends_on_time_when_the_other_side_answers_slowly(site, monkeypatch):
+    """머리글을 한 글자씩 보내는 상대. 읽을 때마다 시간을 새로 주면 8초가 끝없이 늘어난다."""
+    import socket
+    import threading
+
+    import httpx
+    from soc.routes import respond
+    assert respond.TEST_SECONDS == 8
+    monkeypatch.setattr(respond, "TEST_SECONDS", 1)
+    s = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        c, _ = s.accept()
+        with c:
+            try:
+                c.recv(65536)
+                c.sendall(b"HTTP/1.1 200 OK\r\nX: ")
+                for _ in range(40):
+                    c.sendall(b"a")
+                    time.sleep(.2)
+            except OSError:
+                pass
+    threading.Thread(target=drip, daemon=True).start()
+    t = time.monotonic()
+    with s, pytest.raises(httpx.TimeoutException):
+        respond._reach(f"http://127.0.0.1:{s.getsockname()[1]}/", ["127.0.0.1"])
+    assert .8 < time.monotonic() - t < 2.5

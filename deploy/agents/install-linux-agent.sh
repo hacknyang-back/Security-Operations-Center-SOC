@@ -18,17 +18,35 @@ esac; done
 [[ "$MANAGER" =~ ^[A-Za-z0-9.:-]+$ && "$GROUP" =~ ^[A-Za-z0-9_.,-]+$ && "$VER" =~ ^[0-9.-]+$ ]] || usage
 # Manager도 같은 자리에 등록 비밀번호를 둔다. 여기서 돌리면 아래에서 그 파일을 지우게 된다
 if dpkg -s wazuh-manager >/dev/null 2>&1; then echo "이 서버에는 Wazuh Manager가 있습니다. 에이전트는 다른 VM에 설치하세요" >&2; exit 1; fi
+# Wazuh 패키지에 서명하는 키의 지문. Wazuh가 공개 저장소(wazuh-ansible, wazuh-installation-assistant)와 문서에 적어 둔 값이다. 유효 기간만 늘린 키는 지문이 같다
+WAZUH_KEY_FPR=0DCFCA5547B19D2A6099506096B3EE5F29111145
 OSSEC=/var/ossec PASSFILE=/var/ossec/etc/authd.pass
 enrolled() { [ -s "$OSSEC/etc/client.keys" ]; }
-t=""; trap 'rm -f "$PASSFILE" ${t:+"$t"}' EXIT          # 끝까지 못 가도 비밀번호 파일은 남기지 않는다
+t="" k=""; trap 'rm -f "$PASSFILE" ${t:+"$t"}; [ -z "$k" ] || rm -rf -- "$k"' EXIT          # 끝까지 못 가도 비밀번호 파일은 남기지 않는다
+# 받은 키를 지문으로 확인한 뒤에만 apt가 믿는 자리에 둔다. 내려받는 길이 바뀌었으면(가로챈 연결, 뚫린 서버) 그 키로 서명한 가짜 패키지가 root로 설치된다
+wazuh_key() {
+  k="$(mktemp -d)"
+  curl -fsS https://packages.wazuh.com/key/GPG-KEY-WAZUH -o "$k/key"
+  # 빈 고리에 넣어 본 뒤, 고리에 들어간 주 키의 지문 전부를 본다. 파일만 훑으면 비밀 키 꾸러미에 딸려 들어가는 공개 키를 놓친다
+  local got ring=(--homedir "$k" --batch --quiet --no-default-keyring --keyring "gnupg-ring:$k/ring")
+  gpg "${ring[@]}" --import "$k/key" 2>/dev/null || true
+  got="$(gpg "${ring[@]}" --with-colons --list-keys 2>/dev/null | awk -F: '$1=="pub"{p=1} $1=="fpr"&&p{print $10; p=0}' | paste -sd, -)" || true
+  if [ "$got" != "$WAZUH_KEY_FPR" ]; then
+    echo "Wazuh 서명 키의 지문이 다릅니다. 설치를 멈춥니다(apt에는 아무것도 추가하지 않았습니다)." >&2
+    echo "  받은 키: ${got:-읽을 수 없음}" >&2; echo "  기대한 키: $WAZUH_KEY_FPR" >&2
+    echo "Wazuh가 키를 바꿨다는 공지를 공식 문서에서 확인했을 때만 이 스크립트의 WAZUH_KEY_FPR을 고치세요." >&2
+    return 1
+  fi
+  install -o root -g root -m 0644 "$k/ring" /usr/share/keyrings/wazuh.gpg
+  rm -rf -- "$k"; k=""
+}
 PASS=""
 if ! enrolled; then
   while [ -z "$PASS" ]; do read -rsp "등록 비밀번호(화면에 보이지 않습니다): " PASS || [ -n "$PASS" ] || { echo "입력을 읽지 못했습니다" >&2; exit 1; }; echo; done
 fi
 if ! dpkg -s wazuh-agent >/dev/null 2>&1; then
   apt-get update -qq && apt-get install -y -qq gnupg apt-transport-https curl >/dev/null
-  curl -fsS https://packages.wazuh.com/key/GPG-KEY-WAZUH | gpg --no-default-keyring --keyring gnupg-ring:/usr/share/keyrings/wazuh.gpg --import
-  chmod 644 /usr/share/keyrings/wazuh.gpg
+  wazuh_key
   echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" > /etc/apt/sources.list.d/wazuh.list
   apt-get update -qq
   WAZUH_MANAGER="$MANAGER" WAZUH_AGENT_GROUP="$GROUP" DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "wazuh-agent=$VER"

@@ -185,6 +185,8 @@ def init_events(path, tokenizer="unicode61"):
     c.executescript(EVENTS_SCHEMA.replace("{tokenizer}", tokenizer))
     c.execute("INSERT OR IGNORE INTO meta VALUES('fts_tokenizer', ?)", (tokenizer,))
     _init_source_hours(c)
+    from . import maskcheck
+    maskcheck.init(c)
     return c
 
 

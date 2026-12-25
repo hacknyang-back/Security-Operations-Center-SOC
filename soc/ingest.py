@@ -17,7 +17,7 @@ import sqlite3
 import time
 import zlib
 
-from . import config, db
+from . import config, db, maskcheck
 from .normalize import INSERT_SQL, normalize
 
 log = logging.getLogger("hnsoc.ingest")
@@ -251,6 +251,8 @@ class Tail:
             self.c.execute("BEGIN IMMEDIATE")
             try:
                 inserted = self.c.executemany(INSERT_SQL, rows).rowcount if rows else 0
+                if inserted:
+                    maskcheck.new_rows(self.c)
                 if errs:
                     self.c.executemany("INSERT INTO ingest_errors(ts,path,offset,error,line) VALUES (?,?,?,?,?)", errs)
                 self.total += inserted
@@ -322,6 +324,7 @@ def retention(c, soc_db_path, cfg):
             if cur.rowcount < 2000:
                 break
             time.sleep(0.05)  # 검색 응답 지연을 줄이기 위해 배치 사이에 양보
+    maskcheck.after_retention(c)
     c.execute("DELETE FROM ingest_errors WHERE ts<?", (db.now_ms() - 30 * 86400_000,))
     c.execute("DELETE FROM source_hours WHERE hour<?", (db.now_ms() // 3600_000 - db.SOURCE_HOURS_DAYS * 24,))
     if deleted and min(int(days[k]) for k in ("event_days", "alert_days")) < 1:  # 화면이 세는 24시간 안의 로그까지 지웠다(soc.yaml에만 적을 수 있는 값)
@@ -385,11 +388,25 @@ def run(cfg=None, once=False):
                 retention(c, cfg["soc_db"], cfg)
         except sqlite3.OperationalError as e:  # 잠금·디스크 가득 참: 반입기를 죽이지 않고 다음 주기에 다시
             log.error("housekeeping: %s", e)
+        left = 0
+        if n == 0 and not once:   # 한가할 때만: 업데이트 전에 반입한 줄에 가릴 것이 있는지 조금씩 확인한다
+            try:
+                left = maskcheck.backfill(c)
+                if maskcheck.pending(c):      # 예전 판으로 되돌렸다 온 동안 쌓인, 확인하지 않은 줄
+                    c.execute("BEGIN IMMEDIATE")
+                    try:
+                        left += maskcheck.new_rows(c)
+                        c.execute("COMMIT")
+                    except BaseException:
+                        c.execute("ROLLBACK")
+                        raise
+            except sqlite3.OperationalError as e:
+                log.error("mask check: %s", e)
         if once:
             if n == 0:
                 break
         elif n == 0:
-            time.sleep(icfg["poll_seconds"])
+            time.sleep(min(icfg["poll_seconds"], 0.2) if left else icfg["poll_seconds"])
     try:
         for t in tails:
             t._commit_status(eps=0)

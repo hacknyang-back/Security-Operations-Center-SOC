@@ -1,0 +1,32 @@
+/* Ember 틀(ember, arena)에서 SOC 화면 부품을 그리는 법. 틀·토큰은 HSF(hn/dist)가 정하고 여기는 app.css의 부품 이름만 다룬다.
+   색 값은 쓰지 않는다. 이 파일은 Ember 틀을 고른 화면에서만 불러온다(web/templates/_styles.html).
+   HSF의 Ember와 다르게 둔 것 하나: 표의 행 높이를 키우지 않는다. 한 화면에 보이는 경보 수가 줄기 때문이다. */
+[data-design="ember"] h1{font-size:28px;line-height:1.2;font-weight:640;letter-spacing:-.032em}
+[data-design="ember"] h2{font-weight:640;letter-spacing:-.02em}
+/* 상단: 화면 단추 줄 → 검색 → 설정. 검색은 오른쪽으로 붙는다 */
+[data-design="ember"] .gsearch{flex:0 1 260px;height:38px;margin-left:auto;padding:0 12px 0 14px;border-color:transparent;border-radius:var(--hn-pill);background:var(--hn-bg-panel)}
+[data-design="ember"] .gsearch:focus-within{border-color:var(--hn-brand)}
+[data-design="ember"] .hn-topbar .spacer{display:none}
+[data-design="ember"] .look .hn-pop{top:66px;right:24px}
+/* 레일의 아바타는 비밀번호 변경으로 가는 단추다: 이름 줄이 레일에서는 보이지 않는다 */
+[data-design="ember"] .hn-avatar:hover{background:var(--hn-rail-3)}
+/* 카드: 테두리와 머리 띠 없이 바탕 위에 바로 놓인다 */
+[data-design="ember"] :is(.panel,table.grid,.filters,.facets,.kpi,.acc,.matrix>section,.graph,.flow li){border-color:var(--hn-card-edge);box-shadow:none}
+[data-design="ember"] .panel.opinion{border-color:var(--hn-line-strong)}[data-design="ember"] .approve{border-color:var(--hn-warn-ring)}[data-design="ember"] .flow li{border-top-color:var(--hn-text-3)}
+[data-design="ember"] .flow li.succeeded{border-top-color:var(--hn-ok-dot)}[data-design="ember"] .flow li.failed{border-top-color:var(--hn-err-dot)}
+[data-design="ember"] .flow li:is(.running,.verifying){border-top-color:var(--hn-info)}[data-design="ember"] .flow li.waiting_approval{border-top-color:var(--hn-warn-dot)}
+[data-design="ember"] .kpi.bad{border-color:color-mix(in srgb,var(--hn-err) 55%,var(--hn-line))}[data-design="ember"] .kpi.warn{border-color:color-mix(in srgb,var(--hn-warn) 45%,var(--hn-line))}
+[data-design="ember"] .panel>:is(h2,h3,.panel-head):first-child{min-height:0;margin-bottom:12px;padding:14px 18px 2px;border-bottom:0;background:none;font-size:16px;font-weight:640}
+[data-design="ember"] .panel>:is(h2,h3,.panel-head):first-child+:is(table.grid,.ents){margin-top:-6px}
+[data-design="ember"] .approve>h2:first-child{padding:10px 18px;background:var(--hn-warn-soft)}
+[data-design="ember"] .grid th{background:var(--hn-bg-panel);color:var(--hn-text-3)}
+[data-design="ember"] .kpi b{font-size:34px;font-weight:600;letter-spacing:-.035em}
+/* 단추와 입력은 둥글게. 여러 줄 입력과 목록 상자는 모서리만 둥글다 */
+[data-design="ember"] .hn-main :is(button,.btn):not(.cite,.hn-look){padding-left:15px;padding-right:15px;border-radius:var(--hn-pill);box-shadow:none}
+[data-design="ember"] .hn-main :is(input:not([type=checkbox],[type=radio],[type=file]),select){border-radius:var(--hn-pill);padding-left:14px;padding-right:14px}
+[data-design="ember"] .hn-main select[multiple]{border-radius:var(--hn-r-btn)}
+[data-design="ember"] .tabs{gap:4px;border-bottom:0}
+[data-design="ember"] .tabs a{height:36px;padding:0 15px;margin:0;border-bottom:0;border-radius:var(--hn-pill);color:var(--hn-text-2)}
+[data-design="ember"] .tabs a:hover{background:var(--hn-bg-active)}[data-design="ember"] .tabs a[aria-current]{background:var(--hn-ink);color:var(--hn-on-ink)}
+@media (max-width:860px){[data-design="ember"] h1{font-size:24px}[data-design="ember"] .gsearch{flex:1 1 100%;margin-left:0}[data-design="ember"] .look .hn-pop{top:62px;right:8px}}
+@media (forced-colors:active){[data-design="ember"] .tabs a[aria-current]{outline:2px solid Highlight;outline-offset:-2px}}

@@ -1,35 +1,45 @@
-"""공통 디자인 체계(HADS, web/static/hn)는 패키지 원본 그대로여야 하고, 화면은 정해진 순서로 불러야 한다."""
+"""공통 디자인 체계(HSF, web/static/hn)는 릴리스 원본 그대로여야 하고, 화면은 정해진 순서로 불러야 한다."""
 import hashlib
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 HN = ROOT / "web" / "static" / "hn"
 
 
 def test_vendored_design_system_is_unmodified():
-    """패키지가 함께 준 SHA256SUMS와 한 글자도 다르지 않다(examples/는 싣지 않았다). 고칠 것은 brand/sentinel.css와 app.css에서 고친다."""
-    rows = [line.split(None, 1) for line in (HN / "SHA256SUMS").read_text().splitlines() if line.strip()]
-    rows = [(h, name.strip().lstrip("*")) for h, name in rows if not name.strip().lstrip("*").startswith("examples/")]
-    assert len(rows) >= 8, rows
-    bad = [name for h, name in rows if hashlib.sha256((HN / name).read_bytes()).hexdigest() != h]
-    assert not bad, bad
+    """HSF 릴리스의 파일과 한 글자도 다르지 않다. 해시는 HSF의 tools/vendor.py가 적은 잠금 파일에 있다. 고칠 것은 brand/와 app.css에서 고친다."""
+    lock = json.loads((HN / "hn-foundation.lock.json").read_text())
+    assert (lock["package"], lock["version"]) == ("hacknyang-shared-foundation", "1.3.0")
+    # 잠금 파일을 파일과 함께 고쳐도 잡히게, 화면이 쓰는 것은 릴리스 묶음의 해시를 여기에도 적어 둔다
+    release = {"dist/hn-foundation.css": "895527c1ac0ded73", "dist/skins/arena.css": "b2c1b46d177e9619", "dist/skins/dense.css": "9b6ac9aa998a7d8d"}
+    assert all(lock["files"][f].startswith(h) for f, h in release.items())
+    here = {str(p.relative_to(HN)) for p in HN.rglob("*") if p.is_file()} - {"hn-foundation.lock.json"}
+    assert here == set(lock["files"])                                   # 섞여 들어온 파일도, 빠진 파일도 없다
+    assert not [f for f, h in lock["files"].items() if hashlib.sha256((HN / f).read_bytes()).hexdigest() != h]
     # 글꼴과 라이선스 전문이 함께 있다(NOTICE에 적은 것)
     for f in ("PretendardVariable.woff2", "JetBrainsMono-Regular.woff2", "JetBrainsMono-SemiBold.woff2", "LICENSE.Pretendard.txt", "LICENSE.JetBrainsMono.txt"):
         assert (HN / "fonts" / f).stat().st_size > 1000, f
     notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
-    assert "Pretendard" in notice and "SIL Open Font License" in notice and "HackNyang Admin Design System" in notice
+    assert "Pretendard" in notice and "SIL Open Font License" in notice and "HackNyang Shared Foundation" in notice
 
 
-def test_pages_load_tokens_brand_components_then_product_css():
-    order = ["hn-fonts.css", "hn-tokens.css", "brand/sentinel.css", "hn-components.css", "app.css"]
+def test_pages_load_foundation_skin_brand_then_product_css():
+    html = (ROOT / "web" / "templates" / "_styles.html").read_text(encoding="utf-8")
+    order = ["hn-fonts.css", "hn-foundation.css", "dist/skins/{{ look.skin }}.css", "brand/sentinel.css", "static/app.css", "brand/look-ember.css", "brand/look-{{ look.skin }}.css"]
+    at = [html.index(x) for x in order]
+    assert at == sorted(at), at
     for page in ("base.html", "login.html"):
-        html = (ROOT / "web" / "templates" / page).read_text(encoding="utf-8")
-        at = [html.index(x) for x in order]
-        assert at == sorted(at), (page, at)
+        assert '{% include "_styles.html" %}' in (ROOT / "web" / "templates" / page).read_text(encoding="utf-8"), page
     # 제품 CSS는 색 값을 직접 쓰지 않는다: 색은 공통 토큰과 브랜드 파일에서만 온다
-    css = re.sub(r"/\*.*?\*/", "", (ROOT / "web" / "static" / "app.css").read_text(encoding="utf-8"), flags=re.S)
-    assert not re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", css)
+    for f in ("app.css", "brand/look-ember.css", "brand/look-arena.css", "brand/look-dense.css"):
+        css = _plain((ROOT / "web" / "static" / f).read_text(encoding="utf-8"))
+        assert not re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|oklch\(", css), f
 
 
 def test_chart_axis_helpers():
@@ -44,13 +54,41 @@ def test_chart_axis_helpers():
     assert comma(1234567) == "1,234,567" and comma("-") == "-"
 
 
-# ---- 선택형 디자인 Ember --------------------------------------------------------
+# ---- 디자인 네 개(HSF 1.3.0) ----------------------------------------------------
+STATIC = ROOT / "web" / "static"
+MODES = {"classic": ("classic", None), "ember": ("ember", None), "arena": ("ember", "arena"), "dense": ("classic", "dense")}
+
+
+def _plain(css):
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
 def _tokens(text, selector):
-    """선택자 블록에서 --이름:#색 을 읽는다."""
+    """선택자가 정확히 같은 블록에서 --이름:#색 을 읽는다."""
     out = {}
-    for body in re.findall(re.escape(selector) + r"\s*\{(.*?)\}", re.sub(r"/\*.*?\*/", "", text, flags=re.S), re.S):
-        out.update(re.findall(r"(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b", body))
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", _plain(text)):
+        if " ".join(sel.split()) == selector:
+            out.update(re.findall(r"(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b", body))
     return out
+
+
+def _mode(name, theme):
+    """그 디자인·밝기에서 쓰이는 색 토큰: 불러오는 순서대로 덮어쓴다."""
+    layout, skin = MODES[name]
+    base, brand = ((STATIC / p).read_text(encoding="utf-8") for p in ("hn/dist/hn-foundation.css", "brand/sentinel.css"))
+    root = ':root, [data-theme="light"]'
+    t = {**_tokens(base, root), **_tokens(base, ":root")}
+    if theme == "dark":
+        t.update(_tokens(base, '[data-theme="dark"]'))
+    t.update(_tokens(base, f'[data-design="{layout}"]'))
+    t.update(_tokens(base, f'[data-design="{layout}"][data-theme="{theme}"]'))
+    if skin:
+        t.update(_tokens((STATIC / "hn" / "dist" / "skins" / f"{skin}.css").read_text(encoding="utf-8"), f':root[data-skin="{skin}"][data-theme="{theme}"]'))
+    t.update(_tokens(brand, root))
+    if theme == "dark":
+        t.update(_tokens(brand, '[data-theme="dark"]'))
+    t.update(_tokens(brand, f'[data-skin="{skin}"][data-theme="{theme}"]'))
+    return t
 
 
 def _contrast(a, b):
@@ -62,39 +100,99 @@ def _contrast(a, b):
     return (hi + .05) / (lo + .05)
 
 
-def test_ember_only_adds_and_keeps_text_readable():
-    static = ROOT / "web" / "static"
-    ember = (static / "brand" / "ember.css").read_text(encoding="utf-8")
-    code = re.sub(r"/\*.*?\*/", "", ember, flags=re.S)
-    # Classic에 영향을 주지 않는다: 모든 선택자가 [data-design="ember"] 안에 있다
-    for sel in re.findall(r"([^{}]+)\{[^{}]*\}", code):
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("name", list(MODES))
+def test_text_is_readable_in_every_look(name, theme):
+    """글자 대비 4.5:1(WCAG AA). 상태·위험도 낱말은 자기 색 바탕 위에서도 읽혀야 한다."""
+    t = _mode(name, theme)
+    low = []
+    for ground in ("page", "bar", "panel", "head", "surface", "hover", "select"):
+        for text in ("text", "text-2", "text-3"):
+            low.append((text, ground, _contrast(t[f"--hn-{text}"], t[f"--hn-bg-{ground}"])))
+    low.append(("brand-text", "page", _contrast(t["--hn-brand-text"], t["--hn-bg-page"])))      # 패널 밖의 링크
+    assert _contrast(t["--hn-brand"], t["--hn-bg-page"]) >= 3, "포커스 링"
+    for ground in ("--hn-bg-panel", "--hn-bg-surface"):
+        for text in ("brand-text", "ok", "warn", "err", "info"):
+            low.append((text, ground, _contrast(t[f"--hn-{text}"], t[ground])))
+    for text in ("ok", "warn", "err", "info"):
+        low.append((text, "soft", _contrast(t[f"--hn-{text}"], t[f"--hn-{text}-soft"])))
+    for soft in ("--hn-info-soft", "--hn-warn-soft", "--sev-high-soft", "--hn-err-soft", "--hn-brand-soft"):      # 위험도 라벨과 인용 표시: 본문색 글자
+        low.append(("text", soft, _contrast(t["--hn-text"], t[soft])))
+    low.append(("on-ink", "ink", _contrast(t["--hn-on-ink"], t["--hn-ink"])))
+    bad = [(a, b, round(r, 2)) for a, b, r in low if r < 4.5]
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("layout,skin", [("ember", None), (None, "arena"), (None, "dense")])
+def test_a_look_changes_only_itself(layout, skin):
+    """디자인 하나를 고친 것이 다른 디자인에 번지지 않는다: 모든 규칙이 자기 속성 안에 있다. 상태·위험도·브랜드 색의 뜻도 바꾸지 않는다."""
+    css = _plain((STATIC / "brand" / f"look-{layout or skin}.css").read_text(encoding="utf-8"))
+    scope = f'[data-design="{layout}"]' if layout else f':root[data-skin="{skin}"]'
+    depth, start, tops = 0, 0, []
+    for i, c in enumerate(css):
+        if c == "{":
+            if depth == 0:
+                tops.append(css[start:i].strip())
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            assert depth >= 0
+            if depth == 0:
+                start = i + 1
+    assert depth == 0 and tops
+    inner = [m.strip() for m in re.findall(r"@media[^{]*\{\s*([^{}]+)\{", css)]
+    for sel in [x for x in tops if not x.startswith("@media")] + inner:
         flat = sel
         while re.search(r"\([^()]*\)", flat):                 # 괄호 안의 쉼표(:is(a,b))는 선택자를 나누지 않는다
             flat = re.sub(r"\([^()]*\)", "", flat)
         for one in flat.split(","):
-            assert one.strip().startswith('[data-design="ember"]'), one
-    # 상태·위험도·브랜드 색의 뜻은 디자인이 바꾸지 않는다
-    assert not re.findall(r"--(?:hn-(?:ok|warn|err|info|perm|brand)|sev)[\w-]*\s*:", code)
-    base, brand = ((static / p).read_text(encoding="utf-8") for p in ("hn/css/hn-tokens.css", "brand/sentinel.css"))
-    for theme, sel in (("light", ':root, [data-theme="light"]'), ("dark", '[data-theme="dark"]')):
-        t = {**_tokens(base, sel), **_tokens(brand, sel), **_tokens(ember, f'[data-design="ember"][data-theme="{theme}"]')}
-        low = []
-        for ground in ("page", "bar", "panel", "head", "surface", "hover", "select"):
-            for text in ("text", "text-2", "text-3", "brand-text", "ok", "warn", "err", "info"):
-                r = _contrast(t[f"--hn-{text}"], t[f"--hn-bg-{ground}"])
-                # 상태 낱말은 패널·표 면(panel, surface)과 자기 색 바탕 위에 놓인다
-                if r < 4.5 and not (text in ("ok", "warn", "err", "info", "brand-text") and ground not in ("panel", "surface")):
-                    low.append((theme, text, ground, round(r, 2)))
-        for fg, bg in (("--rail-text", "--rail"), ("--rail-on", "--rail-2"), ("--rail-pink", "--rail"), ("--rail-pink", "--rail-2")):
-            if _contrast(t[fg], t[bg]) < 4.5:
-                low.append((theme, fg, bg))
-        assert not low, low
+            assert one.strip().startswith(scope), one
+    assert not re.findall(r"--(?:hn-(?:ok|warn|err|info|perm|brand)|sev)[\w-]*\s*:", css)
 
 
-def test_ember_recolours_every_text_in_the_dark_rail():
-    """레일은 라이트 테마에서도 어둡다. 자식 규칙이 제 색을 따로 정한 글자(제품 이름, 역할)가 남으면 어두운 바탕에 어두운 글자가 된다."""
-    static = ROOT / "web" / "static"
-    ember = re.sub(r"/\*.*?\*/", "", (static / "brand" / "ember.css").read_text(encoding="utf-8"), flags=re.S)
-    light = [sel for body in re.findall(r"([^{}]+)\{[^{}]*color:var\(--rail-(?:text|on|pink)\)[^{}]*\}", ember) for sel in body.split(",")]
-    for part in (".hn-wordmark span", ".hn-wordmark small", ".hn-wordmark b", ".who .role", ".who-id a", ".hn-nav summary", ".hn-nav-label"):
-        assert any(s.strip().endswith(part) for s in light), part
+def test_frame_script_and_markup_agree():
+    """틀의 움직임(app.js)이 찾는 것이 화면에 있고, 스크립트가 없어도 메뉴와 화면 모드를 쓸 수 있다."""
+    html = (ROOT / "web" / "templates" / "base.html").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    css = _plain((STATIC / "app.css").read_text(encoding="utf-8"))
+    for part in ("data-hn-shell", "hn-menu-btn", "hn-nav-label", "hn-rail", "hn-nsec-l", "hn-pills", "data-nav-close", 'class="look"', "data-g="):
+        assert part in html, part
+    assert "'hnsoc-nav' + sec.dataset.g" in js                 # 예전 판이 브라우저에 기억해 둔 묶음 상태를 그대로 읽는다
+    assert "(scripting:none)" in css
+    icons = (STATIC / "icons.svg").read_text(encoding="utf-8")
+    for name in set(re.findall(r"ic\('([a-z]+)'", html)) | set(re.findall(r"'[^']*': '([a-z]+)'", html)):
+        assert f'id="{name}"' in icons, name
+
+
+def test_a_closed_group_can_always_be_opened():
+    """접힌 묶음을 감추는 규칙은 여닫는 버튼이 보이는 자리에만 걸린다. 버튼이 없는 아이콘 레일(Ember·아레나)과 폭을 접은 메뉴에서 감추면 그 묶음에 갈 길이 없다."""
+    css = _plain((STATIC / "app.css").read_text(encoding="utf-8"))
+    hits = 0
+    for media, body in re.findall(r"@media([^{]*)\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}", css):
+        for sel, rule in re.findall(r"([^{}]+)\{([^{}]*)\}", body):
+            if "aria-expanded=false]~.hn-nsec-l" in sel and "display:none" in rule:
+                hits += 1
+                assert "scripting:enabled" in media or ".js" in sel                       # 스크립트가 없으면 전부 펼쳐 둔다
+                assert "max-width:860px" in media or ("min-width:861px" in media and ":not([data-design=ember])" in sel and ".hn-shell:not(.folded)" in sel), sel
+    assert hits == css.count("aria-expanded=false]~.hn-nsec-l") >= 2                          # 조건 없는 규칙이 따로 있지 않다
+
+
+def test_every_static_file_is_in_the_repository():
+    """.gitignore의 dist/ 한 줄 때문에 디자인 파일이 커밋에서 빠졌고, 만든 사람의 폴더에서만 시험이 통과했다."""
+    if not (ROOT / ".git").exists() or not shutil.which("git"):
+        pytest.skip("git 저장소가 아니다")
+    r = subprocess.run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "web", "soc", "deploy", "scripts"], cwd=ROOT, capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip("git을 쓸 수 없다")
+    assert not [f for f in r.stdout.split("\n") if f and "__pycache__" not in f and "node_modules" not in f]
+
+
+def test_narrow_tables_do_not_stand_words_on_end():
+    """390px에서 표의 제목이 한 글자씩 세로로 서고 점수 "+48"이 "+4"와 "8"로 갈라졌다. 실제 브라우저의 확인은 scripts/capture의 '끊긴 낱말'이 한다."""
+    css = _plain((STATIC / "app.css").read_text(encoding="utf-8"))
+    assert re.search(r"\.grid td:is\(\.keep,\s*\.r\),\s*\.parts td\s*\{overflow-wrap:\s*normal", css)
+    narrow = css[css.index(".gsearch{order:9"):css.index("(scripting:none)")]
+    assert ".hn-main .grid{display:block;overflow-x:auto}" in narrow       # 옆으로 넘길 수 있어야 낱말을 지킬 수 있다
+    assert ".hn-main .grid td{overflow-wrap:break-word" in narrow
+    assert ".hn-frame>.hn-statusbar>*{flex:none}" in narrow
+    assert ".facts dd{white-space:normal}" in narrow                        # 실행 화면의 시각 셋이 한 줄로 서서 화면을 옆으로 밀었다
