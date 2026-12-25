@@ -109,7 +109,7 @@ flowchart LR
 - **Lab Edition**: Wazuh Manager만 설치합니다. Indexer·Dashboard·Filebeat에 의존하는 기능(취약점 탐지 등)은 지원하지 않는다고 화면에 표시합니다.
 - **프로세스 둘, 서비스 계정 하나**: `hnsoc-ingest`와 `hnsoc-web`은 로그인할 수 없는 계정 `hnsoc`로 돌고 root가 아닙니다. 반입기는 Wazuh 로그를 읽기만 하고, 웹은 이벤트 DB를 읽기 전용으로 붙입니다.
 - **Wazuh 계정 분리**: SOC 설정에는 Wazuh 관리자 계정이 없습니다. 조회 계정과 대응 계정을 나누고, 대응 계정은 Manager 자신(agent 000)에 대한 Active Response가 거부됩니다.
-- **프런트엔드**: Jinja2 서버 렌더링과 순수 JS/CSS. 화면 틀과 부품은 HackNyang 공통 디자인 체계(HADS 1.0.0, LAC와 같은 패키지)를 그대로 쓰고, 글꼴(Pretendard, JetBrains Mono)을 제품에 실었습니다. 외부 스크립트·글꼴·CDN을 부르지 않습니다. 기본 디자인은 Classic이고, 상단의 팔레트 버튼으로 Ember(따뜻한 바탕색과 접히는 아이콘 메뉴)를 고를 수 있습니다. 둘 다 라이트·다크를 지원합니다.
+- **프런트엔드**: Jinja2 서버 렌더링과 순수 JS/CSS. 화면 틀과 부품은 HackNyang 공통 디자인 체계(HSF 1.3.0)를 그대로 쓰고, 글꼴(Pretendard, JetBrains Mono)을 제품에 실었습니다. 외부 스크립트·글꼴·CDN을 부르지 않습니다. 기본 디자인은 클래식이고, 상단의 화면 모드에서 Ember(따뜻한 바탕색과 아이콘 메뉴), 아레나(각진 모양), 한 화면(촘촘한 간격)으로 바꿀 수 있습니다. 넷 다 라이트와 다크가 있습니다.
 
 설계 근거는 [ARCHITECTURE](docs/ARCHITECTURE.md), [DATA_MODEL](docs/DATA_MODEL.md), [DECISIONS](docs/DECISIONS.md)에 있습니다.
 
@@ -178,6 +178,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | **12-22~23** 안정화·정확성 (v1.1.1) | 새 기능 없이 수집 복구, SSH 출발지 위조, 상관분석, SOAR 상태, 화면 정확성의 결함 수정, 조회·유휴 부담 감소, 선택 디자인 Ember | 자동 테스트 84 → 277건, 실제 Wazuh로 회전 중 강제 종료·DB 잠금·79분 연속 수집(앞선 후보 판)에서 유실·중복 0 ([결과](SOC-RESULT.md)) |
 | **12-23~24** 개요 집계·내구 확인 (v1.1.2) | 새 기능 없이 데이터 소스 요약을 시간별 집계로 바꿈. 8시간 연속 수집, 보존 삭제, 에이전트 10대 확인 | 자동 테스트 289건, 8시간 수집에서 유실·중복 0 ([기록](VERIFICATION.md)) |
 | **12-24~25** 증거 보강 결함·보안 점검 (v1.2.0) | 사건에 로그를 묶는 기준을 노드·시간·주소로 바꿈, 노드 사이 이동 탐지, 로그·비밀값·로그인·대응 쪽 약점 수정, 학생용 [보안 점검 기록](docs/SECURITY_LESSONS.md) | 자동 테스트 435건, 실제 Wazuh에서 확인 ([기록](VERIFICATION.md)) |
+| **12-25** 디자인 네 개·남은 약점 (릴리스 전) | 공통 디자인 체계 HSF 1.3.0으로 클래식(기본)·Ember·아레나·한 화면, viewer의 느린 검색과 필터로 맞히기, 자기 승인, 느린 연결 등 수정, [개발 기록](docs/DEVELOPMENT_LOG.md) | 자동 테스트 435 → @N@건. 실제 브라우저와 실제 Wazuh에서는 확인 전([할 일](docs/TO_VERIFY.md)) |
 
 개발 중 단계 이름과 실제 작업이 어긋난 적이 있습니다. "STEP 02"와 "STEP 03"이라는 이름으로 한 일은 각각 화면 동작 검증과 수집 범위 확장이었고, 지시서의 STEP 03(UI/UX 재설계)은 STEP 05 뒤에 했습니다. 위 표와 아래 로드맵은 지시서의 단계 이름을 기준으로 적었습니다. 날짜별 기록은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
 

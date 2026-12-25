@@ -153,7 +153,13 @@
 | `total`, `errors` | INTEGER | 누적 반입 건수(중복 제외), 누적 오류 수 |
 | `updated` | INTEGER | 갱신 시각. 웹은 15초 넘게 멈추면 반입기 `down`으로 본다 |
 
-**meta** — `key` TEXT PK, `value` TEXT. 지금 쓰는 키는 `fts_tokenizer` 하나다.
+**meta** — `key` TEXT PK, `value` TEXT. 지금 쓰는 키: `fts_tokenizer`, 그리고 `mask_check`의 상태인 `mask_rules`(확인할 때의 마스킹 규칙 지문), `mask_from`(이 번호부터 확인이 끝남), `mask_seen`(확인한 마지막 새 줄).
+
+**mask_check** — `id` INTEGER PK(`events.id`). 마스킹이 무언가를 가리거나 아직 확인하지 않은 줄의 번호. viewer의 전문 검색(`store._VISIBLE`)만 읽는다.
+
+- `events`의 INSERT 트리거 `events_mi`가 모든 새 줄을 넣고, 반입기가 확인해 가릴 것이 없는 줄만 뺀다. DELETE 트리거 `events_md`가 지운 줄을 뺀다. 이 표를 모르는 예전 판이 넣은 줄도 그래서 "확인 필요"로 남는다.
+- 어떤 줄을 깨끗하다고 보는 조건은 셋 모두다: 번호가 `mask_from` 이상, `mask_rules`가 지금 코드의 지문과 같음, 표에 없음. 하나라도 아니면 줄마다 마스킹해 확인한다(느릴 뿐 결과는 같다).
+- `soc/masking.py`가 바뀐 판을 처음 켜면 처음부터 다시 확인한다. 8,192자가 넘는 줄은 확인하지 않고 표에 둔다.
 
 **source_hours** — 데이터 소스(자산 × 위치)별 한 시간 집계. `store.sources`(개요, 데이터 소스, 자산 상세)가 읽는다. 기본 키 `(hour, agent_id, location)`, WITHOUT ROWID.
 
@@ -224,7 +230,7 @@
 | `detail` | TEXT | JSON |
 | `ip` | TEXT | 요청 주소 |
 
-**settings** — `key` TEXT PK, `value` TEXT(JSON). 코드가 쓰는 키: `retention`, `ai`, `ai_last_test`, `corr_cursor`(상관분석이 처리한 마지막 `events.id`), `corr_seen_ts`(처리한 경보의 가장 늦은 시각), `lab:<username>`(실습 진행 체크).
+**settings** — `key` TEXT PK, `value` TEXT(JSON). 코드가 쓰는 키: `retention`, `ai`, `ai_last_test`, `corr_cursor`(상관분석이 처리한 마지막 `events.id`), `corr_seen_ts`(처리한 경보의 가장 늦은 시각), `lab:<username>`(실습 진행 체크), `self_approval`(true면 자기 요청을 스스로 승인할 수 있음. 없으면 false).
 
 ### 3.2 경보 상태·억제
 

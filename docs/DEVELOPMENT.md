@@ -42,7 +42,7 @@ HNSOC_CONFIG=$PWD/var/dev.yaml .venv/bin/python -m soc.web     # https://127.0.0
 |---|---|
 | `scripts/capture/run.sh actions.js ui <출력 폴더>` | 버튼·폼 동작 회귀(확인 207건): 누른 뒤 응답·DB 변경·감사 기록·화면을 확인 |
 | `scripts/capture/run.sh check.js crawl <출력 폴더> [--shots] [--only=1366-light-en,…]` | 화면 전수 점검: 41개 화면 × 8개 조합에서 넘침·미번역·깨진 링크·콘솔 오류 |
-| `scripts/capture/run.sh ux.js <출력 폴더> [keys] [design]` | 조작감·디자인: 키보드 초점, 늦게 온 응답, 실시간 조건 변경, 끝난 세션, 좁은 화면 메뉴, Ember 디자인의 넘침·미번역·대비. 읽기만 한다 |
+| `scripts/capture/run.sh ux.js <출력 폴더> [keys] [design]` | 조작감·디자인: 키보드 초점, 늦게 온 응답, 실시간 조건 변경, 끝난 세션, 좁은 화면 메뉴, 디자인 네 개의 넘침·미번역·대비·펼침 메뉴. 읽기만 한다 |
 | `scripts/capture/run.sh shot.js <출력 폴더> <light\|dark\|en> <경로>…` | 화면 캡처 |
 | `scripts/capture/run.sh gallery.js docs/screenshots/readme` | README 갤러리 촬영(주소·호스트·계정을 문서용 값으로 바꿈, 원래 값이 남으면 실패) |
 | `scripts/capture/run.sh step05.js <출력 폴더> <단계,…>` | 보안 검사: 설치된 콘솔을 공격자 입장에서 호출. 끝나면 자기가 만든 계정·경보를 지움 |
@@ -108,14 +108,17 @@ git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hackn
 
 | 파일 | 누가 정하나 | 고쳐도 되나 |
 |---|---|---|
-| `web/static/hn/` | 공통 디자인 체계 HADS(LAC 저장소의 `packages/hacknyang-design-system`) | **안 된다.** 패키지 원본 그대로다. `tests/test_design_system.py`가 `SHA256SUMS`와 대조한다 |
+| `web/static/hn/` | 공통 디자인 체계 HSF 1.3.0(Shared-Foundation-HSF 저장소의 릴리스) | **안 된다.** 릴리스 원본 그대로다. `tests/test_design_system.py`가 `hn-foundation.lock.json`의 해시와 대조한다 |
 | `web/static/brand/sentinel.css` | 이 제품의 브랜드 색(분홍)과 위험도 '높음'의 주황 | 색 값은 여기에만 둔다 |
-| `web/static/brand/ember.css` | 선택 디자인 Ember | 모든 규칙을 `[data-design="ember"]` 안에 둔다. 위험도·상태·브랜드 색은 다시 정하지 않는다. `tests/test_design_system.py`가 범위와 글자 대비를 확인한다 |
+| `web/static/brand/look-ember.css`, `look-arena.css`, `look-dense.css` | 그 디자인에서만 다른 SOC 부품의 모양 | 규칙을 그 디자인의 선택자(`[data-design]`, `[data-skin]`) 안에 둔다. 위험도·상태 표시는 바꾸지 않는다 |
+| `web/templates/_styles.html` | CSS를 불러오는 순서. 로그인과 나머지 화면이 함께 쓴다 | 순서를 바꾸면 테스트가 실패한다 |
 | `web/static/app.css` | SOC 화면 부품 | `--hn-*` 토큰만 쓴다. 색 값을 쓰면 테스트가 실패한다 |
 | `web/static/icons.svg` | 선 아이콘 54종(24 격자, 선 1.75) | 새 아이콘은 같은 규격으로 `<symbol>`을 더한다 |
 
-- 불러오는 순서: `hn-fonts` → `hn-tokens` → `brand/sentinel` → `hn-components` → `hn-gauge` → `app` → `brand/ember`. 주소 뒤의 `?v=`는 파일 내용의 해시라 파일을 고치고 콘솔을 다시 띄우면 바뀐다.
-- 패키지를 올릴 때: LAC의 새 태그에서 `packages/hacknyang-design-system/{css,js,VERSION,SHA256SUMS,*.md}`를 `web/static/hn/`에 덮어쓰고, 글꼴이 바뀌었으면 `lac/static/vendor/fonts/`에서 다시 복사한 뒤 `NOTICE`의 해시를 고친다. 그다음 화면 동작 점검과 화면 감사를 돌린다.
+- 불러오는 순서: `hn-fonts` → `hn-foundation` → 스킨(아레나, 한 화면) → `brand/sentinel` → `app` → `brand/look-*`. 주소 뒤의 `?v=`는 파일 내용의 해시라 파일을 고치고 콘솔을 다시 띄우면 바뀐다.
+- 디자인은 `<html>`의 속성으로 정해진다. 클래식 `data-design="classic"`, Ember `data-design="ember"`, 아레나는 Ember에 `data-skin="arena"`, 한 화면은 클래식에 `data-skin="dense"`(`soc/webcore.py`의 `LOOKS`).
+- 공통 체계를 올릴 때: HSF 저장소의 새 릴리스에서 `python3 tools/vendor.py --only skins/arena,skins/dense --fonts full <이 저장소>/web/static/hn`을 돌리고, `tests/test_design_system.py`에 적은 판 번호와 해시, `NOTICE`를 고친다. 그다음 화면 동작 점검과 화면 감사를 돌린다. 새 파일이 `.gitignore`에 걸리지 않는지도 본다(테스트가 확인한다).
+- 메뉴의 묶음을 감추는 CSS는 여닫는 버튼이 보이는 자리에만 건다. 아이콘 메뉴와 폭을 접은 메뉴에는 그 버튼이 없다.
 - CSP가 인라인 스타일을 막는다. 폭·위치처럼 값이 달라지는 것은 SVG 속성(`width="42%"`)으로 그리거나 클래스로 정한다.
 - 화면 규칙 다섯 가지(면 세 겹, 위험도 표식, 상태 배지, 숫자와 고정폭, 실선과 점선)는 `web/static/app.css` 머리에 있다.
 

@@ -65,6 +65,7 @@
 - **중복 방지**: `events.uid`가 UNIQUE이고 `INSERT OR IGNORE`로 넣는다. uid 형식은 `docs/DATA_MODEL.md` 참고.
 - **역압**: 파일당 한 주기에 `max_read_bytes`(기본 8 MiB)만 읽는다. 메모리에 올리는 양은 이 한 덩어리가 상한이다(그보다 긴 한 줄은 줄 끝까지만 늘려 읽는다). 남은 양은 `ingest_status.lag_bytes`로 드러난다.
 - **상태 노출**: 2초마다(들어오는 것이 없으면 6초마다) `ingest_status`에 state, EPS, 지연 바이트, 누적 건수·오류 수를 쓴다. 웹은 15초 넘게 갱신이 없으면 `down`, `lag_bytes`가 1,000,000을 넘거나 state가 `ok`가 아니면 `warn`으로 표시한다(`soc/webcore.py` `topbar_health`).
+- **가림 확인**: 저장할 때 마스킹이 무언가를 가리는 줄인지 한 번 확인해 `mask_check`에 남긴다(`soc/maskcheck.py`, `docs/DATA_MODEL.md` 2.8). viewer의 검색이 그 줄만 다시 확인한다. 한 묶음에 0.5초까지만 쓰고, 남은 줄과 예전 판이 넣은 줄은 한가할 때 이어서 확인한다.
 - **보존 삭제**: 10분마다 같은 루프에서 실행한다. 자세한 동작은 `docs/DATA_MODEL.md`의 보존 절.
 - **부하 시험 표식**: `data_dir/loadtest.until`이 유효한 동안에만 `HNSOC-LOADTEST`가 들어 있는 줄을 `test=1`로 저장한다(`docs/DECISIONS.md` 14번).
 
@@ -73,6 +74,8 @@
 ## 5. hnsoc-web
 
 uvicorn 단일 워커(`workers=1`)로 뜬다. 요청 처리 스레드는 8개로 제한한다(anyio thread limiter). 스레드마다 SQLite 연결을 하나씩 갖는다(`soc/webcore.py` `get_db`, 캐시 8 MiB).
+
+연결은 `soc/slowguard.py`가 지킨다: 머리글 10초, 본문 60초, TLS 맺기 10초 안에 오지 않으면 끊는다. 동시 연결은 한 주소에 300개(같은 서버의 프록시는 세지 않음), 모두 1,000개까지다. 답이 오래 걸리는 것은 끊지 않는다. viewer의 전문 검색은 동시에 둘, 하나에 8초까지다(`soc/store.py` `_run_viewer`).
 
 시작할 때(`soc/web.py` `startup`) 하는 일: data_dir 생성 → `events.db`가 없으면 스키마 생성 → 계정이 하나도 없으면 초기 관리자 생성 → `wazuh`, `correlate`, `soar`, `ai` 모듈의 `start()` 호출 → 감사 로그 `web.start`.
 
@@ -157,7 +160,8 @@ Wazuh 유닛에는 자원 제한을 걸지 않는다. 웹 콘솔은 `web.host:we
 | `approve` | analyst 이상이면서 `responder` 플래그 | 플레이북 승인·거부 |
 | `admin` | admin | 계정·보존·백업, AI Provider, Connector, 사용자 플레이북 저장, 감사 로그 조회 |
 
-- **마스킹**: 화면, 검색 API, 보고서, AI 전송은 마스킹 사본을 쓴다(`soc/masking.py`: 개인 키, Bearer/Basic 토큰, 비밀 이름의 key=value, URL 자격증명, AWS 키, JWT, `sk-` 키, 주민등록번호, 카드 번호, 이메일). 원본(`events.raw`, `evidence.snapshot`)은 바꾸지 않는다. 원본은 `original=1`로 요청하며 analyst 이상만 볼 수 있고 `event.view_original`·`evidence.view_original`로 감사 기록된다.
+- **두 사람의 승인**: 대응 실행과 경보 억제는 요청한 사람이 아닌 사람이 승인한다. 승인할 수 있는 다른 계정(활성, 임시 비밀번호를 바꾼 계정)이 없으면 본인이 승인할 수 있고 기록에 `self`가 남는다. 관리자는 설정 `self_approval`로 풀 수 있다(감사 `settings.self_approval`).
+- **마스킹**: 화면, 검색 API, 보고서, AI 전송은 마스킹 사본을 쓴다(`soc/masking.py`: 개인 키, Bearer/Basic 토큰, 비밀 이름의 key=value, URL 자격증명, AWS 키, JWT, `sk-` 키, 주민등록번호, 카드 번호, 이메일, 명령줄에 적은 비밀번호, 서비스 토큰). viewer가 가려질 값으로 거르려 하면 값이 있든 없든 같은 말로 거절한다. 원본(`events.raw`, `evidence.snapshot`)은 바꾸지 않는다. 원본은 `original=1`로 요청하며 analyst 이상만 볼 수 있고 `event.view_original`·`evidence.view_original`로 감사 기록된다.
 - **감사 로그**: `soc.db`의 `audit`에 행위자와 유형(`human`, `ai`, `automation`, `system`)을 함께 기록한다. 대상은 로그인, 권한 거부, 설정 변경, 사건·증거 변경, 플레이북 요청·승인·종료, AI 요청·결과, Connector 변경 등이다. 감사 행을 지우거나 고치는 코드는 없다.
 - **응답 헤더**: CSP(`default-src 'self'`), `X-Frame-Options: DENY`, `nosniff`, HSTS, 정적 파일 외 `Cache-Control: no-store`. OpenAPI 문서 경로는 꺼 두었다.
 - **AI**: 로그는 `<untrusted_log_data>` 블록에 넣고 꺾쇠를 이스케이프한다. 도구 실행 권한을 주지 않으며 결과는 제안으로만 저장한다(`soc/ai.py`).
