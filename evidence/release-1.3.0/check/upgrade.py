@@ -99,7 +99,7 @@ def before():
     uid = one("SELECT uid FROM events WHERE kind='alert' AND user IS NOT NULL ORDER BY id DESC LIMIT 1", db="events")
     steps = {
         "사건 만들기": a.post("/incidents", title="올리기 전에 만든 사건"),
-        "워치리스트": a.post("/watchlist", type="ip", value="203.0.113.9", label="시험 공격자", weight="20"),
+        "워치리스트": a.post("/watchlist", type="ip", value="203.0.113.9", label="test attacker", weight="20"),
         "검색 저장": a.post("/hunting/save", name="실패한 로그인", q="Failed", range="7d"),
         "플레이북 저장": a.post("/playbooks/save", source=NOTE),
         "보존 정책": a.post("/settings/retention", event_days="9", alert_days="31"),

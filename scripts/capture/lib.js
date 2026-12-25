@@ -56,20 +56,23 @@ function inspect(lang) {
     if (o !== 'auto' && o !== 'scroll' && t.getBoundingClientRect().width > p.clientWidth + 2) { out.issues.push('표가 칸보다 넓음: table.' + t.className + ' ' + Math.round(t.getBoundingClientRect().width) + ' > ' + p.clientWidth); break; }
   }
   // 글자 단위로 끊겨 여러 줄에 선 낱말("+48"이 "+4"와 "8"로, 제목이 한 글자씩 세로로), 서로 겹친 글자
+  // 넘치는 글자를 자르는 칸(말줄임, 스크롤)이 있으면 그 안에 보이는 부분만 센다
+  const shown = (b, e) => { let { left, right, top, bottom } = b; for (let x = e; x && x !== document.body; x = x.parentElement) { const s = getComputedStyle(x), q = x.getBoundingClientRect(); if (s.overflowX !== 'visible') { left = Math.max(left, q.left); right = Math.min(right, q.right); } if (s.overflowY !== 'visible') { top = Math.max(top, q.top); bottom = Math.min(bottom, q.bottom); } } return { left, right, top, bottom, width: right - left, height: bottom - top }; };
   const broken = new Set(), box = [], tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let t; (t = tw.nextNode());) {
     const e = t.parentElement;
     if (!t.nodeValue.trim() || !e || e.closest('script, style, template, svg, option, textarea, .hn-sr, .hn-skip, [aria-hidden=true]') || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
     let read = false; for (let x = e; x && !read; x = x.parentElement) { const q = x.getBoundingClientRect(); read = q.width <= 1 && q.height <= 1; } if (read) continue;   // 화면 낭독기만 읽는 글자
     const g = document.createRange();
-    if (!e.closest('pre, code, .hash, .kv dd')) for (const m of t.nodeValue.matchAll(/(?:\+(?=\d))?[^\s\-\/·,.:;=_@()\[\]`→×\\+~]{2,20}/g)) {
+    if (!e.closest('pre, code, .hash, .kv dd')) for (const m of t.nodeValue.matchAll(/(?:\+(?=\d))?[^\s\-–—\/·,.:;=_@()<>\[\]`→×\\+~]{2,20}/g)) {
+      if (/\S*$/.exec(t.nodeValue.slice(0, m.index))[0].length + /^\S*/.exec(t.nodeValue.slice(m.index))[0].length > 24) continue;   // 경로처럼 빈칸 없이 긴 값은 끊어도 된다
       g.setStart(t, m.index); g.setEnd(t, m.index + m[0].length);
       const n = new Set([...g.getClientRects()].filter(b => b.width > 1).map(b => Math.round(b.top))).size;
       if (n > 1) broken.add(m[0] + ' ' + n + '줄 <' + e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0] + '>');
     }
     g.selectNodeContents(t);
-    for (const b of g.getClientRects()) {   // 한 점이라도 보이면 보이는 글자다. 가운데 점만 보면 서로 겹친 한쪽을 '가려졌다'고 놓친다
-      const y = (b.top + b.bottom) / 2;
+    for (const c of g.getClientRects()) {   // 한 점이라도 보이면 보이는 글자다. 가운데 점만 보면 서로 겹친 한쪽을 '가려졌다'고 놓친다
+      const b = shown(c, e), y = (b.top + b.bottom) / 2;
       if (b.width > 2 && b.height > 2 && [.02, .25, .5, .75, .98].some(k => { const h = document.elementFromPoint(b.left + b.width * k, y); return h && (h === e || e.contains(h)); })) box.push([b, e, t.nodeValue.trim().slice(0, 30)]);
     }
   }

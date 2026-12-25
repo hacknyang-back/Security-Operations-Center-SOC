@@ -195,3 +195,4 @@ def test_narrow_tables_do_not_stand_words_on_end():
     assert ".hn-main .grid{display:block;overflow-x:auto}" in narrow       # 옆으로 넘길 수 있어야 낱말을 지킬 수 있다
     assert ".hn-main .grid td{overflow-wrap:break-word" in narrow
     assert ".hn-frame>.hn-statusbar>*{flex:none}" in narrow
+    assert ".facts dd{white-space:normal}" in narrow                        # 실행 화면의 시각 셋이 한 줄로 서서 화면을 옆으로 밀었다
