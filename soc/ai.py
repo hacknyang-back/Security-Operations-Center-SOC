@@ -13,7 +13,7 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import auth, config, incidents
+from . import auth, config, incidents, outbound
 from .db import now_ms
 from .masking import mask, mask_obj
 from .normalize import fields, loads
@@ -83,6 +83,22 @@ def base_url_error(url, allowed, has_key=False):
     if u.hostname not in (allowed or []):
         return f"호스트 {u.hostname}가 허용 목록(soc.yaml ai.allowed_hosts)에 없습니다."
     return None
+
+
+def base_url_addresses(url, has_key=False):
+    """이름을 한 번 풀어 연결할 주소를 고른다. 클라우드의 169.254.169.254 같은 링크로컬은 뺀다. 자기 자신은 막지 않는다: 같은 서버의 Ollama를 쓰는 설치가 있고, 이름은 root가 적은 것이다."""
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    try:
+        found = outbound.resolve(u.hostname, u.port or (443 if u.scheme == "https" else 80))
+    except (OSError, UnicodeError) as e:
+        raise AIError(f"호스트 해석 실패: {e}")
+    ips = [(ip, a) for ip, a in found if not (a.is_link_local or a.is_unspecified)]
+    if not ips:
+        raise AIError(f"{u.hostname}의 주소({', '.join(str(a) for _, a in found)})는 연결할 수 없는 주소입니다.")
+    if u.scheme == "http" and has_key and not all(a.is_loopback for _, a in ips):      # localhost라고 적혀 있어도 풀린 주소가 다른 컴퓨터일 수 있다
+        raise AIError("API 키를 암호화되지 않은 http로 보낼 수 없습니다. https 주소를 쓰거나, 키가 필요 없는 서버면 secrets.env에서 키를 지우세요.")
+    return [ip for ip, _ in ips][:4]
 
 
 LINE_MAX = 6000
@@ -205,15 +221,16 @@ def _anthropic_api(system, prompt, s):
 def _openai_compat(system, prompt, s):
     """OpenAI 호환 /v1/chat/completions (OpenAI, 외부 Ollama 서버 등 Claude가 아닌 Provider용)."""
     import httpx
-    base = (s.get("base_url") or "").rstrip("/")
-    err = base_url_error(base, s.get("allowed_hosts"), bool(config.secret("HNSOC_OPENAI_API_KEY")))
+    base, key, seconds = (s.get("base_url") or "").rstrip("/"), config.secret("HNSOC_OPENAI_API_KEY"), float(s["timeout_seconds"])
+    err = base_url_error(base, s.get("allowed_hosts"), bool(key))
     if err:
         raise AIError(err)
-    headers = {"Authorization": f"Bearer {config.secret('HNSOC_OPENAI_API_KEY')}"} if config.secret("HNSOC_OPENAI_API_KEY") else {}
     try:
-        r = httpx.post(base + "/chat/completions", headers=headers, timeout=float(s["timeout_seconds"]), follow_redirects=False, json={
-            "model": s.get("model"), "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            "response_format": {"type": "json_schema", "json_schema": {"name": "analysis", "schema": SCHEMA, "strict": True}}})
+        # 서버가 프록시를 쓰도록 되어 있으면 전처럼 프록시에 맡긴다: 이름을 푸는 것도 프록시다
+        with httpx.Client(timeout=seconds) if outbound.proxied(base) else outbound.client(base_url_addresses(base, bool(key)), seconds) as c:
+            r = c.post(base + "/chat/completions", headers={"Authorization": f"Bearer {key}"} if key else {}, json={
+                "model": s.get("model"), "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                "response_format": {"type": "json_schema", "json_schema": {"name": "analysis", "schema": SCHEMA, "strict": True}}})
         r.raise_for_status()
         j = r.json()
         u = j.get("usage") or {}

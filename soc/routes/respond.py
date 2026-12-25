@@ -1,15 +1,13 @@
 """대응: 플레이북(정의·시각화), 실행 요청·승인·중지, 대응 작업·이력, 제품 연동."""
-import ipaddress
 import json
 import os
-import socket
 from urllib.parse import urlparse
 
 import httpx
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import auth, soar
+from .. import auth, outbound, soar
 from ..db import now_ms
 from ..wazuh import WazuhError
 from ..webcore import Ctx, cfg, need, render, state
@@ -123,30 +121,22 @@ def _checked(url):
         return f"호스트 {u.hostname}가 허용 목록(soc.yaml connectors.allowed_hosts)에 없습니다", []
     ips = []
     try:
-        for info in socket.getaddrinfo(u.hostname, u.port or 443, type=socket.SOCK_STREAM):
-            a = ipaddress.ip_address(info[4][0])
-            a = getattr(a, "ipv4_mapped", None) or a      # ::ffff:127.0.0.1도 자기 자신이다
+        for ip, a in outbound.resolve(u.hostname, u.port or 443):
             if a.is_loopback or a.is_link_local or a.is_unspecified:
                 return f"{a}는 연결할 수 없는 주소입니다", []
-            ips.append(info[4][0])
-    except (OSError, UnicodeError) as e:      # 이름 한 칸이 63자를 넘으면 UnicodeError
+            ips.append(ip)
+    except (OSError, UnicodeError) as e:
         return f"호스트 해석 실패: {e}", []
-    return None, list(dict.fromkeys(ips))[:4]
+    return None, ips[:4]
+
+
+TEST_SECONDS = 8      # 연결 테스트 전체(연결, 인증서, 머리글). 화면이 이만큼 기다린다
 
 
 def _reach(url, ips):
-    """검사한 주소로 연결해 상태 코드만 읽는다. 이름으로 연결하면 그때 이름을 한 번 더 풀어서, 검사한 주소와 다른 곳(자기 자신, 클라우드의 169.254.169.254)에
-    닿을 수 있다(DNS rebinding). 인증서는 원래 이름으로 확인한다. 본문은 받지 않는다: 끝없이 보내는 상대가 있을 수 있다."""
-    u = httpx.URL(url)
-    with httpx.Client(timeout=8, follow_redirects=False, trust_env=False, verify=httpx.create_ssl_context()) as c:
-        for left in range(len(ips) - 1, -1, -1):      # 주소가 여럿이면(IPv6와 IPv4) 닿는 곳까지 차례로
-            try:
-                with c.stream("GET", u.copy_with(host=ips[-1 - left]), headers={"Host": u.netloc.decode("ascii")},
-                              extensions={"sni_hostname": u.raw_host.decode("ascii")}) as r:
-                    return r.status_code
-            except (httpx.ConnectError, httpx.ConnectTimeout):
-                if not left:
-                    raise
+    """검사한 주소로 연결해 상태 코드만 읽는다. 본문은 받지 않는다: 끝없이 보내는 상대가 있을 수 있다."""
+    with outbound.client(ips, TEST_SECONDS) as c, c.stream("GET", url) as r:
+        return r.status_code
 
 
 @router.get("/integrations")
