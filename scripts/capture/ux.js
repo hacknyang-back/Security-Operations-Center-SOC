@@ -138,14 +138,19 @@ async function design() {
       await p.goto(base + '/'); await p.mouse.move(800, 400); await p.waitForTimeout(300); await p.screenshot({ path: `${out}/${name}-overview.png` });
       const box = sel => p.evaluate(q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, sel);
       if (look === 'ember' || look === 'arena') {
-        await p.hover('[data-g="2"] .hn-rail'); await p.waitForTimeout(400); const fly = await box('[data-g="2"] .hn-nsec-l'), low2 = await p.evaluate(contrast);
-        await p.screenshot({ path: `${out}/${name}-rail-open.png` });
-        ok(`${name}: 레일에 올리면 메뉴가 창 안에 펼쳐진다`, await p.evaluate(() => getComputedStyle(document.querySelector('[data-g="2"] .hn-nsec-l')).visibility === 'visible') && fly[1] >= 0 && fly[3] <= 768, fly.join(','));
+        const shut = [];      // 여섯 묶음 모두: 처음부터 접혀 있던 묶음(2, 4, 5, 6)도 펼쳐져야 한다
+        for (const g of [1, 3, 4, 5, 6, 2]) {
+          await p.hover(`[data-g="${g}"] .hn-rail`); await p.waitForTimeout(400); const r = await box(`[data-g="${g}"] .hn-nsec-l`);
+          if (!await p.evaluate(q => document.querySelector(q).checkVisibility({ visibilityProperty: true }), `[data-g="${g}"] .hn-nsec-l a`) || r[3] - r[1] < 40 || r[1] < 0 || r[3] > 768) shut.push(`${g}: ${r}`);
+        }
+        const low2 = await p.evaluate(contrast); await p.screenshot({ path: `${out}/${name}-rail-open.png` });
+        ok(`${name}: 레일에 올리면 여섯 묶음의 메뉴가 모두 창 안에 펼쳐진다`, !shut.length, shut.join(' | '));
         ok(`${name}: 펼친 메뉴의 글자 대비`, !low2.length, low2.map(x => x.join(' ')).join(' | '));
         await p.focus('[data-g="3"] .hn-rail'); await p.keyboard.press('ArrowRight'); ok(`${name}: 키보드로 펼침 메뉴에 들어간다`, await p.evaluate(() => !!document.activeElement.closest('[data-g="3"] .hn-nsec-l')));
       } else {
         const w0 = (await box('.hn-side'))[2]; await p.click('.hn-menu-btn'); const w1 = (await box('.hn-side'))[2]; await p.reload(); const w2 = (await box('.hn-side'))[2];
-        ok(`${name}: 메뉴를 접으면(${w0} → ${w1}px) 새로 열어도 접혀 있다`, w1 < 90 && w2 === w1); await p.click('.hn-menu-btn');
+        ok(`${name}: 메뉴를 접으면(${w0} → ${w1}px) 새로 열어도 접혀 있다`, w1 < 90 && w2 === w1);
+        ok(`${name}: 접은 메뉴에도 모든 화면의 아이콘이 있다`, await p.evaluate(() => [...document.querySelectorAll('.hn-nsec-l a[href]')].every(a => a.checkVisibility() && a.getBoundingClientRect().height > 10))); await p.click('.hn-menu-btn');
       }
       await p.click('.look summary'); await p.waitForTimeout(200); const pop = await box('.look .hn-pop'), low3 = await p.evaluate(contrast); await p.screenshot({ path: `${out}/${name}-looks.png` });
       ok(`${name}: 화면 모드 창이 화면 안에 열리고 글자가 읽힌다`, pop[0] >= 0 && pop[2] <= 1366 && pop[3] <= 768 && !low3.length, pop.join(',') + ' ' + low3.map(x => x.join(' ')).join(' | '));

@@ -12,8 +12,8 @@ from .test_soar import IP, env, run_row  # noqa: F401 (env는 fixture)
 PW = "Correct-horse-9!"
 
 
-def user(c, name, role="analyst", responder=1, disabled=0):
-    c.execute("INSERT INTO users(username,pw_hash,role,responder,disabled,created) VALUES (?,'x',?,?,?,0)", (name, role, responder, disabled))
+def user(c, name, role="analyst", responder=1, disabled=0, must_change=0):
+    c.execute("INSERT INTO users(username,pw_hash,role,responder,disabled,must_change,created) VALUES (?,'x',?,?,?,?,0)", (name, role, responder, disabled, must_change))
 
 
 def waiting(c, cfg, iid, who, actor_type="human"):
@@ -41,7 +41,7 @@ def test_requester_cannot_approve_when_someone_else_can(env):
 
 def test_only_approver_may_approve_and_it_is_written_down(env):
     c, cfg, w, iid = env
-    user(c, "admin", "admin"); user(c, "lee", responder=0); user(c, "gone", disabled=1); user(c, "v", "viewer")      # 승인할 수 없는 사람들은 세지 않는다
+    user(c, "admin", "admin"); user(c, "lee", responder=0); user(c, "gone", disabled=1); user(c, "v", "viewer"); user(c, "new", must_change=1)      # 승인할 수 없는 사람들은 세지 않는다
     rid, h = waiting(c, cfg, iid, "admin")
     soar.approve(c, rid, "admin", h)
     assert approved(c, rid)["self"] == "only"
@@ -138,6 +138,12 @@ with TestClient(web.app, base_url="https://testserver") as _:
     rid, h = ask("kim"); out["allowed"] = post(kim, f"/runs/{rid}/approve", hash=h).status_code
     out["checked"] = 'name="self_approval" value="1" checked' in admin.get("/settings").text
     post(admin, "/settings/approval"); rid, h = ask("kim"); out["off_again"] = post(kim, f"/runs/{rid}/approve", hash=h).status_code
+    post(kim, "/suppressions", **sup); sid = c.execute("SELECT max(id) FROM suppressions").fetchone()[0]
+    c.execute("UPDATE users SET responder=0, role='viewer' WHERE username='admin'"); post(kim, f"/suppressions/{sid}/approve")      # 만든 뒤에 혼자 남았다
+    out["late"] = [last()[1], json.loads(c.execute("SELECT detail FROM audit WHERE action='suppression.approve' ORDER BY id DESC LIMIT 1").fetchone()[0])]
+    c.execute("UPDATE users SET responder=1, role='admin' WHERE username='admin'")
+    out["refused"] = [r[0] for r in c.execute("SELECT target FROM audit WHERE detail LIKE '%another approver%'")]
+    out["zero"] = [post(admin, "/settings/approval", self_approval="0").status_code, auth.setting(c, "self_approval")]
     out["audit"] = [json.loads(r[0]) for r in c.execute("SELECT detail FROM audit WHERE action='settings.self_approval' ORDER BY id")]
 print("RESULT" + json.dumps(out))
 '''
@@ -153,4 +159,6 @@ def test_screens_follow_the_rule(tmp_path):
     assert o["two"] == [False, True, True, 400, True, 303]
     assert o["two_sup"] == ["kim", None] and o["sup_button"] == [False, True] and o["sup_op"] == [403, None, 303, "admin"]
     assert o["setting"] == [403, 303] and o["allowed"] == 303 and o["checked"] and o["off_again"] == 400
-    assert o["audit"] == [{"allowed": True}, {"allowed": False}]
+    assert o["late"] == ["kim", {"self": "only"}] and o["zero"] == [303, False]
+    assert any(t.startswith("run:") for t in o["refused"]) and any(t.startswith("suppression:") for t in o["refused"])      # 막은 시도도 기록에 남는다
+    assert o["audit"] == [{"allowed": True}, {"allowed": False}, {"allowed": False}]

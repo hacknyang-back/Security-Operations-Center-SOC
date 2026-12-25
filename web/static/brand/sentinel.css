@@ -14,5 +14,7 @@
   --sev-high: #fb923c; --sev-high-dot: #f97316; --sev-high-soft: #2b1606; --sev-high-ring: #7a3d12;
   --sev-low-ring: #1f3f74;
 }
+/* '한 화면'의 라이트는 바탕이 더 어둡다(--hn-bg-page). 바탕에 바로 놓인 링크와 포커스 링이 읽히도록 한 단계 진한 분홍을 쓴다 */
+[data-skin="dense"][data-theme="light"] { --hn-brand: #bf1273; --hn-brand-text: #a30f60; }
 /* 로그인 화면의 브랜드 면: 마스코트 카드의 남색과 분홍. 라이트·다크에서 같은 값이다 */
 :root { --brand-night: #081823; --brand-night-2: #0f2536; --brand-night-line: rgba(255, 255, 255, .14); --brand-night-text: #f4f6f8; --brand-night-muted: #a9b6c3; --brand-pink: #fd38a2; }

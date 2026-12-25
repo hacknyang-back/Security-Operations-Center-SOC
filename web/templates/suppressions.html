@@ -20,5 +20,5 @@
 <label>{{ _('사유') }} <input name="reason" required maxlength="500" placeholder="{{ _('예: 백업 계정의 정기 로그인 실패, 2026-12 점검에서 오탐 확인') }}"></label>
 <label>{{ _('기간(일, 최대 90)') }} <input name="days" value="7" size="4" inputmode="numeric"></label>
 <button class="primary">{{ _('억제 규칙 만들기') }}</button>
-<p class="hint">{{ _('승인 대기로 만들어지고, 다른 승인 권한자가 승인하기 전에는 적용되지 않습니다. 승인 권한자가 본인뿐이면 바로 적용됩니다.') }}</p></form>{% endif %}
+<p class="hint">{% if own_ok and (can('approve') or can('admin')) %}{{ _('만들면 바로 적용되고, 요청자 본인이 승인했다고 기록에 남습니다.') }}{% else %}{{ _('승인 대기로 만들어지고, 다른 승인 권한자가 승인하기 전에는 적용되지 않습니다.') }}{% endif %}</p></form>{% endif %}
 {% endblock %}

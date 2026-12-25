@@ -10,6 +10,8 @@ _KW = (r"pass(?:word|wd|phrase|code|key)|pass(?![a-z])|pwd|secret|token|api[_-]?
 
 _ARG = r"(?!\[MASKED:)(?:\"[^\"\n]{3,200}\"|'[^'\n]{3,200}'|[^\s\"']{3,})"      # 명령 인자 하나. 이미 가린 자리는 다시 보지 않는다: 두 번 가리면 뒤에 붙은 글까지 사라진다
 
+_OPT = r"-[A-Za-z]{1,8}(?:\s{1,4}\d{1,2})?\s{1,4}"      # 짧은 옵션 하나(숫자를 받는 것 포함)
+
 # 식의 비용: 마스킹은 바깥에서 온 로그에 그대로 걸린다. 길이 제한 없는 반복 앞에 \b만 두면 "a-a-a-…"의 글자마다 새로 시작해 끝까지 읽으므로
 # 비용이 길이의 제곱이 된다(64 KB 한 줄에 15초, 그동안 화면 전체가 멈췄다). 시작 자리를 하나로 묶거나(앞에 같은 글자가 없을 때만) 길이를 제한한다.
 RULES = [
@@ -38,16 +40,18 @@ RULES = [
                               r"|\b(?:evil-winrm|crackmapexec|netexec|nxc|smbmap|hydra)\s(?:[^\n;|&]{0,200}?\s)?-p\s{1,4}"
                               r"|\b\w?freerdp\d?\s(?:[^\n;|&]{0,200}?\s)?/p:|\blftp\s(?:[^\n;|&]{0,200}?\s)?-u\s{0,4}[^\s,]{1,60},"
                               r"|\bopenssl\s{1,4}enc\s(?:[^\n;|&]{0,200}?\s)?-k\s{1,4}|\bmysqladmin\s(?:[^\n;|&]{0,200}?\s)?password\s{1,4}|\bwpa_passphrase\s{1,4}\S{1,64}\s{1,4}"
-                              r"|\bhtpasswd\s{1,4}(?:-[A-Za-z0-9]{1,8}\s{1,4}){0,4}(?:-[A-Za-z]{0,6}(?:n[A-Za-z]{0,6}b|b[A-Za-z]{0,6}n)[A-Za-z]{0,6}|-[A-Za-z]{0,6}b[A-Za-z]{0,6}\s{1,4}[^\s-]\S{0,200})\s{1,4}\S{1,60}\s{1,4}"
-                              r"|\bDefaultPassword\s[^\n]{0,60}?/d\s{1,4})(?![\s-])" + _ARG)),
+                              r"|\bDefaultPassword\s[^\n]{0,60}?/d\s{1,4})(?![\s-]|\d{1,5}:\d{1,5}(?:\s|$))" + _ARG)),      # docker run -p 8080:80은 포트다
+    # htpasswd -b [파일] 이름 비밀번호. -n이면 파일이 없다. -C는 숫자를 하나 받는다
+    ("cli_secret", re.compile(r"(\bhtpasswd\s{1,4}(?=(?:" + _OPT + r"){0,4}-[A-Za-z]{0,7}b)(?:(?=(?:" + _OPT + r"){0,4}-[A-Za-z]{0,7}n)(?:" + _OPT + r"){1,5}|(?:" + _OPT + r"){1,5}[^\s-]\S{0,200}\s{1,4})"
+                              r"[^\s-]\S{0,60}\s{1,4})(?!\s)" + _ARG)),
     # 한 명령에 비밀이 둘 들어간다(SNMPv3의 인증 비밀번호 -A와 암호화 비밀번호 -X). 식 하나는 명령마다 한 번만 맞으므로 따로 둔다
     ("cli_secret", re.compile(r"(\bsnmp(?:get|getnext|walk|bulkget|bulkwalk|set|trap|inform|table|status|df)\s(?:[^\n;|&]{0,300}?\s)?-A\s{0,4})(?![\s-])" + _ARG)),
     ("cli_secret", re.compile(r"(\bsnmp(?:get|getnext|walk|bulkget|bulkwalk|set|trap|inform|table|status|df)\s(?:[^\n;|&]{0,300}?\s)?-X\s{0,4})(?![\s-])" + _ARG)),
     ("cli_secret", re.compile(r"(\b(?:sqlplus|expdp|impdp|rman\s{1,4}target)\s{1,4}(?:-[A-Za-z]{1,8}\s{1,4}){0,3}[\"']?[^\s/@\"'-][^\s/@\"']{0,60}/)[^\s@\"'/]{3,100}(?=@|\s|[\"']|$)")),
-    ("cli_secret", re.compile(r"(\b(?:psexec|wmiexec|smbexec|atexec|dcomexec|secretsdump|smbclient|mssqlclient|GetUserSPNs|GetNPUsers|lookupsid)\.py\s(?:[^\n;|&]{0,200}?\s)?[\"']?(?:[^\s:/@\"']{1,60}/)?[^\s:/@\"'-][^\s:/@\"']{0,60}:[\"']?)[^\s\"'@]{3,100}(?=@|\s|[\"']|$)")),
+    ("cli_secret", re.compile(r"(\b(?:psexec|wmiexec|smbexec|atexec|dcomexec|secretsdump|smbclient|mssqlclient|GetUserSPNs|GetNPUsers|lookupsid)\.py\s(?:[^\n;|&]{0,200}?\s)?[\"']?(?:[^\s:/@\"']{1,60}/)?[^\s:/@\"'-][^\s:/@\"']{0,60}:[\"']?)(?!\d{1,5}(?:[\s:]|$))[^\s\"'@]{3,100}(?=@|\s|[\"']|$)")),
     # 앞머리로 알아볼 수 있는 서비스 토큰
     ("api_token", re.compile(r"(?<![A-Za-z0-9_])(?:xox[abeoprs]-[A-Za-z0-9-]{10,250}|xapp-[A-Za-z0-9-]{20,250}|glpat-[A-Za-z0-9_.-]{20,250}|github_pat_[A-Za-z0-9_]{20,250}|AIza[A-Za-z0-9_-]{35}"
-                             r"|ya29\.[A-Za-z0-9_-]{20,250}|npm_[A-Za-z0-9]{30,250}|hf_[A-Za-z0-9]{30,250}|pypi-[A-Za-z0-9_-]{40,250}|dckr_pat_[A-Za-z0-9_-]{20,250}"
+                             r"|ya29\.[A-Za-z0-9_-]{20,250}|npm_[A-Za-z0-9]{30,250}|hf_[A-Za-z0-9]{30,250}|pypi-AgE[A-Za-z0-9_-]{40,250}|dckr_pat_[A-Za-z0-9_-]{20,250}"
                              r"|SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,64}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,250})")),
     ("api_token", re.compile(r"(?i)(?<=hooks\.slack\.com/services/)[A-Z0-9]{5,20}/[A-Z0-9]{5,20}/[A-Z0-9]{10,40}")),
     ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
@@ -83,8 +87,8 @@ def _kv(m, hits):
 _NAMES = ("pass", "pwd", "secret", "token", "key", "auth", "pw", "cred")
 _HINTS = [("-----begin",), ("bearer", "basic"), _NAMES, _NAMES, ("sshpass", "mysql", "mariadb"), ("curl",), ("docker", "usera", "usermod", "redis-cli", "ldap", "smbclient", "psexec", "mongo"),
           ("net", "securestring", "identified", "schtasks"), ("chpasswd",), ("passwd",),
-          ("echo",), ("zip", "7z", "ipmitool", "mosquitto", "snmp", "winrm", "crackmap", "netexec", "nxc", "smbmap", "hydra", "freerdp", "lftp", "openssl", "mysqladmin", "wpa_pass", "htpasswd", "defaultpassword"),
-          ("snmp",), ("snmp",), ("sqlplus", "expdp", "impdp", "rman"), (".py",),
+          ("echo",), ("zip", "7z", "ipmitool", "mosquitto", "snmp", "winrm", "crackmap", "netexec", "nxc", "smbmap", "hydra", "freerdp", "lftp", "openssl", "mysqladmin", "wpa_pass", "defaultpassword"),
+          ("htpasswd",), ("snmp",), ("snmp",), ("sqlplus", "expdp", "impdp", "rman"), (".py",),
           ("xox", "xapp-", "glpat-", "github_pat_", "aiza", "ya29.", "npm_", "hf_", "pypi-", "dckr_pat_", "sg.", "k_live_", "k_test_"), ("hooks.slack",), ("gh",), ("://",), ("akia", "asia"), ("eyj",), ("sk-",), ("-",), None, ("@",)]
 assert len(_HINTS) == len(RULES)
 

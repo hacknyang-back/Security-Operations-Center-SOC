@@ -101,6 +101,7 @@
     menuBtn.addEventListener('click', () => {
       if (phone.matches) { menuDrawer(!shell.classList.contains('nav-open')); return; }
       const folded = shell.classList.toggle('folded');
+      for (const a of $$('.hn-nsec-l a[href]', nav)) folded ? a.title = $('.lbl', a).textContent : a.removeAttribute('title');   // 아이콘만 남으면 이름을 풍선으로
       document.cookie = `nav=${folded ? 'folded' : 'full'}; path=/; max-age=31536000; samesite=strict; secure`;
       expanded();
     });
@@ -300,7 +301,8 @@
     const mark = $('main [data-refresh]');
     if (!mark) return;
     setTimeout(async () => {
-      const busy = document.hidden || (document.activeElement && document.activeElement.matches('main input, main textarea, main select'));
+      const busy = document.hidden || (document.activeElement && document.activeElement.matches('main input, main textarea, main select'))
+        || $$('main input:not([type=hidden]), main textarea').some(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue);   // 적어 둔 사유를 지우지 않는다
       if (!busy) {
         try {
           const r = await fetch(location.href);

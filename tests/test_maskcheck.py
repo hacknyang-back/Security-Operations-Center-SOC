@@ -129,6 +129,26 @@ def test_a_line_that_breaks_masking_does_not_stop_ingest(dbs, monkeypatch):
 
 
 # ---- 가려진 값 맞혀 보기 -----------------------------------------------------------
+def test_long_lines_wait_and_slow_lines_do_not_hold_ingest(dbs, monkeypatch):
+    """아주 긴 줄은 확인하지 않고 '확인 필요'로 둔다. 확인이 오래 걸리면 거기까지만 하고 나머지는 다음에 한다. 둘 다 새지 않는 쪽이다."""
+    ev, c, _ = dbs
+    asked = []
+    real = maskcheck.mask
+    monkeypatch.setattr(maskcheck, "mask", lambda t: asked.append(len(t)) or real(t))
+    insert(ev, [line(1, log="sshd " + "x" * 9000), line(2)])
+    maskcheck.new_rows(ev)
+    assert max(asked) < maskcheck.LONG and dirty(ev) == {1} and found(c, "sshd") == slow_way(ev, "sshd")
+    monkeypatch.setattr(maskcheck, "SECONDS", 0)
+    insert(ev, [line(i) for i in range(10, 15)], 10)
+    assert maskcheck.new_rows(ev) == 1 and maskcheck.pending(ev) and found(c, "sshd") == slow_way(ev, "sshd")
+    ev.execute("UPDATE meta SET value=8 WHERE key='mask_from'")
+    n = 0
+    while maskcheck.backfill(ev) or maskcheck.new_rows(ev):      # 한 번에 한 줄뿐이어도 언젠가 끝난다
+        n += 1
+        assert n < 50 and found(c, "sshd") == slow_way(ev, "sshd")
+    assert dirty(ev) == {1} | really_dirty(ev)
+
+
 def test_viewer_cannot_confirm_a_hidden_value_with_a_filter(dbs):
     ev, c, _ = dbs
     insert(ev, [line(i) for i in range(12)])

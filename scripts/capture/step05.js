@@ -569,12 +569,15 @@ const steps = {
     await sleep(8000);
     const fired = db('events', "SELECT count(*) n FROM events WHERE ts>=? AND (src_ip IN ('203.0.113.88','203.0.113.89') OR message LIKE '%203.0.113.88%') AND rule_id IN ('651','657')", Date.now() - 300000)[0].n;
     note('SOAR', '이 과정에서 에이전트에 차단이 실제로 걸리지 않음(대응 경보 0)', fired === 0 && one("SELECT count(*) n FROM run_steps WHERE run_id=? AND action LIKE 'wazuh.ar.%' AND status NOT IN ('pending','skipped','cancelled')", rid).n === 0, fired);
-    // 승인 권한이 있는 사람도 자기 요청은 승인할 수 없다(다른 승인자가 있을 때. 관리자가 '승인 정책'에서 허용해 두었으면 이 점검은 뜻이 없다)
-    const own = +((await ask('001', '203.0.113.87', S.responder)).headers.location || '').match(/runs\/(\d+)/)[1];
-    const o = await until(() => { const r = one('SELECT status, params_hash FROM playbook_runs WHERE id=?', own); return r.status === 'waiting_approval' && r; }, 30);
-    const mine = await post(S.responder, `/runs/${own}/approve`, { hash: o.params_hash, reason: 's5' }), left = one('SELECT status FROM playbook_runs WHERE id=?', own).status;
-    await post(S.responder, `/runs/${own}/cancel`);
-    note('SOAR', '승인 권한이 있는 요청자도 자기 요청은 승인할 수 없고, 중지는 할 수 있음', mine.status === 400 && left === 'waiting_approval' && one('SELECT status FROM playbook_runs WHERE id=?', own).status === 'cancelled', `${mine.status} ${left}`);
+    // 승인 권한이 있는 사람도 자기 요청은 승인할 수 없다. 관리자가 '승인 정책'에서 허용해 두었으면 정말로 차단이 나가므로 누르지 않는다
+    if ((one("SELECT value v FROM settings WHERE key='self_approval'") || {}).v === 'true') note('SOAR', '승인 정책이 자기 승인을 허용하고 있음(급할 때만 켜는 설정)', false, '설정 화면에서 끄고 다시');
+    else {
+      const own = +((await ask('001', '203.0.113.87', S.responder)).headers.location || '').match(/runs\/(\d+)/)[1];
+      const o = await until(() => { const r = one('SELECT status, params_hash FROM playbook_runs WHERE id=?', own); return r.status === 'waiting_approval' && r; }, 30);
+      const mine = await post(S.responder, `/runs/${own}/approve`, { hash: o.params_hash, reason: 's5' }), left = one('SELECT status FROM playbook_runs WHERE id=?', own).status;
+      await post(S.responder, `/runs/${own}/cancel`);
+      note('SOAR', '승인 권한이 있는 요청자도 자기 요청은 승인할 수 없고, 중지는 할 수 있음', mine.status === 400 && left === 'waiting_approval' && one('SELECT status FROM playbook_runs WHERE id=?', own).status === 'cancelled', `${mine.status} ${left}`);
+    }
     await post(S.analyst, `/incidents/${iid}/update`, { op: 'status', status: 'closed', classification: 'test', reason: 'S5점검 SOAR 확인' });
     note('SOAR', '정리: 시험 사건 종료, 남은 진행 중 실행 0', one('SELECT status FROM incidents WHERE id=?', iid).status === 'closed' && one("SELECT count(*) n FROM playbook_runs WHERE incident_id=? AND status NOT IN ('cancelled','failed','succeeded','interrupted')", iid).n === 0, `#${iid}, 실행 +${runs() - r0}`);
   },

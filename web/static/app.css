@@ -33,8 +33,13 @@ button.hn-nav-label:hover{color:var(--hn-text);background:none}
 button.hn-nav-label::after{content:"";width:5px;height:5px;margin-right:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);opacity:.7}
 button.hn-nav-label[aria-expanded=true]::after{transform:rotate(45deg)}
 /* 접힌 묶음: 스크립트가 여닫을 수 있을 때만 감춘다(스크립트가 없으면 전부 펼쳐 둔다). html.js는 scripting 조건을 모르는 옛 브라우저용 */
-@media (scripting:enabled){.hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}}
-.js .hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}
+/* 여닫는 버튼이 보이는 자리에서만 감춘다: 아이콘 레일(Ember·아레나)과 폭을 접은 메뉴에는 버튼이 없어서, 감추면 열 길이 없다 */
+@media (scripting:enabled) and (max-width:860px){.hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}}
+@media (scripting:enabled) and (min-width:861px){html:not([data-design=ember]) .hn-shell:not(.folded) .hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}}
+@media (max-width:860px){.js .hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}}
+@media (min-width:861px){html.js:not([data-design=ember]) .hn-shell:not(.folded) .hn-nav-label[aria-expanded=false]~.hn-nsec-l{display:none}
+  html:not([data-design=ember]) .hn-shell.folded .hn-nav .lab{display:none}}
+.hn-nav-label:focus-visible{outline-offset:-2px}
 .hn-shell .hn-nav a.soon{color:var(--hn-text-3);opacity:1}.hn-nav a.soon .hn-i{opacity:.6}
 .hn-nav .hn-rail,.hn-avatar{text-decoration:none}
 .who-id{display:grid;line-height:1.3}.who-id a{color:var(--hn-text);font-weight:600;overflow:hidden;text-overflow:ellipsis}

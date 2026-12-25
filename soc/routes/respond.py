@@ -94,6 +94,8 @@ def run_op(rid: int, op: str, ctx: Ctx = Depends(need("respond"))):
         else:
             raise HTTPException(404, "unknown operation")
     except soar.ActionError as e:
+        if isinstance(e, soar.SelfApproval):
+            ctx.denied(f"run:{rid}", {"need": "another approver"})
         raise HTTPException(400, str(e))
     return go(f"/runs/{rid}")
 
@@ -200,7 +202,7 @@ def connector_op(cid: int, op: str, ctx: Ctx = Depends(need("admin"))):
         if not why:
             try:  # 도달성만 확인한다. 대응 권한은 실제 API·권한·작업 범위를 검증하기 전에는 켜지 않는다.
                 status, detail = "PARTIAL", f"HTTPS 도달 확인 (HTTP {_reach(row['base_url'], ips)}). 수집·대응 계약은 미검증"
-            except httpx.HTTPError as e:
+            except (httpx.HTTPError, httpx.InvalidURL) as e:
                 detail = f"{type(e).__name__}: {e}"
         ctx.db.execute("UPDATE connectors SET status=?, detail=?, last_test=? WHERE id=?", (status, detail, now_ms(), cid))
     else:

@@ -15,4 +15,4 @@ evidence/**/*.csv.gz
 node_modules/
 .superpowers/
 evidence/ui-redesign/audit/*.png
-dist/
+/dist/

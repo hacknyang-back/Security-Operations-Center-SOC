@@ -2,6 +2,8 @@
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -85,6 +87,7 @@ def _mode(name, theme):
     t.update(_tokens(brand, root))
     if theme == "dark":
         t.update(_tokens(brand, '[data-theme="dark"]'))
+    t.update(_tokens(brand, f'[data-skin="{skin}"][data-theme="{theme}"]'))
     return t
 
 
@@ -106,6 +109,8 @@ def test_text_is_readable_in_every_look(name, theme):
     for ground in ("page", "bar", "panel", "head", "surface", "hover", "select"):
         for text in ("text", "text-2", "text-3"):
             low.append((text, ground, _contrast(t[f"--hn-{text}"], t[f"--hn-bg-{ground}"])))
+    low.append(("brand-text", "page", _contrast(t["--hn-brand-text"], t["--hn-bg-page"])))      # 패널 밖의 링크
+    assert _contrast(t["--hn-brand"], t["--hn-bg-page"]) >= 3, "포커스 링"
     for ground in ("--hn-bg-panel", "--hn-bg-surface"):
         for text in ("brand-text", "ok", "warn", "err", "info"):
             low.append((text, ground, _contrast(t[f"--hn-{text}"], t[ground])))
@@ -153,8 +158,30 @@ def test_frame_script_and_markup_agree():
     for part in ("data-hn-shell", "hn-menu-btn", "hn-nav-label", "hn-rail", "hn-nsec-l", "hn-pills", "data-nav-close", 'class="look"', "data-g="):
         assert part in html, part
     assert "'hnsoc-nav' + sec.dataset.g" in js                 # 예전 판이 브라우저에 기억해 둔 묶음 상태를 그대로 읽는다
-    assert "@media (scripting:enabled){.hn-nav-label[aria-expanded=false]" in css   # 접힌 묶음은 다시 열 수 있을 때만 감춘다
     assert "(scripting:none)" in css
     icons = (STATIC / "icons.svg").read_text(encoding="utf-8")
     for name in set(re.findall(r"ic\('([a-z]+)'", html)) | set(re.findall(r"'[^']*': '([a-z]+)'", html)):
         assert f'id="{name}"' in icons, name
+
+
+def test_a_closed_group_can_always_be_opened():
+    """접힌 묶음을 감추는 규칙은 여닫는 버튼이 보이는 자리에만 걸린다. 버튼이 없는 아이콘 레일(Ember·아레나)과 폭을 접은 메뉴에서 감추면 그 묶음에 갈 길이 없다."""
+    css = _plain((STATIC / "app.css").read_text(encoding="utf-8"))
+    hits = 0
+    for media, body in re.findall(r"@media([^{]*)\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}", css):
+        for sel, rule in re.findall(r"([^{}]+)\{([^{}]*)\}", body):
+            if "aria-expanded=false]~.hn-nsec-l" in sel and "display:none" in rule:
+                hits += 1
+                assert "scripting:enabled" in media or ".js" in sel                       # 스크립트가 없으면 전부 펼쳐 둔다
+                assert "max-width:860px" in media or ("min-width:861px" in media and ":not([data-design=ember])" in sel and ".hn-shell:not(.folded)" in sel), sel
+    assert hits == css.count("aria-expanded=false]~.hn-nsec-l") >= 2                          # 조건 없는 규칙이 따로 있지 않다
+
+
+def test_every_static_file_is_in_the_repository():
+    """.gitignore의 dist/ 한 줄 때문에 디자인 파일이 커밋에서 빠졌고, 만든 사람의 폴더에서만 시험이 통과했다."""
+    if not (ROOT / ".git").exists() or not shutil.which("git"):
+        pytest.skip("git 저장소가 아니다")
+    r = subprocess.run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "web", "soc", "deploy", "scripts"], cwd=ROOT, capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip("git을 쓸 수 없다")
+    assert not [f for f in r.stdout.split("\n") if f and "__pycache__" not in f]

@@ -116,7 +116,7 @@ def retention_save(ctx: Ctx = Depends(need("admin"))):
 @router.post("/settings/approval")
 def approval_save(ctx: Ctx = Depends(need("admin"))):
     """급할 때의 예외: 다른 승인자가 있어도 자기 요청을 승인할 수 있게 한다. 바꾼 사실과 그렇게 한 승인이 모두 감사 기록에 남는다."""
-    on = bool(ctx.f("self_approval"))
+    on = ctx.f("self_approval") == "1"
     auth.set_setting(ctx.db, "self_approval", on)
     ctx.audit("settings.self_approval", None, {"allowed": on})
     return go("/settings", "승인 정책을 저장했습니다")

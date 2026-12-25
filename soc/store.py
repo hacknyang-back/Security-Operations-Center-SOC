@@ -200,7 +200,7 @@ def _run_viewer(c, sql, p):
             raise QueryError("지금 검색이 몰려 있습니다. 잠시 뒤에 다시 검색하세요")
         try:
             end = time.monotonic() + VIEWER_SECONDS
-            c.set_progress_handler(lambda: time.monotonic() > end, 2000)
+            c.set_progress_handler(lambda: time.monotonic() > end, 200)
             try:
                 return c.execute(sql, p).fetchall()
             except sqlite3.OperationalError as e:

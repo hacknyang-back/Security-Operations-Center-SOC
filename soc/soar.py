@@ -38,6 +38,10 @@ class ActionError(Exception):
     pass
 
 
+class SelfApproval(ActionError):
+    """자기 요청을 스스로 승인하려 했다."""
+
+
 def _same_ip(addr, text):
     """글자가 아니라 주소로 비교한다: 같은 IPv6 주소를 여러 모양으로 적을 수 있다(2001:db8::1 = 2001:0db8:0:0::1)."""
     try:
@@ -508,7 +512,7 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
         own = approve_it and run["actor_type"] == "human" and run["requested_by"] == approver
         why = auth.self_approval(c, approver) if own else None
         if own and not why:
-            raise ActionError(auth.SELF_APPROVAL + ".")
+            raise SelfApproval(auth.SELF_APPROVAL + ".")
         mark = {"self": why} if own else {}
         won = c.execute("UPDATE playbook_runs SET status=? WHERE id=? AND status='waiting_approval'",
                         ("running" if approve_it else "cancelled", run_id)).rowcount

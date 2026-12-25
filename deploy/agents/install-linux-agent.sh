@@ -27,15 +27,16 @@ t="" k=""; trap 'rm -f "$PASSFILE" ${t:+"$t"}; [ -z "$k" ] || rm -rf -- "$k"' EX
 wazuh_key() {
   k="$(mktemp -d)"
   curl -fsS https://packages.wazuh.com/key/GPG-KEY-WAZUH -o "$k/key"
-  # 파일에 든 주 키의 지문 전부. 다른 키가 하나라도 섞여 있으면 값이 달라진다
-  local got; got="$(gpg --homedir "$k" --batch --with-colons --show-keys "$k/key" 2>/dev/null | awk -F: '$1=="pub"{p=1} $1=="fpr"&&p{print $10; p=0}' | paste -sd, -)" || true
+  # 빈 고리에 넣어 본 뒤, 고리에 들어간 주 키의 지문 전부를 본다. 파일만 훑으면 비밀 키 꾸러미에 딸려 들어가는 공개 키를 놓친다
+  local got ring=(--homedir "$k" --batch --quiet --no-default-keyring --keyring "gnupg-ring:$k/ring")
+  gpg "${ring[@]}" --import "$k/key" 2>/dev/null || true
+  got="$(gpg "${ring[@]}" --with-colons --list-keys 2>/dev/null | awk -F: '$1=="pub"{p=1} $1=="fpr"&&p{print $10; p=0}' | paste -sd, -)" || true
   if [ "$got" != "$WAZUH_KEY_FPR" ]; then
     echo "Wazuh 서명 키의 지문이 다릅니다. 설치를 멈춥니다(apt에는 아무것도 추가하지 않았습니다)." >&2
     echo "  받은 키: ${got:-읽을 수 없음}" >&2; echo "  기대한 키: $WAZUH_KEY_FPR" >&2
     echo "Wazuh가 키를 바꿨다는 공지를 공식 문서에서 확인했을 때만 이 스크립트의 WAZUH_KEY_FPR을 고치세요." >&2
     return 1
   fi
-  gpg --homedir "$k" --batch --quiet --no-default-keyring --keyring "gnupg-ring:$k/ring" --import "$k/key"
   install -o root -g root -m 0644 "$k/ring" /usr/share/keyrings/wazuh.gpg
   rm -rf -- "$k"; k=""
 }

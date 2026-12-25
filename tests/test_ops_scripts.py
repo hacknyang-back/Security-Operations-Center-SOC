@@ -153,6 +153,7 @@ def keys(tmp_path):
         subprocess.run([*gpg, "--quick-gen-key", f"{name}@example.com", "ed25519", "sign", "1d"], check=True, capture_output=True)
         out[name] = subprocess.run([*gpg, "--armor", "--export", f"{name}@example.com"], check=True, capture_output=True, text=True).stdout
         found = subprocess.run([*gpg, "--with-colons", "--fingerprint", f"{name}@example.com"], check=True, capture_output=True, text=True).stdout
+        out[name + "_secret"] = subprocess.run([*gpg, "--armor", "--export-secret-keys", f"{name}@example.com"], check=True, capture_output=True, text=True).stdout
         out[name + "_fpr"] = re.search(r"^fpr:+([0-9A-F]{40}):", found, re.M).group(1)
     subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], capture_output=True)
     shutil.rmtree(home)
@@ -174,8 +175,8 @@ def test_only_the_expected_signing_key_is_trusted(tmp_path, keys):
     r, ring = _import_key(tmp_path, keys["good"], keys["good_fpr"])
     assert r.returncode == 0 and ring.stat().st_size > 0, r.stderr
     ring.unlink()
-    # 다른 키, 진짜 키에 다른 키를 덧붙인 것, 키가 아닌 것(안내 페이지), 빈 응답
-    for served in (keys["evil"], keys["good"] + keys["evil"], keys["evil"] + keys["good"], "<html>sign in</html>", ""):
+    # 다른 키, 진짜 키에 다른 키를 덧붙인 것, 비밀 키 꾸러미를 덧붙인 것(고리에는 그 공개 키가 들어간다), 키가 아닌 것(안내 페이지), 빈 응답
+    for served in (keys["evil"], keys["good"] + keys["evil"], keys["evil"] + keys["good"], keys["good"] + keys["evil_secret"], keys["evil_secret"] + keys["good"], "<html>sign in</html>", ""):
         r, ring = _import_key(tmp_path, served, keys["good_fpr"])
         assert r.returncode != 0 and not ring.exists() and "지문" in r.stderr
 

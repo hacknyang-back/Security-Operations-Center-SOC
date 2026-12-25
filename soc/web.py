@@ -202,11 +202,14 @@ def main():
         raise SystemExit("web.tls_cert / web.tls_key가 설정되지 않았습니다. 세션 쿠키는 HTTPS에서만 전송되므로 "
                          "평문 HTTP로는 시작하지 않습니다 (scripts/gen-tls.sh).")
     slowguard.raise_open_files()
-    uvicorn.run(app, host=w["host"], port=w["port"], ssl_certfile=w["tls_cert"] or None,
-                ssl_keyfile=w["tls_key"] or None, workers=1, access_log=False, server_header=False,
-                proxy_headers=False,
-                http="soc.slowguard:GuardedProtocol", loop="soc.slowguard:GuardedLoop",
-                timeout_graceful_shutdown=5)  # 열어 둔 브라우저 연결을 끝없이 기다리면 재시작이 늦어진다(실측: 유휴 연결 하나로 30초 넘게 안 꺼짐)
+    server = uvicorn.Server(uvicorn.Config(app, host=w["host"], port=w["port"], ssl_certfile=w["tls_cert"] or None,
+                                           ssl_keyfile=w["tls_key"] or None, workers=1, access_log=False, server_header=False,
+                                           proxy_headers=False,
+                                           http="soc.slowguard:GuardedProtocol", loop="soc.slowguard:GuardedLoop",
+                                           timeout_graceful_shutdown=5))  # 열어 둔 브라우저 연결을 끝없이 기다리면 재시작이 늦어진다(실측: 유휴 연결 하나로 30초 넘게 안 꺼짐)
+    server.run(sockets=slowguard.listen(w["host"], w["port"]))
+    if not server.started:
+        raise SystemExit(3)      # systemd가 실패로 알게 한다(uvicorn.run과 같은 값)
 
 
 if __name__ == "__main__":

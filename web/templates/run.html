@@ -16,7 +16,7 @@
 <p>{{ _('아래 내용 그대로 실행됩니다. 승인 뒤에는 대상이나 입력을 바꿀 수 없습니다(해시로 검사).') }}</p>
 <table class="grid">{% for s in definition.steps if s.action and actions[s.action].permission == 'approval' %}{% set a = actions[s.action] %}
 <tr><td><code>{{ s.action }}</code></td><td>{{ _(a.title) }}<br><b>{{ _('효과') }}:</b> {{ _(a.effect) }}<br><b>{{ _('가역성') }}:</b> {{ _(a.reversible) }}<br><b>{{ _('검증') }}:</b> {{ _(a.verify_desc) }}<br><b>{{ _('복구') }}:</b> {{ _(a.rollback_desc) }}</td><td><code>{{ will[s.id]|target }}</code></td></tr>{% endfor %}</table>
-{% if can('approve') %}{% if own and not own_ok %}<p class="hint" data-refresh="5" role="status">{{ _('본인이 요청한 실행입니다. 승인 권한(responder)이 있는 다른 사람의 승인을 기다리고 있습니다.') }} {{ _('승인되면 이 화면이 스스로 바뀝니다.') }}</p>
+{% if can('approve') %}{% if own and not own_ok %}<p class="hint" data-refresh="5" role="status">{{ _('본인이 요청한 실행입니다. 승인 권한(responder)이 있는 다른 사람의 승인을 기다리고 있습니다.') }} {{ _('승인되면 이 화면이 스스로 바뀝니다.') }}{% if can('admin') %} <a href="/settings">{{ _('급하면 설정의 승인 정책에서 바꿀 수 있습니다(기록에 남음)') }}</a>{% endif %}</p>
 {% else %}{% if own %}<p class="hint">{{ _('본인이 요청한 실행입니다. 승인하면 요청자 본인이 승인했다고 기록에 남습니다.') }}</p>{% endif %}
 <form method="post" action="/runs/{{ run.id }}/approve" class="row" data-confirm="{{ _('이 대응을 승인하고 실행할까요?') }}">{{ csrf_field }}<input type="hidden" name="hash" value="{{ run.params_hash }}"><input name="reason" placeholder="{{ _('승인 근거') }}" size="40"><button class="primary">{{ _('승인하고 실행') }}</button></form>{% endif %}
 <form method="post" action="/runs/{{ run.id }}/reject" class="row">{{ csrf_field }}<input type="hidden" name="hash" value="{{ run.params_hash }}"><input name="reason" required placeholder="{{ _('거부 사유') }}" size="40"><button class="danger">{{ _('승인 거부') }}</button></form>

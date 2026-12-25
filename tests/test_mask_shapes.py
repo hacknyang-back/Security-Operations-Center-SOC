@@ -13,7 +13,7 @@ COMMANDS = [
     'evil-winrm -i 10.0.0.1 -u bob -p hunter2x', 'nxc smb 10.0.0.1 -u bob -p hunter2x', 'xfreerdp /u:bob /p:hunter2x /v:10.0.0.1',
     'lftp -u bob,hunter2x sftp://h', 'openssl enc -aes-256-cbc -k hunter2x -in a', 'mysqladmin -u root password hunter2x',
     'wpa_passphrase cafe hunter2x', 'htpasswd -b /etc/x bob hunter2x', 'htpasswd -cb /etc/x bob hunter2x', 'htpasswd -nb bob hunter2x',
-    'htpasswd -B -b /etc/x bob hunter2x', 'reg add HKLM\\x /v DefaultPassword /t REG_SZ /d hunter2x /f', 'echo hunter2x | sudo -S id',
+    'htpasswd -B -b /etc/x bob hunter2x', 'htpasswd -bnBC 10 bob hunter2x', 'htpasswd -b -c /etc/x bob hunter2x', 'htpasswd -n -b bob hunter2x', 'htpasswd -C 12 -B -b /etc/x bob hunter2x', 'reg add HKLM\\x /v DefaultPassword /t REG_SZ /d hunter2x /f', 'echo hunter2x | sudo -S id',
     "echo 'hunter2x' | sudo -u bob -S id", 'echo hunter2x | kinit bob', 'sqlplus bob/hunter2x@db', 'sqlplus -S bob/hunter2x@db',
     'secretsdump.py corp/bob:hunter2x@10.0.0.1', "wmiexec.py bob:'hunter2x'@h",
 ]
@@ -22,7 +22,8 @@ PLAIN = [
     'openssl enc -aes -kfile /x', 'openssl s_client -key /x', 'hydra -P words.txt ssh://h', 'echo hello | grep h', 'echo done | sudo tee /etc/x',
     'python3 app.py run a:b', 'python3 smbclient.py --help', 'htpasswd -c /etc/x bob', 'zip error: Nothing to do', 'mysqladmin status',
     'sqlplus /nolog', 'sqlplus / as sysdba', 'xapp-config loaded', 'npm_config_cache=/x', 'lftp -u bob sftp://h', '/usr/bin/zip -r a.zip b -P-x',
-    'snmpwalk -A',
+    'snmpwalk -A', 'wmiexec.py started at 10:22:33', 'psexec.py -h 10.0.0.5:445', 'docker run --name hydra serve -p 4444:4444', 'docker run nxc -p 8080:80',
+    'pypi-mirror-sync-service-production-cluster-01-node-0042.example.com', 'htpasswd -B /etc/x bob', 'htpasswd -b',
 ]
 # 진짜 토큰이 아니다. 저장소 검사 도구가 오해하지 않게 나눠 적는다
 TOKENS = ["xox" + "b-123456789012-abcdefABCDEF", "gl" + "pat-abcdefghij0123456789", "github_" + "pat_11ABCDE0abcdefghijKLMN", "AI" + "za" + "a1B2c" * 7,

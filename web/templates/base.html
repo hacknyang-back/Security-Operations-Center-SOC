@@ -16,7 +16,7 @@
 {% set group_icon = {'관제': 'grid', '탐지·검색': 'search', '조사': 'flag', 'AI 분석': 'ai', '대응': 'bolt', '학습·시스템': 'cap'} %}
 {% set here = namespace(group='', label='', items=[]) %}{% for group, items in nav %}{% for path, label, tag in items if path == active %}{% set here.group = group %}{% set here.label = label %}{% set here.items = items %}{% endfor %}{% endfor %}
 {# 메뉴 한 줄. 화면이 아직 없는 기능은 주소 없이 '준비 중'으로 보인다 #}
-{% macro navlink(path, label, tag, icon=True) %}{% if path in routes %}<a href="{{ path }}" data-id="{{ path }}"{% if path == active %} aria-current="page"{% endif %}>
+{% macro navlink(path, label, tag, icon=True) %}{% if path in routes %}<a href="{{ path }}" data-id="{{ path }}"{% if folded and icon %} title="{{ _(label) }}"{% endif %}{% if path == active %} aria-current="page"{% endif %}>
       {%- else %}<a class="soon" data-id="{{ path }}" role="link" aria-disabled="true" title="{{ _('아직 구현되지 않은 기능입니다. 검증 상태 화면에서 범위를 확인할 수 있습니다.') }}">{% endif %}
       {%- if icon %}{{ ic(nav_icon.get(path, 'list')) }}{% endif %}<span class="lbl">{{ _(label) }}</span>{% if tag and icon %} <span class="lab {{ 'not-connected' if path in routes else 'planned' }}">{{ _(tag) }}</span>{% endif %}</a>{% endmacro %}
 <body class="hn" data-tz="{{ tzname }}">
@@ -34,8 +34,8 @@
         {% endfor %}</div>
     </div>{% endfor %}
   </nav>
-  <div class="hn-side-foot"><a class="hn-avatar" href="/account/password" tabindex="-1" aria-hidden="true" title="{{ user.username }} · {{ _('비밀번호 변경') }}">{{ user.username[:1]|upper }}</a>
-    <span class="who who-id"><a href="/account/password" title="{{ _('비밀번호 변경') }}">{{ user.username }}</a><span class="role">{{ user.role }}{% if user.responder %}+responder{% endif %}</span></span>
+  <div class="hn-side-foot"><a class="hn-avatar" href="/account/password" title="{{ user.username }} · {{ _('비밀번호 변경') }}" aria-label="{{ user.username }} · {{ _('비밀번호 변경') }}">{{ user.username[:1]|upper }}</a>
+    <span class="who who-id"><a href="/account/password" tabindex="-1" aria-hidden="true">{{ user.username }}</a><span class="role">{{ user.role }}{% if user.responder %}+responder{% endif %}</span></span>
     <form method="post" action="/logout">{{ csrf_field }}<button class="hn-btn ghost icon sm" title="{{ _('로그아웃') }}" aria-label="{{ _('로그아웃') }}">{{ ic('logout') }}</button></form></div>
 </aside>
 <div class="hn-frame">

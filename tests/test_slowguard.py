@@ -24,18 +24,24 @@ async def app(scope, receive, send):
 
 
 @pytest.fixture()
-def port(monkeypatch):
+def listener(monkeypatch):
     monkeypatch.setattr(slowguard, "HEAD_SECONDS", .5)
     monkeypatch.setattr(slowguard, "BODY_SECONDS", .8)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", log_level="error",
                                            http="soc.slowguard:GuardedProtocol", loop="soc.slowguard:GuardedLoop"))
-    t = threading.Thread(target=server.run, daemon=True)
+    listeners = slowguard.listen("127.0.0.1", 0)
+    t = threading.Thread(target=server.run, kwargs={"sockets": listeners}, daemon=True)
     t.start()
     while not server.started:
         time.sleep(.02)
-    yield server.servers[0].sockets[0].getsockname()[1]
+    yield listeners[0]
     server.should_exit = True
     t.join(5)
+
+
+@pytest.fixture()
+def port(listener):
+    return listener.getsockname()[1]
 
 
 def answer(s):
@@ -92,7 +98,7 @@ def test_ordinary_requests_are_untouched(port):
     s.close()
 
 
-def test_one_address_cannot_take_every_place(port, monkeypatch):
+def test_one_address_cannot_take_every_place(listener, port, monkeypatch):
     monkeypatch.setattr(slowguard, "PER_ADDRESS", 3)
     monkeypatch.setattr(slowguard, "_loopback", lambda a: False)
     held = [socket.create_connection(("127.0.0.1", port)) for _ in range(3)]
@@ -105,10 +111,67 @@ def test_one_address_cannot_take_every_place(port, monkeypatch):
     s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
     assert b"200" in s.recv(4096)                                                           # 자리가 나면 다시 받는다
     s.close(); time.sleep(.1)
-    assert not slowguard.GuardedProtocol.by_address
+    assert not listener.by_address
+
+
+def test_all_addresses_together_have_a_limit(listener, port, monkeypatch):
+    """자기 서버의 프록시(루프백)에는 주소마다의 상한이 없지만, 전체 상한은 걸린다."""
+    monkeypatch.setattr(slowguard, "TOTAL", 4)
+    monkeypatch.setattr(slowguard, "PER_ADDRESS", 1)
+    held = [socket.create_connection(("127.0.0.1", port)) for _ in range(4)]
+    time.sleep(.1)
+    assert sum(listener.by_address.values()) == 4
+    assert closed_after(port, [b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"], .1)[1] == b""
+    for s in held:
+        s.close()
+
+
+def test_body_glued_behind_another_request_is_timed_too(port):
+    """GET 하나와 본문이 오지 않는 POST의 머리글을 한 번에 보내면, 뒤의 요청은 앞의 대답이 끝날 때 시작되어 시계가 없었다."""
+    took, got = closed_after(port, [b"GET / HTTP/1.1\r\nHost: x\r\n\r\nPOST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n"], .05)
+    assert got.count(b"200 OK") == 1 and .7 < took < 2, (took, got)
+
+
+def test_connections_are_counted_before_tls(tmp_path, monkeypatch):
+    """TLS를 맺지 않고 자리만 잡은 연결도 센다."""
+    import shutil
+    import subprocess
+    if not shutil.which("openssl"):
+        pytest.skip("openssl이 없다")
+    monkeypatch.setattr(slowguard, "PER_ADDRESS", 3)
+    monkeypatch.setattr(slowguard, "_loopback", lambda a: False)
+    monkeypatch.setattr(slowguard, "HANDSHAKE_SECONDS", .6)
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=x", "-keyout", tmp_path / "k.pem", "-out", tmp_path / "c.pem"], check=True, capture_output=True)
+    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="critical", ssl_certfile=str(tmp_path / "c.pem"), ssl_keyfile=str(tmp_path / "k.pem"),
+                                           http="soc.slowguard:GuardedProtocol", loop="soc.slowguard:GuardedLoop"))
+    listeners = slowguard.listen("127.0.0.1", 0)
+    number = listeners[0].getsockname()[1]
+    t = threading.Thread(target=server.run, kwargs={"sockets": listeners}, daemon=True)
+    t.start()
+    while not server.started:
+        time.sleep(.02)
+    held = [socket.create_connection(("127.0.0.1", number)) for _ in range(6)]
+    time.sleep(.3)
+    assert listeners[0].by_address["127.0.0.1"] == 3
+    time.sleep(1)                                                 # TLS를 제때 맺지 않은 연결은 끊기고 자리가 돌아온다
+    assert not listeners[0].by_address
+    for s in held:
+        s.close()
+    server.should_exit = True
+    t.join(5)
+
+
+def test_listens_like_asyncio_does():
+    import errno
+    a, = slowguard.listen("127.0.0.1", 0)
+    with pytest.raises(OSError) as e:
+        a.listen()
+        slowguard.listen("127.0.0.1", a.getsockname()[1])        # 이미 쓰는 자리면 조용히 넘어가지 않는다
+    assert e.value.errno == errno.EADDRINUSE
+    a.close()
 
 
 def test_the_console_uses_the_guard():
     from pathlib import Path
     src = (Path(slowguard.__file__).with_name("web.py")).read_text(encoding="utf-8")      # 불러오면 설정까지 읽으므로 글자로 본다
-    assert 'http="soc.slowguard:GuardedProtocol"' in src and 'loop="soc.slowguard:GuardedLoop"' in src and "raise_open_files()" in src
+    assert 'http="soc.slowguard:GuardedProtocol"' in src and 'loop="soc.slowguard:GuardedLoop"' in src and "raise_open_files()" in src and "slowguard.listen(" in src
