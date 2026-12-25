@@ -504,13 +504,19 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
     now = now_ms()
     c.execute("BEGIN IMMEDIATE")  # 두 사람이 동시에 누르거나 중지와 엇갈려도 먼저 바꾼 한 쪽만 유효하다
     try:
+        # 거부와 중지는 요청한 사람도 할 수 있다: 실행을 막는 쪽이라 두 번째 눈이 필요하지 않다
+        own = approve_it and run["actor_type"] == "human" and run["requested_by"] == approver
+        why = auth.self_approval(c, approver) if own else None
+        if own and not why:
+            raise ActionError(auth.SELF_APPROVAL + ".")
+        mark = {"self": why} if own else {}
         won = c.execute("UPDATE playbook_runs SET status=? WHERE id=? AND status='waiting_approval'",
                         ("running" if approve_it else "cancelled", run_id)).rowcount
         if not won:
             raise ActionError("다른 사람이 먼저 처리했습니다. 실행 화면을 다시 확인하세요.")
         if approve_it:
             c.execute("UPDATE run_steps SET status='succeeded', response=?, finished=? WHERE run_id=? AND status='waiting_approval'",
-                      (json.dumps({"approved_by": approver, "hash": seen_hash, "reason": reason}, ensure_ascii=False), now, run_id))
+                      (json.dumps({"approved_by": approver, "hash": seen_hash, "reason": reason, **mark}, ensure_ascii=False), now, run_id))
             c.execute("UPDATE playbook_runs SET approved_by=?, approved_at=? WHERE id=?", (approver, now, run_id))
         else:
             c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE run_id=? AND status='waiting_approval'",
@@ -518,9 +524,9 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
             c.execute("UPDATE run_steps SET status='skipped' WHERE run_id=? AND status='pending'", (run_id,))
             c.execute("UPDATE playbook_runs SET error=?, finished=? WHERE id=?", (f"{approver}가 승인 거부: {reason}", now, run_id))
         auth.audit(c, approver, "soar.approve" if approve_it else "soar.reject", f"run:{run_id}",
-                   {"hash": seen_hash, "reason": reason} if approve_it else {"reason": reason})
+                   {"hash": seen_hash, "reason": reason, **mark} if approve_it else {"reason": reason})
         incidents.tl(c, run["incident_id"], "response", approver,
-                     f"대응 승인 (#{run_id})" if approve_it else f"대응 승인 거부 (#{run_id}): {reason}", ref=f"run:{run_id}")
+                     f"대응 승인 (#{run_id}{', 요청자 본인' if own else ''})" if approve_it else f"대응 승인 거부 (#{run_id}): {reason}", ref=f"run:{run_id}")
         c.execute("COMMIT")
     except BaseException:
         c.execute("ROLLBACK")

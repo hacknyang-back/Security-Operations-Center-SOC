@@ -89,7 +89,7 @@ def api_event(uid: str, ctx: Ctx = Depends(need())):
 # ---- 데이터 소스 -----------------------------------------------------------
 from fastapi.responses import RedirectResponse  # noqa: E402
 
-from .. import correlate, humanize, incidents  # noqa: E402
+from .. import auth, correlate, humanize, incidents  # noqa: E402
 from ..db import now_ms  # noqa: E402
 from ..masking import mask, mask_obj  # noqa: E402
 from ..normalize import loads  # noqa: E402
@@ -230,7 +230,7 @@ async def promote(ctx: Ctx = Depends(need("triage"))):
 def suppressions(ctx: Ctx = Depends(need())):
     rows = ctx.db.execute("SELECT * FROM suppressions ORDER BY id DESC").fetchall()
     q = ctx.request.query_params
-    return render(ctx, "suppressions.html", rows=rows, pre={k: q.get(k, "") for k in ("rule_id", "agent_id", "src_ip", "user")})
+    return render(ctx, "suppressions.html", rows=rows, own_ok=auth.self_approval(ctx.db, ctx.name, admins=True), pre={k: q.get(k, "") for k in ("rule_id", "agent_id", "src_ip", "user")})
 
 
 @router.post("/suppressions")
@@ -242,13 +242,14 @@ def suppression_create(ctx: Ctx = Depends(need("triage"))):
         raise HTTPException(400, "기간(일)은 숫자여야 합니다")
     if not any(cond.values()) or not ctx.f("reason") or not ctx.f("name"):
         raise HTTPException(400, "이름, 사유, 그리고 조건(규칙·자산·IP·사용자) 중 하나 이상이 필요합니다")
-    # 승인 권한자가 만들면 즉시 승인, 아니면 승인 대기(그동안 억제되지 않음)
-    approver = ctx.name if ctx.can("approve") or ctx.can("admin") else None
+    # 만든 사람이 혼자뿐인 승인 권한자면 바로 적용하고, 아니면 다른 승인 권한자의 승인을 기다린다(그동안 억제되지 않음)
+    own = auth.self_approval(ctx.db, ctx.name, admins=True) if ctx.can("approve") or ctx.can("admin") else None
+    approver = ctx.name if own else None
     cur = ctx.db.execute(
         "INSERT INTO suppressions(name,rule_id,agent_id,src_ip,user,reason,created_by,approved_by,created,expires)"
         " VALUES (?,?,?,?,?,?,?,?,?,?)", (ctx.f("name")[:100], cond["rule_id"], cond["agent_id"], cond["src_ip"], cond["user"],
                                          ctx.f("reason")[:500], ctx.name, approver, now_ms(), now_ms() + days * DAY))
-    ctx.audit("suppression.create", cur.lastrowid, {**cond, "days": days, "approved": bool(approver)})
+    ctx.audit("suppression.create", cur.lastrowid, {**cond, "days": days, "approved": bool(approver), **({"self": own} if own else {})})
     return go("/suppressions", "억제 규칙을 만들었습니다" + ("" if approver else " — 승인 권한자의 승인 후 적용됩니다"))
 
 
@@ -258,6 +259,10 @@ def suppression_op(sid: int, op: str, ctx: Ctx = Depends(need("triage"))):
         if not (ctx.can("approve") or ctx.can("admin")):
             ctx.denied(f"suppression:{sid}", {"need": "approve"})
             raise HTTPException(403, "승인 권한(responder)이 필요합니다")
+        made = ctx.db.execute("SELECT created_by FROM suppressions WHERE id=?", (sid,)).fetchone()
+        if made and made["created_by"] == ctx.name and not auth.self_approval(ctx.db, ctx.name, admins=True):
+            ctx.denied(f"suppression:{sid}", {"need": "another approver"})
+            raise HTTPException(403, auth.SELF_APPROVAL)
         cur = ctx.db.execute("UPDATE suppressions SET approved_by=? WHERE id=? AND approved_by IS NULL", (ctx.name, sid))
     elif op == "disable":
         cur = ctx.db.execute("UPDATE suppressions SET enabled=0 WHERE id=? AND enabled=1", (sid,))

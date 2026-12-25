@@ -16,6 +16,10 @@
 <section class="panel"><h2>{{ _('보존 정책') }}</h2><form method="post" action="/settings/retention" class="stack">{{ csrf_field }}
 <label>{{ _('이벤트(archives) 보존 일수') }} <input name="event_days" value="{{ retention.event_days }}" size="5"></label><label>{{ _('경보(alerts) 보존 일수') }} <input name="alert_days" value="{{ retention.alert_days }}" size="5"></label><button class="primary">{{ _('보존 정책 저장') }}</button></form>
 <p class="hint">{{ _('현재 레코드') }}: {{ _('경보') }} {{ totals.get('alert', 0) }}, {{ _('이벤트') }} {{ totals.get('event', 0) }}. {{ _('사건에 연결된 증거 스냅샷(soc.db)은 보존 삭제 대상이 아닙니다.') }}</p></section>
+<section class="panel"><h2>{{ _('승인 정책') }}</h2>
+<p>{{ _('대응 실행과 경보 억제는 요청한 사람이 아닌 다른 승인자가 승인합니다. 승인 권한이 있는 사람이 한 명뿐이면 본인이 승인할 수 있고, 그 사실이 기록에 남습니다.') }}</p>
+<p class="hint">{{ _('지금 대응을 승인할 수 있는 사람') }}: {% if approvers %}{% for a in approvers %}<span class="chip">{{ a }}</span> {% endfor %}{% else %}{{ _('없음') }}{% endif %}</p>
+<form method="post" action="/settings/approval" class="stack" data-confirm="{{ _('승인 정책을 바꿀까요? 감사 기록에 남습니다.') }}">{{ csrf_field }}<label class="chk"><input type="checkbox" name="self_approval" value="1"{% if self_approval %} checked{% endif %}> {{ _('다른 승인자가 있어도 본인 요청을 승인할 수 있게 하기(급할 때만)') }}</label><button class="primary">{{ _('승인 정책 저장') }}</button></form></section>
 <section class="panel"><h2>{{ _('백업') }}</h2><form method="post" action="/settings/backup" class="stack">{{ csrf_field }}<label class="chk"><input type="checkbox" name="events" value="1"> {{ _('events.db도 포함(크기 큼)') }}</label><button class="primary">{{ _('지금 백업') }}</button></form>
 {% if backups %}<table class="grid">{% for name, size, ts in backups %}<tr><td><code>{{ name }}</code></td><td class="r num">{{ size|size }}</td><td class="num">{{ ts|ts }}</td></tr>{% endfor %}</table>{% endif %}
 <p class="hint">{{ _('SQLite 온라인 백업 API로 일관 백업합니다. 복구는 서버에서 soc-ctl restore <파일>.') }} <code>{{ cfg.data_dir }}/backups</code></p></section>

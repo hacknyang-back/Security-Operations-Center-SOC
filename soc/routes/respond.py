@@ -9,7 +9,7 @@ import httpx
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import soar
+from .. import auth, soar
 from ..db import now_ms
 from ..wazuh import WazuhError
 from ..webcore import Ctx, cfg, need, render, state
@@ -76,7 +76,8 @@ def run_detail(rid: int, ctx: Ctx = Depends(need())):
         raise HTTPException(404, "실행이 없습니다")
     steps = ctx.db.execute("SELECT * FROM run_steps WHERE run_id=? ORDER BY idx", (rid,)).fetchall()
     definition = json.loads(run["definition"])
-    return render(ctx, "run.html", run=run, steps=steps, definition=definition, target=json.loads(run["params"]),
+    own = run["status"] == "waiting_approval" and run["actor_type"] == "human" and run["requested_by"] == ctx.name
+    return render(ctx, "run.html", own=own, own_ok=own and auth.self_approval(ctx.db, ctx.name), run=run, steps=steps, definition=definition, target=json.loads(run["params"]),
                   actions=soar.ACTIONS, sdef={s["id"]: s for s in definition["steps"]}, will=soar.preview(definition, json.loads(run["params"])))
 
 
