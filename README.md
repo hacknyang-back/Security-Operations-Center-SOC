@@ -257,8 +257,7 @@ cd SOC-SIEM-SOAR-AI-Analysis
 
 # 1) Wazuh Manager 4.14.x (공식 저장소, Manager만)
 sudo apt-get install -y gnupg apt-transport-https curl
-curl -s https://packages.wazuh.com/key/GPG-KEY-WAZUH | sudo gpg --no-default-keyring --keyring gnupg-ring:/usr/share/keyrings/wazuh.gpg --import
-sudo chmod 644 /usr/share/keyrings/wazuh.gpg
+sudo bash deploy/wazuh/add-key.sh             # 서명 키를 받아 지문을 확인하고 등록. 지문이 다르면 멈춘다
 echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
 sudo apt-get update && sudo apt-get install -y wazuh-manager=4.14.11-1 && sudo apt-mark hold wazuh-manager
 sudo systemctl enable --now wazuh-manager

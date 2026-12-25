@@ -101,28 +101,50 @@ def run_op(rid: int, op: str, ctx: Ctx = Depends(need("respond"))):
 # ---- 제품 연동 -------------------------------------------------------------
 def url_allowed(url):
     """Connector URL 허용 목록(SSRF 방지): https만, 호스트는 설정의 connectors.allowed_hosts에 있어야 하고
-    해석된 주소가 루프백·링크로컬이면 거부."""
+    해석된 주소가 루프백·링크로컬이면 거부. 거부하는 까닭을 돌려준다(괜찮으면 None)."""
+    return _checked(url)[0]
+
+
+def _checked(url):
+    """(거부하는 까닭, 검사한 주소들). 연결할 때는 이름이 아니라 여기서 받은 주소를 쓴다."""
     try:
         u = urlparse(url)
         u.port
     except ValueError:
-        return "URL 형식이 올바르지 않습니다"
+        return "URL 형식이 올바르지 않습니다", []
     allowed = cfg.get("connectors", {}).get("allowed_hosts", [])
     if u.scheme != "https" or not u.hostname:
-        return "https URL만 등록할 수 있습니다"
+        return "https URL만 등록할 수 있습니다", []
     if "@" in u.netloc or u.query or u.fragment:
-        return "URL에 아이디, 비밀번호, 물음표(?) 뒤의 값을 넣을 수 없습니다. 모든 사용자의 화면과 감사 기록에 그대로 남습니다"
+        return "URL에 아이디, 비밀번호, 물음표(?) 뒤의 값을 넣을 수 없습니다. 모든 사용자의 화면과 감사 기록에 그대로 남습니다", []
     if u.hostname not in allowed:
-        return f"호스트 {u.hostname}가 허용 목록(soc.yaml connectors.allowed_hosts)에 없습니다"
+        return f"호스트 {u.hostname}가 허용 목록(soc.yaml connectors.allowed_hosts)에 없습니다", []
+    ips = []
     try:
-        for info in socket.getaddrinfo(u.hostname, u.port or 443):
+        for info in socket.getaddrinfo(u.hostname, u.port or 443, type=socket.SOCK_STREAM):
             a = ipaddress.ip_address(info[4][0])
             a = getattr(a, "ipv4_mapped", None) or a      # ::ffff:127.0.0.1도 자기 자신이다
             if a.is_loopback or a.is_link_local or a.is_unspecified:
-                return f"{a}는 연결할 수 없는 주소입니다"
-    except OSError as e:
-        return f"호스트 해석 실패: {e}"
-    return None
+                return f"{a}는 연결할 수 없는 주소입니다", []
+            ips.append(info[4][0])
+    except (OSError, UnicodeError) as e:      # 이름 한 칸이 63자를 넘으면 UnicodeError
+        return f"호스트 해석 실패: {e}", []
+    return None, list(dict.fromkeys(ips))[:4]
+
+
+def _reach(url, ips):
+    """검사한 주소로 연결해 상태 코드만 읽는다. 이름으로 연결하면 그때 이름을 한 번 더 풀어서, 검사한 주소와 다른 곳(자기 자신, 클라우드의 169.254.169.254)에
+    닿을 수 있다(DNS rebinding). 인증서는 원래 이름으로 확인한다. 본문은 받지 않는다: 끝없이 보내는 상대가 있을 수 있다."""
+    u = httpx.URL(url)
+    with httpx.Client(timeout=8, follow_redirects=False, trust_env=False, verify=httpx.create_ssl_context()) as c:
+        for left in range(len(ips) - 1, -1, -1):      # 주소가 여럿이면(IPv6와 IPv4) 닿는 곳까지 차례로
+            try:
+                with c.stream("GET", u.copy_with(host=ips[-1 - left]), headers={"Host": u.netloc.decode("ascii")},
+                              extensions={"sni_hostname": u.raw_host.decode("ascii")}) as r:
+                    return r.status_code
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if not left:
+                    raise
 
 
 @router.get("/integrations")
@@ -173,12 +195,11 @@ def connector_op(cid: int, op: str, ctx: Ctx = Depends(need("admin"))):
     if op == "delete":
         ctx.db.execute("DELETE FROM connectors WHERE id=?", (cid,))
     elif op == "test":
-        why = url_allowed(row["base_url"] or "")
+        why, ips = _checked(row["base_url"] or "")
         status, detail = "NOT CONNECTED", why
         if not why:
             try:  # 도달성만 확인한다. 대응 권한은 실제 API·권한·작업 범위를 검증하기 전에는 켜지 않는다.
-                r = httpx.get(row["base_url"], timeout=8, follow_redirects=False)
-                status, detail = "PARTIAL", f"HTTPS 도달 확인 (HTTP {r.status_code}). 수집·대응 계약은 미검증"
+                status, detail = "PARTIAL", f"HTTPS 도달 확인 (HTTP {_reach(row['base_url'], ips)}). 수집·대응 계약은 미검증"
             except httpx.HTTPError as e:
                 detail = f"{type(e).__name__}: {e}"
         ctx.db.execute("UPDATE connectors SET status=?, detail=?, last_test=? WHERE id=?", (status, detail, now_ms(), cid))

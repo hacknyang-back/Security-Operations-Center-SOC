@@ -917,3 +917,72 @@ def test_urls_with_a_password_are_not_stored(site):
         assert a.post("/integrations/connectors", data={"_csrf": a.csrf, "name": "x", "type": "y", "base_url": url}).status_code == 400
         assert a.post("/ai/provider", data={"_csrf": a.csrf, "provider": "openai_compat" if "[" in url else "none", "base_url": url}).status_code == 303
     assert "pw12345" not in json.dumps([r[0] for r in c.execute("SELECT value FROM settings")] + [r[0] for r in c.execute("SELECT ifnull(detail,'') FROM audit")])
+
+
+# ---- 연동 연결 테스트: 검사한 주소와 연결한 주소가 같은가 ----------------------------
+def test_connector_test_connects_to_the_address_it_checked(site, monkeypatch):
+    """이름을 검사할 때는 멀쩡한 주소, 연결할 때는 자기 자신으로 답하는 DNS(DNS rebinding)."""
+    import socket
+    from soc.webcore import cfg
+    a, real, asked, went = site["admin"], socket.getaddrinfo, [], []
+
+    def dns(host, port, *args, **kw):
+        if host != "h.example":
+            return real(host, port, *args, **kw)
+        asked.append(host)
+        return real("192.0.2.10" if len(asked) <= 2 else "127.0.0.1", port, *args, **kw)      # 등록 때 한 번, 테스트의 검사 때 한 번
+
+    def connect(address, *args, **kw):
+        went.append(dns(address[0], address[1])[0][4][0])
+        raise ConnectionRefusedError("refused")
+    monkeypatch.setitem(cfg, "connectors", {"allowed_hosts": ["h.example"]})
+    monkeypatch.setattr(socket, "getaddrinfo", dns)
+    assert a.post("/integrations/connectors", data={"_csrf": a.csrf, "name": "rebind", "type": "y", "base_url": "https://h.example/"}).status_code == 303
+    cid = site["db"].execute("SELECT id FROM connectors WHERE name='rebind'").fetchone()[0]
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert a.post(f"/integrations/connectors/{cid}/test", data={"_csrf": a.csrf}).status_code == 303
+    assert went == ["192.0.2.10"]
+    row = site["db"].execute("SELECT status, detail FROM connectors WHERE id=?", (cid,)).fetchone()
+    assert row["status"] == "NOT CONNECTED" and "ConnectError" in row["detail"]
+    a.post(f"/integrations/connectors/{cid}/delete", data={"_csrf": a.csrf})
+
+
+def test_connector_certificate_is_checked_against_the_name(site, tmp_path, monkeypatch):
+    """주소로 연결해도 인증서는 이름으로 확인하고, 상대에게는 이름을 보낸다."""
+    import shutil
+    import ssl
+    import subprocess
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    import httpx
+    from soc.routes import respond
+    if not shutil.which("openssl"):
+        pytest.skip("openssl이 없다")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=h.example", "-addext", "subjectAltName=DNS:h.example",
+                    "-keyout", tmp_path / "k.pem", "-out", tmp_path / "c.pem"], check=True, capture_output=True)
+    hosts = []
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hosts.append(self.headers["Host"])
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Page)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "c.pem"))
+    port = server.server_port
+    try:
+        assert respond._reach(f"https://h.example:{port}/x", ["127.0.0.3", "127.0.0.1"]) == 204      # 앞 주소가 닿지 않으면 다음 주소
+        assert hosts == [f"h.example:{port}"]
+        with pytest.raises(httpx.ConnectError):
+            respond._reach(f"https://other.example:{port}/", ["127.0.0.1"])
+    finally:
+        server.shutdown()
+        server.server_close()
