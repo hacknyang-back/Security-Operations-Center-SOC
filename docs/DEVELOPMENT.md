@@ -102,7 +102,9 @@ git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hackn
 
 `dist/`는 git이 무시한다. 앞 버전의 `SHA256SUMS`는 덮어쓰기 전에 `SHA256SUMS-<앞 버전>`으로 옮겨 둔다(v1.0.0 묶음과 `SHA256SUMS-1.0.0`이 그렇게 남아 있다).
 
-`evidence/`는 묶음에 넣지 않는다(`.gitattributes`의 `export-ignore`). 받는 쪽은 `sha256sum -c SHA256SUMS`로 묶음을 확인하고, 풀어서 README의 설치 절차나 `sudo soc-ctl update <푼 폴더>`를 실행한다. 설치 뒤에는 `sudo soc-ctl verify`.
+태그를 올릴 때(`git push origin "v$v"`) 발행 문이 `memory/LOG.md`를 본다. 태그를 붙이기 전에 그 판의 세 줄을 쓰고, `git gate test .venv/bin/python -m pytest tests -q`와 `git gate review …`로 시험과 점검을 적고 커밋한다. 새로 받은 폴더에서는 문이 꺼져 있으니 처음 한 번 `git -c alias.gate='!sh memory/gate.sh' gate start`를 친다.
+
+`evidence/`, `memory/`, `CLAUDE.md`는 묶음에 넣지 않는다(`.gitattributes`의 `export-ignore`). 받는 쪽은 `sha256sum -c SHA256SUMS`로 묶음을 확인하고, 풀어서 README의 설치 절차나 `sudo soc-ctl update <푼 폴더>`를 실행한다. 설치 뒤에는 `sudo soc-ctl verify`.
 
 ## 8. 화면을 고칠 때 (디자인 체계)
 

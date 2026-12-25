@@ -1,2 +1,5 @@
 # 릴리스 묶음(git archive)에 넣지 않는 것: 검증 증거(용량이 크고 설치에 필요 없음)
 evidence/ export-ignore
+# 개발할 때만 쓰는 기록과 발행 문
+memory/ export-ignore
+CLAUDE.md export-ignore

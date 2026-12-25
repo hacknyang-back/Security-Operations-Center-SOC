@@ -1,5 +1,9 @@
 # Changelog — HackNyang SOC Sentinel
 
+## 다음 판에 함께
+
+- 추가(개발): 발행 문(`memory/`, HackNyang Dev Kit v0.1.0). 정한 것과 덴 것, 시험, 보안 점검의 기록이 없는 버전 태그는 올라가지 않는다. 제품 코드는 바뀌지 않았고 묶음에도 들어가지 않는다.
+
 ## 1.3.0 — 디자인 네 개와 남은 약점 (2026-12-25)
 
 과정은 `docs/DEVELOPMENT_LOG.md`, 약점의 재현과 배울 점은 `docs/SECURITY_LESSONS.md` 21~28번. 실제 Wazuh Manager를 깐 우분투 22.04의 설치본(`/opt`, systemd)과 실제 Chromium, Firefox에서 확인했다(`VERIFICATION.md`). 실습망에서만 되는 것은 `docs/TO_VERIFY.md`에 남아 있다.
