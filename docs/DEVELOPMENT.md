@@ -117,7 +117,7 @@ git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hackn
 
 - 불러오는 순서: `hn-fonts` → `hn-foundation` → 스킨(아레나, 한 화면) → `brand/sentinel` → `app` → `brand/look-*`. 주소 뒤의 `?v=`는 파일 내용의 해시라 파일을 고치고 콘솔을 다시 띄우면 바뀐다.
 - 디자인은 `<html>`의 속성으로 정해진다. 클래식 `data-design="classic"`, Ember `data-design="ember"`, 아레나는 Ember에 `data-skin="arena"`, 한 화면은 클래식에 `data-skin="dense"`(`soc/webcore.py`의 `LOOKS`).
-- 공통 체계를 올릴 때: HSF 저장소의 새 릴리스에서 `python3 tools/vendor.py --only skins/arena,skins/dense --fonts full <이 저장소>/web/static/hn`을 돌리고, `tests/test_design_system.py`에 적은 판 번호와 해시, `NOTICE`를 고친다. 그다음 화면 동작 점검과 화면 감사를 돌린다. 새 파일이 `.gitignore`에 걸리지 않는지도 본다(테스트가 확인한다).
+- 공통 체계를 올릴 때: HSF 저장소의 새 릴리스에서 `python3 tools/vendor.py <이 저장소>/web/static/hn`을 돌리고(가져올 파일과 글꼴의 선택은 잠금 파일에 남아 있다), `tests/test_design_system.py`에 적은 판 번호와 해시, `NOTICE`를 고친다. 그다음 화면 동작 점검과 화면 감사를 돌린다. 새 파일이 `.gitignore`에 걸리지 않는지도 본다(테스트가 확인한다).
 - 메뉴의 묶음을 감추는 CSS는 여닫는 버튼이 보이는 자리에만 건다. 아이콘 메뉴와 폭을 접은 메뉴에는 그 버튼이 없다.
 - CSP가 인라인 스타일을 막는다. 폭·위치처럼 값이 달라지는 것은 SVG 속성(`width="42%"`)으로 그리거나 클래스로 정한다.
 - 화면 규칙 다섯 가지(면 세 겹, 위험도 표식, 상태 배지, 숫자와 고정폭, 실선과 점선)는 `web/static/app.css` 머리에 있다.
