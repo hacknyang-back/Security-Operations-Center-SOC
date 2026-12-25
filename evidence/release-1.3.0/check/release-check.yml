@@ -1,0 +1,144 @@
+# v1.3.0을 내기 전에 GitHub Actions의 우분투에서 한 확인. 저장소에 켜 두지 않는다: 임시 브랜치의 .github/workflows/에 이 파일을 두고 올리면 돈다.
+name: release-check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  LANG: C.UTF-8
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, python: '3.10'}
+          - {os: ubuntu-24.04, python: '3.13'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '${{ matrix.python }}'}
+      - run: python -m venv .venv && .venv/bin/pip install -q --require-hashes -r requirements.txt && .venv/bin/pip install -q pytest
+      - name: 자동 시험
+        run: .venv/bin/python -m pytest tests -q -rs -W ignore
+      - name: 의존성, 소스, 비밀값 점검
+        if: matrix.python == '3.10'
+        run: |
+          python -m venv /tmp/t && /tmp/t/bin/pip install -q pip-audit bandit
+          /tmp/t/bin/pip-audit -r requirements.txt --no-deps --disable-pip; echo "pip-audit 종료 코드 $?"
+          /tmp/t/bin/bandit -q -r soc scripts -x scripts/capture/node_modules -f json -o /tmp/bandit.json || true
+          python -c "import json; m=json.load(open('/tmp/bandit.json'))['metrics']['_totals']; print('bandit', {k: v for k, v in m.items() if k.startswith('SEVERITY')})"
+          v=8.30.1; curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_linux_x64.tar.gz | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --no-banner .; echo "gitleaks 종료 코드 $?"
+
+  many-logs:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: v1.2.0, path: old, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: new, persist-credentials: false}
+      - run: python3 -m venv v && v/bin/pip install -q --require-hashes -r new/requirements.txt && nproc && free -m
+      - run: cd old && ../v/bin/python ../new/evidence/release-1.3.0/check/perf.py make /tmp/many 1000000
+      - run: cd new && ../v/bin/python evidence/release-1.3.0/check/perf.py run /tmp/many
+
+  installed:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      REAL_HOST: packages.wazuh.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: v1.2.0, path: old, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: new, persist-credentials: false}
+      - name: Wazuh Manager 설치(새 판의 서명 키 확인으로)
+        run: |
+          sudo bash new/deploy/wazuh/add-key.sh
+          echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wazuh-manager=4.14.11-1 >/dev/null && sudo apt-mark hold wazuh-manager
+          sudo systemctl enable --now wazuh-manager
+      - name: v1.2.0 설치(README의 순서대로)
+        run: |
+          sudo bash old/deploy/wazuh/apply-lab-config.sh
+          sudo bash old/scripts/install.sh --no-start
+          sudo bash old/deploy/wazuh/setup-api.sh
+          sudo sed -i "s/^  allowed_hosts: \[\] /  allowed_hosts: [$REAL_HOST, 127.0.0.1] /; s/^connectors: .*/connectors: {allowed_hosts: [$REAL_HOST]}/" /etc/hacknyang-soc/soc.yaml
+          sudo soc-ctl start; sleep 5
+          sudo bash old/scripts/verify_install.sh
+          echo "HNSOC_BASE=https://$(sudo awk '/^  host:/{print $2}' /etc/hacknyang-soc/soc.yaml):8443" >> "$GITHUB_ENV"
+      - name: 실제 Wazuh에 로그 보내기
+        run: |
+          for i in $(seq 1 12); do logger -t sshd --id=$((3000+i)) -p auth.info "Failed password for invalid user admin from 203.0.113.9 port $((50000+i)) ssh2"; sleep 0.3; done
+          for i in $(seq 1 4); do logger -t sshd --id=$((3100+i)) -p auth.info "Failed password for root from 198.51.100.7 port $((51000+i)) ssh2"; sleep 0.3; done
+          logger -t sshd --id=3110 -p auth.info "Accepted password for root from 198.51.100.7 port 51010 ssh2"
+          logger -t hnsoc-app "hnsoc-secret login password=Hunter-9x user=bob"
+          sudo -n true
+          for i in $(seq 1 60); do
+            n=$(sudo python3 new/scripts/capture/dbq.py soc "SELECT count(*) n FROM incidents" | tr -dc 0-9); m=$(sudo python3 new/scripts/capture/dbq.py events "SELECT count(*) n FROM events WHERE message LIKE '%hnsoc-secret%'" | tr -dc 0-9)
+            [ "$n" -ge 2 ] && [ "$m" -ge 1 ] && break; sleep 2
+          done
+          sudo python3 new/scripts/capture/dbq.py soc "SELECT id, title, corr_rule FROM incidents"
+      - name: v1.2.0에서 계정·사건·설정·플레이북 만들기
+        run: sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.3.0/check/upgrade.py before
+      - name: 브라우저 준비
+        run: |
+          cd new/scripts/capture && npm ci --silent && npx playwright-core install --with-deps chromium chromium-headless-shell firefox >/dev/null
+          cp -r node_modules package.json ../../../old/scripts/capture/
+      - name: v1.2.0의 버튼 동작(견줄 기준)
+        continue-on-error: true
+        run: bash old/scripts/capture/run.sh actions.js ui /tmp/out/actions-1.2.0 | tee /tmp/actions-old.txt | tail -40
+      - name: v1.3.0으로 올리기
+        run: |
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.3.0/check/upgrade.py again
+          sudo soc-ctl backup
+          sudo soc-ctl update "$PWD/new"
+          sudo soc-ctl verify
+          sudo bash new/scripts/verify_install.sh
+      - name: 남아 있는지, 승인과 viewer가 바뀐 대로인지
+        run: sudo env HNSOC_BASE=$HNSOC_BASE WANT=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' new/soc/config.py) /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.3.0/check/upgrade.py after
+      - name: 바깥으로 나가는 연결, 빈 연결
+        if: ${{ !cancelled() }}
+        run: sudo env HNSOC_BASE=$HNSOC_BASE REAL_HOST=$REAL_HOST /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.3.0/check/upgrade.py outside
+      - name: 화면을 Chromium과 Firefox로 찍기
+        if: ${{ !cancelled() }}
+        run: |
+          export HNSOC_VERIFY_PW="$(sudo cat /etc/hacknyang-soc/verify-account.pass)" NODE_PATH=$PWD/new/scripts/capture/node_modules rc=0
+          for b in chromium firefox; do node new/evidence/release-1.3.0/check/shots.js $b /tmp/out/$b || rc=1; done
+          exit $rc
+      - name: 조작감과 디자인 점검
+        if: ${{ !cancelled() }}
+        run: bash new/scripts/capture/run.sh ux.js /tmp/out/ux keys design
+      - name: 화면 전수 점검
+        if: ${{ !cancelled() }}
+        run: bash new/scripts/capture/run.sh check.js crawl /tmp/out/crawl
+      - name: 버튼 동작
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: bash new/scripts/capture/run.sh actions.js ui /tmp/out/actions-1.3.0 | tee /tmp/actions-new.txt | tail -40; diff <(grep -E '^[✓✗]' /tmp/actions-old.txt | cut -c1-90 | sort) <(grep -E '^[✓✗]' /tmp/actions-new.txt | cut -c1-90 | sort) || true
+      - name: 백업과 복구, 되돌리기와 다시 올리기
+        if: ${{ !cancelled() }}
+        run: |
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.3.0/check/upgrade.py restore
+          sudo soc-ctl rollback && sudo soc-ctl verify && sudo bash old/scripts/verify_install.sh
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.3.0/check/upgrade.py opens
+          sudo soc-ctl update "$PWD/new" && sudo soc-ctl verify
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.3.0/check/upgrade.py opens
+      - name: 서비스 로그의 오류
+        if: ${{ !cancelled() }}
+        run: |
+          systemctl show hnsoc-web hnsoc-ingest -p Id,NRestarts,MemoryPeak,MemoryCurrent
+          ! sudo journalctl -u hnsoc-web -u hnsoc-ingest --no-pager | grep -E "Traceback|ERROR" | grep -v "timeout graceful shutdown exceeded"      # 끌 때 열려 있던 연결을 기다리다 끊었다는 말
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: {name: out, path: /tmp/out, retention-days: 7}
