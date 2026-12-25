@@ -98,7 +98,7 @@ def base_url_addresses(url, has_key=False):
         raise AIError(f"{u.hostname}의 주소({', '.join(str(a) for _, a in found)})는 연결할 수 없는 주소입니다.")
     if u.scheme == "http" and has_key and not all(a.is_loopback for _, a in ips):      # localhost라고 적혀 있어도 풀린 주소가 다른 컴퓨터일 수 있다
         raise AIError("API 키를 암호화되지 않은 http로 보낼 수 없습니다. https 주소를 쓰거나, 키가 필요 없는 서버면 secrets.env에서 키를 지우세요.")
-    return [ip for ip, _ in ips][:4]
+    return [ip for ip, _ in ips]      # 수를 자르지 않는다: 큰 서비스는 IPv6만 여덟 개를 댄다. IPv6가 막힌 컴퓨터는 그 뒤의 IPv4까지 가야 한다
 
 
 LINE_MAX = 6000
@@ -226,8 +226,8 @@ def _openai_compat(system, prompt, s):
     if err:
         raise AIError(err)
     try:
-        # 서버가 프록시를 쓰도록 되어 있으면 전처럼 프록시에 맡긴다: 이름을 푸는 것도 프록시다
-        with httpx.Client(timeout=seconds) if outbound.proxied(base) else outbound.client(base_url_addresses(base, bool(key)), seconds) as c:
+        # 서버가 프록시를 쓰도록 되어 있으면 전처럼 프록시에 맡긴다: 이름을 푸는 것도 프록시다. localhost는 맡기지 않는다: 프록시의 localhost는 다른 컴퓨터고, http면 키가 그대로 나간다
+        with (not is_local(httpx.URL(base).host) and outbound.through_proxy(base, seconds)) or outbound.client(base_url_addresses(base, bool(key)), seconds) as c:
             r = c.post(base + "/chat/completions", headers={"Authorization": f"Bearer {key}"} if key else {}, json={
                 "model": s.get("model"), "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                 "response_format": {"type": "json_schema", "json_schema": {"name": "analysis", "schema": SCHEMA, "strict": True}}})

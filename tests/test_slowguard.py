@@ -176,6 +176,18 @@ def test_listens_like_asyncio_does(monkeypatch):
         a, b = slowguard.listen("console", 0)
         assert a.by_address is b.by_address                      # 전체 상한은 소켓마다가 아니라 함께 센다
         a.close(); b.close()
+
+    class NoAddress(real):
+        def bind(self, addr):
+            if self.family == socket.AF_INET6:
+                raise OSError(errno.EADDRNOTAVAIL, "x")
+            super().bind(addr)
+    with monkeypatch.context() as m:                             # 소켓은 만들어지는데 ::1이 없는 컴퓨터(sysctl disable_ipv6=1)
+        m.setattr(slowguard, "Listener", NoAddress)
+        two = slowguard.listen("console", 0)
+        assert [s.family for s in two] == [socket.AF_INET] * 2
+        for s in two:
+            s.close()
     monkeypatch.undo()
     a, = slowguard.listen("127.0.0.1", 0)
     with pytest.raises(OSError) as e:

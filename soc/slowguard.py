@@ -7,6 +7,7 @@ uvicorn에는 '요청을 다 받을 때까지'의 시간 제한이 없다. 머�
 """
 import asyncio
 import collections
+import errno
 import ipaddress
 import socket
 
@@ -69,7 +70,14 @@ def listen(host, port):
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             if family == socket.AF_INET6:
                 s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind(addr)
+            try:
+                s.bind(addr)
+            except OSError as e:
+                if family != socket.AF_INET6 or e.errno != errno.EADDRNOTAVAIL:
+                    raise
+                skipped = e           # 소켓은 만들어지는데 IPv6 주소가 없는 컴퓨터(sysctl disable_ipv6=1)
+                out.pop().close()
+                continue
             s.setblocking(False)
     except OSError:
         for s in out:

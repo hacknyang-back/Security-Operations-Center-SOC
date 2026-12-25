@@ -7,12 +7,11 @@
 import ipaddress
 import socket
 import time
-from urllib.request import getproxies, proxy_bypass
 
 import httpcore
 import httpx
 
-CONNECT_SECONDS = 10      # 주소가 여럿일 때(IPv6와 IPv4) 답이 없는 주소 하나에 쓰는 시간
+CONNECT_SECONDS = 10      # 주소가 여럿일 때(IPv6와 IPv4) 답이 없는 주소 하나를 기다리는 시간(TLS까지)
 CHUNK = 16384             # 한 번에 보내는 크기. 상대가 천천히 받아도 조각마다 남은 시간을 다시 본다
 
 
@@ -25,45 +24,62 @@ def resolve(host, port):
     return list(out.items())
 
 
-def proxied(url):
-    """서버의 환경변수(HTTPS_PROXY 등)가 이 주소를 프록시로 보내라고 하는가. 그때 이름을 푸는 것은 프록시다."""
-    u = httpx.URL(url)
-    p = getproxies()
-    return bool(p.get(u.scheme) or p.get("all")) and not proxy_bypass(u.host)
-
-
 def client(ips, seconds):
     """ips로만 연결하고, 만든 때부터 seconds초 안에 끝나는 httpx 클라이언트. 넘으면 httpx.TimeoutException."""
     return httpx.Client(transport=_Transport(ips, time.monotonic() + seconds), timeout=seconds, follow_redirects=False, trust_env=False)
 
 
-class _Transport(httpx.HTTPTransport):
+def through_proxy(url, seconds):
+    """서버의 환경변수(HTTPS_PROXY 등)가 이 주소를 프록시로 보내라고 하면 그 프록시로 나가는 클라이언트, 아니면 None. 이름을 푸는 것은 프록시다.
+    프록시로 갈지는 httpx가 정한다. 따로 셈하면 no_proxy를 다르게 읽어(host:포트 등) 프록시로 간다고 믿은 연결이 검사 없이 곧장 나간다."""
+    c = httpx.Client(timeout=seconds, follow_redirects=False)
+    t = c._transport_for_url(httpx.URL(url))
+    if t is c._transport:
+        c.close()
+        return None
+    until = time.monotonic() + seconds
+    t._pool._network_backend = _Backend(None, until, until)      # 시간은 여기서도 한 번만 준다
+    return c
+
+
+class _Transport(httpx.BaseTransport):
+    """주소를 하나씩 차례로. TLS까지 맺어지는 곳을 쓴다: 받기만 하고 말이 없는 주소(길이 막힌 IPv6 등)에서 멈추지 않는다."""
     def __init__(self, ips, until):
-        tls = httpx.create_ssl_context()
-        super().__init__(verify=tls)
-        self._pool = httpcore.ConnectionPool(ssl_context=tls, network_backend=_Backend(ips, until))      # httpx에는 연결하는 방법을 넘기는 자리가 없다
+        self.ips, self.until, self.tls, self.used = ips, until, httpx.create_ssl_context(), []
+
+    def handle_request(self, request):
+        for left in range(len(self.ips) - 1, -1, -1):
+            now = time.monotonic()
+            wait = (self.until - now) / (left + 1)               # 뒤에 남은 주소의 몫은 남겨 둔다
+            t = httpx.HTTPTransport(verify=self.tls)
+            t._pool = httpcore.ConnectionPool(ssl_context=self.tls, network_backend=_Backend(      # httpx에는 연결하는 방법을 넘기는 자리가 없다
+                self.ips[-1 - left], self.until, now + min(CONNECT_SECONDS, wait) if left else self.until))
+            self.used.append(t)
+            try:
+                return t.handle_request(request)
+            except (httpx.ConnectError, httpx.ConnectTimeout):      # 아직 아무것도 보내지 않았으므로 다시 해도 된다
+                if not left:
+                    raise
+        raise httpx.ConnectError(f"{request.url.host}: 연결할 주소가 없습니다")
+
+    def close(self):
+        for t in self.used:
+            t.close()
 
 
 class _Backend(httpcore.SyncBackend):
-    def __init__(self, ips, until):
-        self.ips, self.until = ips, until
+    """ip로만 연결한다(None이면 받은 이름으로: 프록시). 연결과 TLS는 ready까지, 전부는 until까지."""
+    def __init__(self, ip, until, ready):
+        self.ip, self.until, self.ready = ip, until, ready
 
     def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
-        for left in range(len(self.ips) - 1, -1, -1):      # 닿는 곳까지 차례로. 뒤에 남은 주소의 몫은 남겨 둔다
-            wait = _left(self.until, httpcore.ConnectTimeout)
-            try:
-                s = super().connect_tcp(self.ips[-1 - left], port, min(CONNECT_SECONDS, wait / (left + 1)) if left else wait, local_address, socket_options)
-                return _Stream(s, self.until)
-            except (httpcore.ConnectError, httpcore.ConnectTimeout):
-                if not left:
-                    raise
-        raise httpcore.ConnectError(f"{host}: 연결할 주소가 없습니다")
+        return _Stream(super().connect_tcp(self.ip or host, port, _left(self.ready, httpcore.ConnectTimeout), local_address, socket_options), self.until, self.ready)
 
 
 class _Stream(httpcore.NetworkStream):
     """읽고 쓸 때마다 '처음 정한 시간에서 남은 만큼'만 기다린다."""
-    def __init__(self, stream, until):
-        self.stream, self.until = stream, until
+    def __init__(self, stream, until, ready):
+        self.stream, self.until, self.ready = stream, until, ready
 
     def read(self, max_bytes, timeout=None):
         return self.stream.read(max_bytes, _left(self.until, httpcore.ReadTimeout))
@@ -73,7 +89,7 @@ class _Stream(httpcore.NetworkStream):
             self.stream.write(buffer[i:i + CHUNK], _left(self.until, httpcore.WriteTimeout))
 
     def start_tls(self, ssl_context, server_hostname=None, timeout=None):
-        return _Stream(self.stream.start_tls(ssl_context, server_hostname, _left(self.until, httpcore.ConnectTimeout)), self.until)
+        return _Stream(self.stream.start_tls(ssl_context, server_hostname, _left(self.ready, httpcore.ConnectTimeout)), self.until, self.ready)
 
     def close(self):
         self.stream.close()

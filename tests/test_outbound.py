@@ -1,6 +1,9 @@
 """관리자가 적은 주소로 나가는 연결: 검사한 주소로만 가는가, 정한 시간 안에 끝나는가. 상대는 모두 이 컴퓨터 안에 띄운다."""
 import json
+import shutil
 import socket
+import ssl
+import subprocess
 import threading
 import time
 
@@ -132,7 +135,7 @@ def test_unanswering_address_leaves_time_for_the_next(monkeypatch):
     waits.clear()
     with outbound.client(["192.0.2.1", "192.0.2.2"], 600) as c, pytest.raises(httpx.ConnectTimeout):
         c.get("http://h.example/")
-    assert waits[0][1] == outbound.CONNECT_SECONDS and waits[1][1] > 500
+    assert 9 < waits[0][1] <= outbound.CONNECT_SECONDS and waits[1][1] > 500
 
 
 # ---- 검사한 주소 ---------------------------------------------------------------
@@ -182,6 +185,53 @@ def test_unknown_name_is_an_error_a_person_can_read(monkeypatch):
         ask("https://llm.example/v1", "llm.example")
 
 
+def test_ai_tries_every_address_of_a_large_service(server, names, monkeypatch):
+    """IPv6 주소를 여덟 개 대는 서비스가 있다. IPv6가 막힌 컴퓨터는 그 뒤의 IPv4까지 가야 한다."""
+    port, _ = server(OK, ANSWER)
+    names["llm.example"] = [f"2001:db8::{i}" for i in range(1, 9)] + ["127.0.0.1"]
+    real, went = socket.create_connection, []
+
+    def connect(address, *a, **kw):
+        went.append(address[0])
+        if ":" in address[0]:
+            raise OSError(101, "Network is unreachable")
+        return real(address, *a, **kw)
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert ask(f"http://llm.example:{port}/v1", "llm.example")[0] == {"ok": 1} and len(went) == 9
+
+
+@pytest.mark.parametrize("silent", [True, False])
+def test_address_that_fails_during_tls_does_not_stop_the_next(tmp_path, monkeypatch, silent):
+    """받기만 하고 말이 없거나 바로 끊는 주소. 다음 주소에서 인증서까지 맞아야 '닿았다'."""
+    if not shutil.which("openssl"):
+        pytest.skip("openssl이 없다")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=h.example", "-addext", "subjectAltName=DNS:h.example",
+                    "-keyout", tmp_path / "k.pem", "-out", tmp_path / "c.pem"], check=True, capture_output=True)
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "c.pem"))
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+    good, bad, kept = socket.create_server(("127.0.0.1", 0)), socket.create_server(("127.0.0.1", 0)), []
+
+    def answer():
+        with tls.wrap_socket(good.accept()[0], server_side=True) as c:
+            c.recv(65536)
+            time.sleep(1.2)                        # 대답이 늦어도 남은 시간 안이면 기다린다. 앞 주소 때문에 줄어들지 않는다
+            c.sendall(b"HTTP/1.1 204 No Content\r\n\r\n")
+
+    def refuse():
+        c = bad.accept()[0]
+        kept.append(c) if silent else c.close()
+    for f in (answer, refuse):
+        threading.Thread(target=f, daemon=True).start()
+    real = socket.create_connection
+    monkeypatch.setattr(socket, "create_connection", lambda address, *a, **kw: real(("127.0.0.1", (bad if address[0] == "192.0.2.1" else good).getsockname()[1]), *a, **kw))
+    t = time.monotonic()
+    with good, bad, outbound.client(["192.0.2.1", "192.0.2.2"], 4) as c:
+        assert c.get("https://h.example/").status_code == 204
+    assert time.monotonic() - t < 4
+
+
+# ---- 서버가 프록시를 쓰는 곳 ------------------------------------------------------
 def test_proxy_of_the_server_is_still_used_for_ai(server, names, monkeypatch):
     """바깥으로 프록시로만 나가는 곳에서는 이 컴퓨터가 이름을 풀지 못할 수도 있다. 프록시에 이름을 그대로 넘긴다."""
     port, seen = server(OK, ANSWER)
@@ -189,9 +239,37 @@ def test_proxy_of_the_server_is_still_used_for_ai(server, names, monkeypatch):
     names["llm.example"] = ["192.0.2.10"]
     assert ask("http://llm.example/v1", "llm.example")[0] == {"ok": 1}
     assert seen[0].startswith(b"POST http://llm.example/v1/chat/completions ") and names["asked"] == []
-    assert not outbound.proxied("https://llm.example/v1")
-    monkeypatch.setenv("no_proxy", "llm.example")
-    assert not outbound.proxied("http://llm.example/v1")
+    assert outbound.through_proxy("https://llm.example/v1", 1) is None
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_proxy_that_answers_slowly_ends_on_time_too(server, monkeypatch, scheme):
+    port, _ = server(b"HTTP/1.1 200 OK\r\nX: ", *[b"a", .2] * 40)
+    monkeypatch.setenv(f"{scheme}_proxy", f"http://127.0.0.1:{port}")
+    seconds, e = took(lambda: ask(f"{scheme}://llm.example/v1", "llm.example", 1), ai.AIError)
+    assert .8 < seconds < 2.5 and "Timeout" in str(e)
+
+
+@pytest.mark.parametrize("no_proxy", ["llm.example", "llm.example:{port}", "*"])
+def test_connection_that_skips_the_proxy_is_checked(server, names, monkeypatch, no_proxy):
+    """no_proxy에 포트까지 적은 경우. '프록시로 간다'는 판단과 실제로 나가는 길이 다르면 검사하지 않은 주소로 곧장 나간다."""
+    port, seen = server(OK, ANSWER)
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("no_proxy", no_proxy.format(port=port))
+    names["llm.example"] = [["127.0.0.1"], ["192.0.2.99"], ["127.0.0.1"], ["169.254.169.254"]]
+    assert ask(f"http://llm.example:{port}/v1", "llm.example")[0] == {"ok": 1} and names["asked"] == ["llm.example"]
+    names["llm.example"] = ["169.254.169.254"]
+    with pytest.raises(ai.AIError, match="연결할 수 없는 주소"):
+        ask(f"http://llm.example:{port}/v1", "llm.example")
+
+
+def test_key_for_this_computer_is_not_given_to_the_proxy(server, monkeypatch):
+    """프록시가 받는 localhost는 프록시 자신이다. http라 키도 그대로 보인다."""
+    monkeypatch.setenv("HNSOC_OPENAI_API_KEY", "k-test")
+    (port, seen), (proxy, given) = server(OK, ANSWER), server(OK, ANSWER)
+    monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{proxy}")
+    assert ask(f"http://localhost:{port}/v1", "localhost")[0] == {"ok": 1}
+    assert b"Bearer k-test" in seen[0] and given == []
 
 
 def test_no_address_is_not_a_connection():

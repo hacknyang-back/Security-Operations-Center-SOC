@@ -302,7 +302,7 @@
     if (!mark) return;
     setTimeout(async () => {
       const busy = document.hidden || (document.activeElement && document.activeElement.matches('main input, main textarea, main select'))
-        || $$('main form :is(input:not([type=hidden]), textarea, select)').some(i => i.options ? [...i.options].some(o => o.defaultSelected && !o.selected) : /^(checkbox|radio)$/.test(i.type) ? i.checked !== i.defaultChecked : i.value !== i.defaultValue);   // 적어 둔 사유를 지우지 않는다
+        || $$('main form :is(input:not([type=hidden]), textarea, select)').some(i => i.options ? i.selectedIndex !== Math.max(0, [...i.options].findIndex(o => o.defaultSelected)) : /^(checkbox|radio)$/.test(i.type) ? i.checked !== i.defaultChecked : i.value !== i.defaultValue);   // 적어 둔 사유를 지우지 않는다
       if (!busy) {
         try {
           const r = await fetch(location.href);
