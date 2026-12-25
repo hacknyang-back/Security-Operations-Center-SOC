@@ -184,4 +184,4 @@ def test_every_static_file_is_in_the_repository():
     r = subprocess.run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "web", "soc", "deploy", "scripts"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         pytest.skip("git을 쓸 수 없다")
-    assert not [f for f in r.stdout.split("\n") if f and "__pycache__" not in f]
+    assert not [f for f in r.stdout.split("\n") if f and "__pycache__" not in f and "node_modules" not in f]

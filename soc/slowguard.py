@@ -38,9 +38,9 @@ class Connection(socket.socket):
 
 class Listener(socket.socket):
     """연결을 받아들이는 소켓. 한 주소나 전체의 수가 넘으면 TLS를 맺기 전에 끊는다."""
-    def __init__(self, *a, **kw):
-        super().__init__(*a, **kw)
-        self.by_address = collections.Counter()
+    def __init__(self, family, kind, proto, by_address):
+        super().__init__(family, kind, proto)
+        self.by_address = by_address      # 소켓이 둘(IPv4와 IPv6)이어도 함께 센다
 
     def accept(self):
         sock, peer = super().accept()
@@ -57,10 +57,14 @@ class Listener(socket.socket):
 
 def listen(host, port):
     """uvicorn에 넘길 소켓들. asyncio가 host와 port로 스스로 여는 것과 같은 모양으로 연다."""
-    out = []
+    out, by_address, skipped = [], collections.Counter(), None
     try:
         for family, kind, proto, _, addr in dict.fromkeys(socket.getaddrinfo(host or None, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)):
-            s = Listener(family, kind, proto)
+            try:
+                s = Listener(family, kind, proto, by_address)
+            except OSError as e:      # IPv6가 꺼진 컴퓨터: 쓸 수 있는 것만 연다
+                skipped = e
+                continue
             out.append(s)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             if family == socket.AF_INET6:
@@ -71,6 +75,8 @@ def listen(host, port):
         for s in out:
             s.close()
         raise
+    if not out:
+        raise skipped or OSError(f"{host}:{port}을 열 수 없습니다")
     return out
 
 

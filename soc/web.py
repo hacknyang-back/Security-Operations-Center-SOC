@@ -207,7 +207,12 @@ def main():
                                            proxy_headers=False,
                                            http="soc.slowguard:GuardedProtocol", loop="soc.slowguard:GuardedLoop",
                                            timeout_graceful_shutdown=5))  # 열어 둔 브라우저 연결을 끝없이 기다리면 재시작이 늦어진다(실측: 유휴 연결 하나로 30초 넘게 안 꺼짐)
-    server.run(sockets=slowguard.listen(w["host"], w["port"]))
+    sockets = slowguard.listen(w["host"], w["port"])
+    log.info("https://%s:%s", w["host"], w["port"])
+    try:
+        server.run(sockets=sockets)
+    except KeyboardInterrupt:
+        pass
     if not server.started:
         raise SystemExit(3)      # systemd가 실패로 알게 한다(uvicorn.run과 같은 값)
 

@@ -13,7 +13,8 @@ COMMANDS = [
     'evil-winrm -i 10.0.0.1 -u bob -p hunter2x', 'nxc smb 10.0.0.1 -u bob -p hunter2x', 'xfreerdp /u:bob /p:hunter2x /v:10.0.0.1',
     'lftp -u bob,hunter2x sftp://h', 'openssl enc -aes-256-cbc -k hunter2x -in a', 'mysqladmin -u root password hunter2x',
     'wpa_passphrase cafe hunter2x', 'htpasswd -b /etc/x bob hunter2x', 'htpasswd -cb /etc/x bob hunter2x', 'htpasswd -nb bob hunter2x',
-    'htpasswd -B -b /etc/x bob hunter2x', 'htpasswd -bnBC 10 bob hunter2x', 'htpasswd -b -c /etc/x bob hunter2x', 'htpasswd -n -b bob hunter2x', 'htpasswd -C 12 -B -b /etc/x bob hunter2x', 'reg add HKLM\\x /v DefaultPassword /t REG_SZ /d hunter2x /f', 'echo hunter2x | sudo -S id',
+    'htpasswd -B -b /etc/x bob hunter2x', 'htpasswd -bnBC 10 bob hunter2x', 'htpasswd -b -c /etc/x bob hunter2x', 'htpasswd -n -b bob hunter2x', 'htpasswd -C 12 -B -b /etc/x bob hunter2x',
+    'htpasswd -5 -b /etc/x bob hunter2x', 'htpasswd -2 -b5 /etc/x bob hunter2x', 'htpasswd -BC10 -b /etc/x bob hunter2x', 'htpasswd -5 -nb bob hunter2x', 'htpasswd -b -r 10000 /etc/x bob hunter2x', 'psexec.py corp/bob:12:hunter2x@10.0.0.1', 'reg add HKLM\\x /v DefaultPassword /t REG_SZ /d hunter2x /f', 'echo hunter2x | sudo -S id',
     "echo 'hunter2x' | sudo -u bob -S id", 'echo hunter2x | kinit bob', 'sqlplus bob/hunter2x@db', 'sqlplus -S bob/hunter2x@db',
     'secretsdump.py corp/bob:hunter2x@10.0.0.1', "wmiexec.py bob:'hunter2x'@h",
 ]

@@ -166,7 +166,7 @@ def _import_key(tmp_path, served, fpr):
     (tmp_path / "served").write_text(served)
     me = f"{os.getuid()} -g {os.getgid()}"
     body = _key_function().replace("/usr/share/keyrings/wazuh.gpg", str(ring)).replace("-o root -g root", f"-o {me}")
-    r = subprocess.run(["bash", "-c", f'set -euo pipefail\nWAZUH_KEY_FPR={fpr}\ncurl() {{ cp "{tmp_path}/served" "${{@: -1}}"; }}\n{body}\nwazuh_key'],
+    r = subprocess.run(["bash", "-c", f'set -euo pipefail\nWAZUH_KEY_FPR={fpr}\ncurl() {{ cp "{tmp_path}/served" "${{@: -1}}"; }}\nk=""; trap \'[ -z "$k" ] || rm -rf -- "$k"\' EXIT\n{body}\nwazuh_key'],
                        capture_output=True, text=True, timeout=60)
     return r, ring
 

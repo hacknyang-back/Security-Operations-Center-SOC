@@ -161,8 +161,22 @@ def test_connections_are_counted_before_tls(tmp_path, monkeypatch):
     t.join(5)
 
 
-def test_listens_like_asyncio_does():
+def test_listens_like_asyncio_does(monkeypatch):
     import errno
+    real = slowguard.Listener
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **kw: [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)), (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+                                                                         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.2", port))])
+
+    def no_ipv6(family, *a):
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT, "x")
+        return real(family, *a)
+    with monkeypatch.context() as m:                             # IPv6가 꺼진 컴퓨터에서 이름이 두 주소로 풀려도 켜진다
+        m.setattr(slowguard, "Listener", no_ipv6)
+        a, b = slowguard.listen("console", 0)
+        assert a.by_address is b.by_address                      # 전체 상한은 소켓마다가 아니라 함께 센다
+        a.close(); b.close()
+    monkeypatch.undo()
     a, = slowguard.listen("127.0.0.1", 0)
     with pytest.raises(OSError) as e:
         a.listen()
