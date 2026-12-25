@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, config, db, i18n, routes
+from . import auth, config, db, i18n, routes, slowguard
 from .webcore import COOKIE, LOOKS, ROUTES, Ctx, Redirect, cfg, get_db, look_of, need, render, state, templates
 
 log = logging.getLogger("hnsoc.web")
@@ -201,9 +201,11 @@ def main():
     if not (w["tls_cert"] and w["tls_key"]):
         raise SystemExit("web.tls_cert / web.tls_key가 설정되지 않았습니다. 세션 쿠키는 HTTPS에서만 전송되므로 "
                          "평문 HTTP로는 시작하지 않습니다 (scripts/gen-tls.sh).")
+    slowguard.raise_open_files()
     uvicorn.run(app, host=w["host"], port=w["port"], ssl_certfile=w["tls_cert"] or None,
                 ssl_keyfile=w["tls_key"] or None, workers=1, access_log=False, server_header=False,
                 proxy_headers=False,
+                http="soc.slowguard:GuardedProtocol", loop="soc.slowguard:GuardedLoop",
                 timeout_graceful_shutdown=5)  # 열어 둔 브라우저 연결을 끝없이 기다리면 재시작이 늦어진다(실측: 유휴 연결 하나로 30초 넘게 안 꺼짐)
 
 

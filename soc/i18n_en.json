@@ -1216,5 +1216,8 @@
 "아이콘 레일로 넓게 보기": "Icon rail, more room for tables",
 "게임 화면처럼 전황으로 보기": "The state as a match in play",
 "스크롤을 줄여 한꺼번에 보기": "Everything at once, little scrolling",
-"메뉴 접기·펼치기": "Fold or unfold the menu"
+"메뉴 접기·펼치기": "Fold or unfold the menu",
+"화면에서 가려지는 값(비밀번호, 이메일 주소 등)으로는 거를 수 없습니다. 분석가 이상의 권한이 필요합니다": "Values that are masked on screen (passwords, email addresses and so on) cannot be used as a filter. This needs the analyst role or higher",
+"지금 검색이 몰려 있습니다. 잠시 뒤에 다시 검색하세요": "Too many searches are running right now. Try again in a moment",
+"검색이 오래 걸려 멈췄습니다. 기간을 줄이거나 더 드문 단어로 찾으세요": "The search took too long and was stopped. Shorten the period or use a rarer word"
 }
