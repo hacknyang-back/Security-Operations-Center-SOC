@@ -986,3 +986,32 @@ def test_connector_certificate_is_checked_against_the_name(site, tmp_path, monke
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_connector_test_ends_on_time_when_the_other_side_answers_slowly(site, monkeypatch):
+    """머리글을 한 글자씩 보내는 상대. 읽을 때마다 시간을 새로 주면 8초가 끝없이 늘어난다."""
+    import socket
+    import threading
+
+    import httpx
+    from soc.routes import respond
+    assert respond.TEST_SECONDS == 8
+    monkeypatch.setattr(respond, "TEST_SECONDS", 1)
+    s = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        c, _ = s.accept()
+        with c:
+            try:
+                c.recv(65536)
+                c.sendall(b"HTTP/1.1 200 OK\r\nX: ")
+                for _ in range(40):
+                    c.sendall(b"a")
+                    time.sleep(.2)
+            except OSError:
+                pass
+    threading.Thread(target=drip, daemon=True).start()
+    t = time.monotonic()
+    with s, pytest.raises(httpx.TimeoutException):
+        respond._reach(f"http://127.0.0.1:{s.getsockname()[1]}/", ["127.0.0.1"])
+    assert .8 < time.monotonic() - t < 2.5

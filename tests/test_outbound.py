@@ -8,8 +8,7 @@ import httpcore
 import httpx
 import pytest
 
-from soc import ai, outbound
-from soc.routes import respond
+from soc import ai, outbound      # soc.routes는 여기서 불러오지 않는다: 설정이 그 자리에서 굳어 뒤에 도는 test_web이 다른 DB를 본다
 
 REAL = socket.getaddrinfo
 
@@ -90,10 +89,10 @@ def took(f, *errors):
 @pytest.mark.parametrize("steps", [[b"HTTP/1.1 200 OK\r\nX: "] + [b"a", .2] * 40,      # 머리글을 한 글자씩
                                    [b"HTTP/1.1 100 Continue\r\n\r\n", .2] * 40,         # 끝나지 않는 '잠깐만요'
                                    [8]])                                                 # 아무 말도 없음
-def test_connector_test_ends_on_time_however_slowly_the_other_side_answers(server, monkeypatch, steps):
-    monkeypatch.setattr(respond, "TEST_SECONDS", 1)
+def test_request_ends_on_time_however_slowly_the_other_side_answers(server, steps):
     port, _ = server(*steps)
-    seconds, e = took(lambda: respond._reach(f"http://127.0.0.1:{port}/", ["127.0.0.1"]), httpx.TimeoutException)
+    with outbound.client(["127.0.0.1"], 1) as c:
+        seconds, e = took(lambda: c.get(f"http://127.0.0.1:{port}/"), httpx.TimeoutException)
     assert .8 < seconds < 2.5, e
 
 
