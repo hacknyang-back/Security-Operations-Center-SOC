@@ -2,6 +2,15 @@
 
 판과 판 사이에 무엇을 어떤 순서로 했고, 어디서 틀렸는지 적는다. 바뀐 점의 요약은 [CHANGELOG](../CHANGELOG.md), 이유는 [DECISIONS](DECISIONS.md), 약점은 [SECURITY_LESSONS](SECURITY_LESSONS.md), 그전의 기록은 [PROJECT_STATUS](../PROJECT_STATUS.md)에 있다.
 
+## 2026-12-26 — 마스코트를 홈페이지의 고양이로 (v1.3.1)
+
+제품의 Sentinel은 로봇 고양이였고 홈페이지의 Sentinel은 고글을 쓴 털 고양이였다. 홈페이지 카드의 그림을 그대로 가져와 `scripts/brand_crop.py`가 둥근 테두리만 두르게 했다. 32px 탭 아이콘만 얼굴을 가까이 잡았다.
+
+- 로그인 화면의 그림은 제품이 따로 모서리와 1px 선을 주고 있었고, 로고와 개요 카드는 공통 디자인이 주고 있었다. `app.css`에서 뺐고 HSF 파일은 고치지 않았다.
+- 사건 보고서에 그림이 박혀 나간다(`invest.py`가 읽어 넣는다). 화면만 봤으면 놓쳤을 자리라 보고서를 내려받아 확인했다.
+- 화면 사진은 다시 찍지 않고 마스코트 자리만 바꿨다. 옛 그림을 자리마다 찾아 덮은 뒤 다시 찾아 남은 것이 없음을 확인했다.
+- 설치본에서 도는 점검(DEVELOPMENT 5절)은 하지 못했다. 설치에는 root와 Wazuh가 필요하다.
+
 ## 2026-12-25 — 발행 문 (다음 판에 함께)
 
 판을 낼 때 빠지기 쉬운 것은 코드보다 기록이다. HackNyang 제품들이 함께 쓰는 [Dev Kit](https://github.com/hacknyang-back/HackNyang-Dev-Kit) v0.1.0의 `memory/`를 넣었다. 버전 태그를 올릴 때 `memory/LOG.md`에 세 줄(정한 것, 덴 것, 다음 제품에게)과 시험, 보안 점검이 적혀 있는지 보고, 없으면 막는다.

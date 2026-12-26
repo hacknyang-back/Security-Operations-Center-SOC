@@ -1,5 +1,16 @@
 # VERIFICATION — 검사 기록
 
+## v1.3.1 — 마스코트 그림 교체 (2026-12-26)
+
+개발 VM(Ubuntu 22.04, Python 3.10). 설치본 없이, 저장소에서 띄운 시험 서버(127.0.0.1, Wazuh 없음)로 확인했다.
+
+| 확인한 것 | 결과 |
+|---|---|
+| 자동 시험 `pytest tests -q` | 결과는 `memory/LOG.md`의 시험 줄 |
+| Chromium, 라이트·다크 × 1440·390px: 로그인, 보안 개요, 접은 메뉴, 디자인 네 가지, 사건 보고서 | 깨진 그림·콘솔 오류 0. 눈으로 봄 |
+| 브라우저 탭 아이콘 32px | 두 귀와 고글이 보임 |
+| NOT RUN | 설치·업그레이드·되돌리기, 실제 Wazuh, DEVELOPMENT 5절의 릴리스 전 점검(step05, host_checks, static_checks, gitleaks, 그림 OCR, pip-audit, bandit), Firefox·Safari·실제 휴대폰 |
+
 ## v1.3.0 — 디자인 네 개와 남은 약점 (2026-12-25)
 
 두 번에 나누어 했다. 먼저 만들어 낸 로그와 이 컴퓨터 안의 서버로 시험했고, 내기 전에 **GitHub Actions의 우분투 22.04에 실제 Wazuh Manager 4.14.11과 v1.2.0을 README대로 설치하고 v1.3.0으로 올려** 확인했다. 설치본(`/opt`, systemd)에 올려 본 것은 v1.1.0 뒤로 처음이다. 스크립트와 결과는 `evidence/release-1.3.0/`, 찾은 것과 고친 것은 `docs/SECURITY_LESSONS.md` 21~28번, 과정은 `docs/DEVELOPMENT_LOG.md`, 남은 것은 `docs/TO_VERIFY.md`.

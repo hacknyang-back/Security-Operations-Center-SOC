@@ -4,7 +4,7 @@
   <p><strong>Security Operations Center · SIEM + SOAR + AI Analysis</strong></p>
   <p>실제 Wazuh Manager 위에서, RAM 4 GiB VM 한 대로 로그 수집부터 탐지·사건 조사·승인 대응·AI 분석까지 한 콘솔에서 하는 보안 관제 콘솔 겸 실습 환경</p>
   <p>
-    <img src="https://img.shields.io/badge/version-v1.3.0_Lab_Edition-E6218F" alt="v1.3.0 Lab Edition">
+    <img src="https://img.shields.io/badge/version-v1.3.1_Lab_Edition-E6218F" alt="v1.3.1 Lab Edition">
     <img src="https://img.shields.io/badge/Ubuntu-22.04_LTS-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 LTS">
     <img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
     <img src="https://img.shields.io/badge/FastAPI-server_rendered-009688?logo=fastapi&logoColor=white" alt="FastAPI, 서버 렌더링">
@@ -23,7 +23,9 @@ HackNyang SOC Sentinel(센티넬)은 Wazuh 에이전트·Syslog·JSON 파일로 
 > [!NOTE]
 > **v1.1.0 Lab Edition은 안정 기준선(Stable Baseline)입니다.** 기능 검증과 보안 검증을 마친 독립형 제품이고, 화면은 HackNyang 공통 디자인 체계 위에 있으며(그때는 HADS 1.0.0, 지금은 HSF 1.3.0), 의존성은 버전과 해시로 고정돼 있습니다. 제품군 연동과 AI 에이전트 연동(로드맵 08·10)은 이 기준선 위에서 진행합니다. 아래 수치는 실습망의 VM 3대에서 잰 값이고, 운영 환경을 보증하지 않습니다.
 >
-> **지금 판은 v1.3.0입니다.** 화면 디자인을 네 가지 중에서 고를 수 있고, 두 번째 보안 점검에서 남겨 두었던 약점을 고쳤습니다. 요청한 사람이 스스로 승인하지 못하게 했고, viewer의 느린 검색이 콘솔을 붙잡지 않습니다. 어떤 약점을 어떻게 찾아 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md)에, 만들며 틀린 곳은 [개발 기록](docs/DEVELOPMENT_LOG.md)에 있습니다. 실제 Wazuh를 깐 우분투에서 v1.2.0 설치본을 올려 보고 냈습니다. 올린 뒤 `sudo soc-ctl verify`로 확인하고, 문제가 있으면 `sudo soc-ctl rollback`으로 되돌리세요. **승인 규칙처럼 달라지는 것**은 [CHANGELOG](CHANGELOG.md), 어디까지 확인했는지는 [VERIFICATION](VERIFICATION.md)에 있습니다.
+> **지금 판은 v1.3.1입니다.** 마스코트 그림만 홈페이지의 고양이로 바꿨고, 아래 v1.3.0의 내용은 그대로입니다. v1.3.1은 설치본에서 확인하지 않았습니다.
+>
+> **v1.3.0.** 화면 디자인을 네 가지 중에서 고를 수 있고, 두 번째 보안 점검에서 남겨 두었던 약점을 고쳤습니다. 요청한 사람이 스스로 승인하지 못하게 했고, viewer의 느린 검색이 콘솔을 붙잡지 않습니다. 어떤 약점을 어떻게 찾아 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md)에, 만들며 틀린 곳은 [개발 기록](docs/DEVELOPMENT_LOG.md)에 있습니다. 실제 Wazuh를 깐 우분투에서 v1.2.0 설치본을 올려 보고 냈습니다. 올린 뒤 `sudo soc-ctl verify`로 확인하고, 문제가 있으면 `sudo soc-ctl rollback`으로 되돌리세요. **승인 규칙처럼 달라지는 것**은 [CHANGELOG](CHANGELOG.md), 어디까지 확인했는지는 [VERIFICATION](VERIFICATION.md)에 있습니다.
 
 ![보안 개요 화면. 마스코트가 있는 "지금 처리할 일" 카드와 세 칸, 열린 사건 목록, 수집 이상, 연결 비율 고리와 경보 추이 선이 든 숫자 타일](docs/screenshots/readme/dashboard.png)
 
@@ -61,7 +63,7 @@ Wazuh Dashboard나 다른 SIEM처럼 경보를 모아 보여 줍니다. 다른 �
 
 ## 화면 갤러리
 
-실제 콘솔을 1366×768로 촬영했습니다. 실습망 주소·호스트 이름·계정은 촬영 직전에 화면 글자만 문서용 값으로 바꿨습니다(주소는 RFC 5737 대역, 호스트는 `soc-01`·`lab-01`·`lab-02`, 계정은 `student`). 건수·시각·규칙·문장은 그대로입니다 — [촬영 도구](scripts/capture/gallery.js).
+실제 콘솔(v1.1.0)을 1366×768로 촬영한 뒤 마스코트 자리만 v1.3.1의 그림으로 바꿨습니다. 실습망 주소·호스트 이름·계정은 촬영 직전에 화면 글자만 문서용 값으로 바꿨습니다(주소는 RFC 5737 대역, 호스트는 `soc-01`·`lab-01`·`lab-02`, 계정은 `student`). 건수·시각·규칙·문장은 그대로입니다 — [촬영 도구](scripts/capture/gallery.js).
 
 ### 관제와 검색
 
@@ -180,6 +182,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | **12-23~24** 개요 집계·내구 확인 (v1.1.2) | 새 기능 없이 데이터 소스 요약을 시간별 집계로 바꿈. 8시간 연속 수집, 보존 삭제, 에이전트 10대 확인 | 자동 테스트 289건, 8시간 수집에서 유실·중복 0 ([기록](VERIFICATION.md)) |
 | **12-24~25** 증거 보강 결함·보안 점검 (v1.2.0) | 사건에 로그를 묶는 기준을 노드·시간·주소로 바꿈, 노드 사이 이동 탐지, 로그·비밀값·로그인·대응 쪽 약점 수정, 학생용 [보안 점검 기록](docs/SECURITY_LESSONS.md) | 자동 테스트 435건, 실제 Wazuh에서 확인 ([기록](VERIFICATION.md)) |
 | **12-25** 디자인 네 개·남은 약점 (v1.3.0) | 공통 디자인 체계 HSF 1.3.0으로 클래식(기본)·Ember·아레나·한 화면, viewer의 느린 검색과 필터로 맞히기, 자기 승인, 느린 연결 등 수정, [개발 기록](docs/DEVELOPMENT_LOG.md) | 자동 테스트 435 → 598건. 실제 Wazuh를 깐 우분투에서 설치본 v1.2.0 → v1.3.0, Chromium과 Firefox ([기록](VERIFICATION.md)) |
+| **12-26** 마스코트 (v1.3.1) | Sentinel 그림을 홈페이지의 고양이로 바꿈. 기능 변화 없음 | 자동 테스트, 시험 서버의 화면 확인. 설치본 확인은 안 함 |
 
 개발 중 단계 이름과 실제 작업이 어긋난 적이 있습니다. "STEP 02"와 "STEP 03"이라는 이름으로 한 일은 각각 화면 동작 검증과 수집 범위 확장이었고, 지시서의 STEP 03(UI/UX 재설계)은 STEP 05 뒤에 했습니다. 위 표와 아래 로드맵은 지시서의 단계 이름을 기준으로 적었습니다. 날짜별 기록은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
 
