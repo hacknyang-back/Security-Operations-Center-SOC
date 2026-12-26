@@ -9,6 +9,7 @@
 | 자동 시험 `pytest tests -q` | 결과는 `memory/LOG.md`의 시험 줄 |
 | Chromium, 라이트·다크 × 1440·390px: 로그인, 보안 개요, 접은 메뉴, 디자인 네 가지, 사건 보고서 | 깨진 그림·콘솔 오류 0. 눈으로 봄 |
 | 브라우저 탭 아이콘 32px | 두 귀와 고글이 보임 |
+| 발행 뒤 공개 파일 | Release v1.3.1에서 새로 받음. 묶음의 SHA-256 `4ea0dd8de71e0bffc1a2151c2985187bd77b902a0fef982b98e97789af28b35e` 일치, 만든 파일과 같은 바이트 |
 | NOT RUN | 설치·업그레이드·되돌리기, 실제 Wazuh, DEVELOPMENT 5절의 릴리스 전 점검(step05, host_checks, static_checks, gitleaks, 그림 OCR, pip-audit, bandit), Firefox·Safari·실제 휴대폰 |
 
 ## v1.3.0 — 디자인 네 개와 남은 약점 (2026-12-25)
