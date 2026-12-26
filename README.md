@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/brand/soc-sentinel-mascot.png" width="140" alt="HackNyang SOC Sentinel 마스코트. 남색 바탕에 분홍 귀와 분홍 눈의 흰 로봇 고양이, 그 앞에 분홍 레이더 눈금이 뜬 모니터">
+  <img src="assets/brand/sentinel.png" width="140" alt="HackNyang SOC Sentinel 의 고양이 Sentinel(센티넬): 분홍 고글을 쓰고 경광등과 모니터를 든 모습">
   <h1>HackNyang SOC Sentinel (센티넬)</h1>
   <p><strong>Security Operations Center · SIEM + SOAR + AI Analysis</strong></p>
   <p>실제 Wazuh Manager 위에서, RAM 4 GiB VM 한 대로 로그 수집부터 탐지·사건 조사·승인 대응·AI 분석까지 한 콘솔에서 하는 보안 관제 콘솔 겸 실습 환경</p>

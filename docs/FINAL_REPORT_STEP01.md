@@ -1,6 +1,6 @@
 # HackNyang SOC Nexus (넥서스) — STEP 01 Core Product Development 최종 보고서
 
-![HackNyang SOC Nexus — SIEM, SOAR, AI Analysis, 통합 오케스트레이션](../web/static/brand/banner.png)
+_(이 자리의 옛 배너 그림은 v1.3.1에서 마스코트를 바꾸며 지웠다. v1.3.0 태그에 남아 있다.)_
 
 기준일 2026-12-11. 이 보고서에서 **실증**은 실제 Wazuh Manager와 실제 로그로 확인하고 `evidence/`에 증거를 남긴 것만 뜻한다.
 자동 테스트(Fixture·스텁)나 합성 데이터로만 본 것은 그렇게 적었고, 확인하지 않은 것은 **미검증**으로 남겼다.

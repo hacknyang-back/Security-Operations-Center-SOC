@@ -86,9 +86,11 @@ Sysmon (선택) — Microsoft Sysinternals Software License Terms
   글꼴만 따로 팔지 않습니다(OFL 조건).
 
   브랜드 자산 — HackNyang
-    마스코트(분홍 귀의 로봇 고양이)와 모니터 아이콘, 워드마크는 HackNyang의 것입니다.
-    web/static/brand/sentinel-*.png, apple-touch-icon.png, web/static/favicon.png 는
-    assets/brand/soc-sentinel-card.png 에서 고양이와 모니터 부분을 자르기만 한 것입니다.
+    마스코트 Sentinel(고글을 쓴 고양이)과 워드마크는 HackNyang의 것입니다.
+    마스코트 그림은 핵냥 홈페이지(https://hacknyang-back.github.io/)의 Sentinel 카드 그림
+    (assets/brand/sentinel-card.webp)이며, web/static/brand/sentinel-*.png,
+    apple-touch-icon.png, web/static/favicon.png, assets/brand/sentinel.png 는
+    scripts/brand_crop.py 가 거기서 만든 것입니다(출처와 SHA-256: assets/brand/PROVENANCE.md).
     web/static/icons.svg 의 선 아이콘은 HSF(.hn-i) 규격에 맞춰 이 저장소에서 그렸습니다.
 
 
