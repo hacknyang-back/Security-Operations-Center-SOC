@@ -4,6 +4,7 @@
 
 ## 지금 상태
 
+- **v1.3.1**(2026-12-26)은 마스코트 그림만 바꾼 판이다. 설치본에서 확인하지 않았다. 다음에 설치본에 올릴 때는 1.3.1로 올리고 `docs/DEVELOPMENT.md` 5절의 점검을 함께 돌린다.
 - **v1.3.0을 릴리스했다**(2026-12-25, 사용자 지시, PR 2). 디자인 네 개(HSF 1.3.0)와 앞 점검에서 남긴 약점을 고친 판이다. 태그 `v1.3.0`과 GitHub Release가 있다. 앞 판은 같은 날의 v1.2.0(PR 1).
 - 실제 Wazuh Manager를 깐 우분투 22.04(GitHub Actions)에서 v1.2.0 설치본을 v1.3.0으로 올려 확인했다. **실습망의 SOC VM에는 아직 올리지 않았다.** 아래 1번이 먼저다. 3월에 한다(사용자 결정).
 - 검사 기록 `VERIFICATION.md` 맨 위 · 찾은 것 `docs/SECURITY_LESSONS.md` · 결정 `docs/DECISIONS.md` 33번 · 변경 기록 `CHANGELOG.md` 맨 위 · 남은 확인 `docs/TO_VERIFY.md` · 증거 `evidence/release-1.3.0/`.
