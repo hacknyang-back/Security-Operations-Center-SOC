@@ -59,7 +59,7 @@
 | 자동 시험(`pytest`) | 우분투 22.04의 Python 3.10과 24.04의 3.13에서 모두 통과(Actions). 발행하는 커밋에서 돌린 결과는 `memory/LOG.md`의 시험 줄 |
 | pip-audit / gitleaks 전체 이력 | 알려진 취약점 0 / 유출 0 |
 | bandit | HIGH 0, MEDIUM 49, LOW 46(v1.3.1은 0, 38, 36). 늘어난 MEDIUM은 모두 B608(SQL 이어 붙이기)이고 하나씩 봤다. 붙이는 것은 코드에 적힌 조각과 물음표뿐이고 값은 따로 넘긴다 |
-| 묶음의 파일 목록 | v1.3.1에 있던 것은 모두 있음. 더해진 것은 문서 둘, `scripts/perf.py`, 시험 |
+| 묶음의 파일 목록 | v1.3.1에 있던 것 가운데 빠진 것은 `docs/reference/1.pdf` 하나(다른 제품의 화면 시안이라 일부러 지움). 더해진 것은 문서 둘, `scripts/perf.py`, 시험 |
 
 ### 6. NOT RUN
 
