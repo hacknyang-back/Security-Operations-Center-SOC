@@ -47,6 +47,21 @@ def same_file(ck, inode, head):
     return ck["head_hash"] == head if ck["head_hash"] else ck["inode"] == inode
 
 
+def tail_of(b):
+    return f"{len(b)}:{hashlib.sha256(b).hexdigest()[:16]}"
+
+
+def prefix_of(f, live):
+    """f의 내용이 지금 파일의 앞부분과 같은가(오늘 파일의 사본). 첫 줄이 같은 다른 날의 파일은 뒤가 다르다."""
+    at = 0
+    f.seek(0)
+    while b := f.read(READ_STEP):
+        if os.pread(live.fileno(), len(b), at) != b:
+            return False
+        at += len(b)
+    return True
+
+
 def loadtest_active(cfg, now_ms):
     """부하 시험 모드: 운영자가 만든 표식 파일(만료 epoch 초)이 유효할 때만 HNSOC-LOADTEST 표식을 인정한다."""
     if cfg.get("loadtest") is True:  # bench.py 전용(별도 DB)
@@ -91,10 +106,10 @@ class Tail:
             ck = self.c.execute("SELECT inode, offset, head_hash, updated FROM checkpoints WHERE path=?", (self.path,)).fetchone()
             offset, missed = 0, []
             if ck:
-                if same_file(ck, st.st_ino, head) and st.st_size >= ck["offset"]:
+                if same_file(ck, st.st_ino, head) and st.st_size >= ck["offset"] and self._same_spot(f, ck) is not False:
                     offset = ck["offset"]
                 else:
-                    missed = self._missed_files(ck, st.st_ino, head)  # 중단된 동안 회전됨 → 그 사이의 파일부터
+                    missed = self._missed_files(ck, st.st_ino, head, f)  # 중단된 동안 회전됨 → 그 사이의 파일부터
             else:
                 self._save_checkpoint(st.st_ino, 0, None)      # 아직 빈 파일이라도 '여기부터 본다'고 적는다: 첫 줄이 쓰인 뒤 읽기 전에 날이 바뀌어도 찾아 읽는다
         except BaseException:
@@ -116,21 +131,37 @@ class Tail:
                     found[key] = p
         return [found[k] for k in sorted(found)]
 
-    def _missed_files(self, ck, live_inode, live_head):
+    def _same_spot(self, f, ck):
+        """체크포인트까지 읽은 자리의 바로 앞이 적어 둔 것과 같은가. 알 수 없으면(적어 둔 것이 없거나, 파일이 그보다 짧거나 깨졌으면) None.
+        첫 줄만으로는 모자란다: 바깥 프로그램이 파일을 잘라 앞이 NUL로 채워지면 이틀 치 파일의 첫머리가 똑같다."""
+        r = self.c.execute("SELECT value FROM meta WHERE key=?", (f"tail:{self.path}",)).fetchone()
+        at, _, tail = (r[0] if r else "").partition(":")
+        if not tail or int(at) != ck["offset"]:      # 이것을 모르는 예전 판이 그 뒤로 읽었다
+            return None
+        n = int(tail.split(":")[0])
+        try:
+            f.seek(ck["offset"] - n)
+            got = f.read(n)
+        except UNREADABLE:
+            return None
+        return tail_of(got) == tail if len(got) == n else None
+
+    def _missed_files(self, ck, live_inode, live_head, live):
         """체크포인트가 가리키는 파일의 남은 부분과 그 뒤의 파일들. 오늘 파일은 날짜 폴더에도 하드링크로 있으므로 뺀다."""
-        files, start, unreadable = [], None, []
+        files, start, unreadable, sure = [], None, [], False
         for p in map(self._present, self._rotated_files()):
             try:
                 st = os.stat(p)
                 if st.st_ino == live_inode:
                     continue
-                if start is None:
+                if not sure:
                     with self._opener(p) as f:
                         head = head_hash_of(f)
-                    if live_head and head == live_head:
-                        continue
-                    if same_file(ck, st.st_ino, head):
-                        files, start = [], ck["offset"]   # 이보다 오래된 파일은 이미 읽었다
+                        if live_head and head == live_head and prefix_of(f, live):
+                            continue
+                        spot = self._same_spot(f, ck) if same_file(ck, st.st_ino, head) else False
+                    if spot or spot is None and start is None:
+                        files, start, sure = [], ck["offset"], bool(spot)   # 이보다 오래된 파일은 이미 읽었다
                 files.append((p, st.st_mtime))
             except UNREADABLE as e:
                 log.warning("rotated candidate %s: %s", p, e)
@@ -203,8 +234,9 @@ class Tail:
             self.missed.pop(0)   # 체크포인트는 다 읽은 이 파일에 둔다: 새 파일의 첫 줄을 읽기 전에 꺼진 채 하루가 지나도 다음 날부터 이어 읽는다
         return self.total - before
 
-    def _save_checkpoint(self, inode, offset, head):
+    def _save_checkpoint(self, inode, offset, head, tail=b""):
         self.c.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)", (self.path, inode, offset, head, db.now_ms()))
+        self.c.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"tail:{self.path}", f"{offset}:{tail_of(tail)}" if tail else ""))
 
     # ---- 읽기·반입 -------------------------------------------------------
     def poll(self):
@@ -244,7 +276,7 @@ class Tail:
         self._error(self.offset, f"line longer than {MAX_LINE >> 20} MiB skipped ({n} bytes)", "")
         self.offset += n
         self.mark = os.pread(self.f.fileno(), min(MARK, self.offset), max(0, self.offset - MARK))
-        self._save_checkpoint(self.inode, self.offset, self.head)
+        self._save_checkpoint(self.inode, self.offset, self.head, self.mark)
 
     def _check_rotation(self):
         try:
@@ -299,7 +331,7 @@ class Tail:
                 if rows:
                     self.last_event_ts = rows[-1][2]
                     self.last_ingest_at = now
-                self._save_checkpoint(inode or self.inode, base + pos, file_id)
+                self._save_checkpoint(inode or self.inode, base + pos, file_id, data[max(0, pos - MARK):pos])
                 self._status_row(lag=None)
                 self.c.execute("COMMIT")
                 if inode is None:

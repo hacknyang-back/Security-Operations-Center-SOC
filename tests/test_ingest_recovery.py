@@ -436,3 +436,38 @@ def test_file_read_again_in_the_same_second_keeps_each_broken_line_once(env):
     drain(Tail(c, path, "alert", ICFG), 8)
     assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 5)]
     assert [r[0] for r in c.execute("SELECT line FROM ingest_errors WHERE line!='' ORDER BY id")] == ["{broken one", "{broken two"]
+
+
+@pytest.mark.parametrize("gz", [False, True])
+@pytest.mark.parametrize("running", [False, True])
+def test_two_days_that_start_with_the_same_long_line_are_two_files(env, gz, running):
+    """바깥 프로그램이 로그를 잘라 앞이 NUL로 채워지면 이틀 치 파일의 첫머리가 똑같다. 첫 줄만 보고 같은 파일로 알면 새 파일의 앞부분을 말없이 건너뛴다."""
+    c, path, _ = env
+    def day(*ids):
+        with open(path, "a") as f:
+            f.write("\0" * 200_000 + "\n")
+        write(path, *ids)
+    day(1, 2)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 4)
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2)]
+    write(path, 3)
+    rotate(path, "01", gz=gz)
+    day(4, 5, 6, 7)
+    drain(t if running and not gz else Tail(c, path, "alert", ICFG), 12)
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 8)]
+
+
+def test_checkpoint_written_by_an_older_version_is_still_understood(env):
+    """예전 판은 읽은 자리의 내용을 적지 않는다. 올린 뒤에도, 되돌렸다가 다시 올린 뒤에도 하던 자리에서 이어 읽는다."""
+    c, path, _ = env
+    write(path, 1, 2)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    for old in ("DELETE FROM meta WHERE key LIKE 'tail:%'", "UPDATE meta SET value='7:3:0123456789abcdef' WHERE key LIKE 'tail:%'"):
+        c.execute(old)
+        write(path, 3)
+        rotate(path, "01" if old.startswith("DELETE") else "02", gz=True)
+        write(path, 4)
+        drain(Tail(c, path, "alert", ICFG), 6)
+        assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 5)]
+        assert c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
