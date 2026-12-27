@@ -22,6 +22,7 @@ for u in "$@"; do case "$u" in -*|MainPID) continue;; esac
       if up; then kill "$(cat $p)"; while up; do sleep .1; done; fi; [ $op = stop ] && continue
       ( cd "$(sed -n 's/^WorkingDirectory=//p' $f)" && set -a && eval "$(sed -n 's/^Environment=//p' $f | tr ' ' '\n')" && for e in $(sed -n 's/^EnvironmentFile=-*//p' $f); do [ ! -f $e ] || . $e; done
         setsid $(sed -n 's/^ExecStart=//p' $f) >> /run/$u.log 2>&1 < /dev/null & echo $! > $p );;
+    show) if up; then cat $p; else echo 0; fi;;
     is-active) if up; then echo active; else echo inactive; rc=3; fi;;
   esac
 done; exit $rc

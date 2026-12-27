@@ -99,7 +99,12 @@ PY
     # 주소를 설정에서 읽어 넘긴다: v1.3.1까지의 install.sh는 바깥으로 가는 길이 없으면 주소를 찾다가 멈춘다(rollback이 그것을 부른다)
     bind="$(awk '/^  host:/{gsub(/["\x27]/, "", $2); print $2; exit}' "$ETC/soc.yaml" 2>/dev/null || true)"
     bash "$src/scripts/install.sh" --no-start ${bind:+--bind "$bind"}
-    systemctl restart $UNITS; sleep 4; "$0" status
+    systemctl restart $UNITS; sleep 4
+    # 켜지다 죽기를 되풀이하는 서비스는 볼 때에 따라 켜진 것으로 보인다. 4초를 두고 같은 프로세스가 살아 있는지 본다
+    p1="$(systemctl show -p MainPID --value $UNITS)"; sleep 4; p2="$(systemctl show -p MainPID --value $UNITS)"; "$0" status
+    if [ "$p1" != "$p2" ] || grep -qx 0 <<< "$p2"; then
+      echo "새 코드(v$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$APP/soc/config.py"))의 서비스가 켜지지 않습니다. 까닭: journalctl -u hnsoc-web -u hnsoc-ingest -n 50   되돌리기: sudo soc-ctl rollback" >&2; exit 1
+    fi
     ;;
   rollback)
     # 직전 update 이전의 코드로 되돌린다(= 보관해 둔 직전 코드로 update). 설정과 데이터는 그대로다.

@@ -106,7 +106,7 @@ jobs:
         run: bash old/scripts/capture/run.sh actions.js ui /tmp/out/actions-1.3.1 | tee /tmp/actions-old.txt | tail -40
       - name: 올리다가 실패하면 되돌아가는가
         run: |
-          cp -r new /tmp/broken-start && echo 'raise RuntimeError("일부러 못 켜지게 한 판")' >> /tmp/broken-start/soc/web.py
+          cp -r new /tmp/broken-start && sed -i 's/^if __name__/raise RuntimeError("일부러 못 켜지게 한 판")\n&/' /tmp/broken-start/soc/web.py
           cp -r new /tmp/broken-pip && sed -i 's/sha256:[0-9a-f]\{8\}/sha256:00000000/' /tmp/broken-pip/requirements.txt && echo 'colorama==0.4.6 --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000' >> /tmp/broken-pip/requirements.txt
           for b in broken-start broken-pip; do
             sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py again

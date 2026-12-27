@@ -9,7 +9,8 @@ step() { echo; echo "== $*"; }
 want() { local d="$1"; shift; if "$@" > /tmp/out 2>&1; then echo "PASS  $d"; else echo "FAIL  $d"; tail -15 /tmp/out; bad=$((bad+1)); fi; }
 refuse() { local d="$1"; shift; if "$@" > /tmp/out 2>&1; then echo "FAIL  $d (성공해 버림)"; bad=$((bad+1)); else echo "PASS  $d — 종료 코드 $?: $(grep -v '^$' /tmp/out | tail -1 | cut -c1-160)"; fi; }
 run() { $PY "$@" || bad=$((bad+1)); }
-logs() { rm -rf /var/ossec; mkdir -p /var/ossec/logs/alerts /var/ossec/logs/archives; cp /mnt/work/logs/alerts.json /var/ossec/logs/alerts/; cp /mnt/work/logs/archives.json /var/ossec/logs/archives/; }
+logs() { rm -rf /var/ossec; mkdir -p /var/ossec/logs/alerts /var/ossec/logs/archives; cp /mnt/work/logs/alerts.json /var/ossec/logs/alerts/; cp /mnt/work/logs/archives.json /var/ossec/logs/archives/
+  sed -n '$s/"full_log":.*/"full_log":"hnsoc-app: hnsoc-secret login password=Hunter-9x user=bob","decoder":{},"location":"journald"}/p' /mnt/work/logs/archives.json | sed 's/"id":"1[0-9.]*"/"id":"1798351999.1"/' >> /var/ossec/logs/archives/archives.json; }
 
 step "새로 설치: 새 판"
 want "install.sh" bash /mnt/new/scripts/install.sh --bind 127.0.0.1
@@ -26,12 +27,12 @@ sleep 3; logs; sleep 6
 run $CHK before
 
 step "올리다가 실패하고 되돌림"
-cp -r /mnt/new /tmp/broken-start; echo 'raise RuntimeError("일부러 못 켜지게 한 판")' >> /tmp/broken-start/soc/web.py
+cp -r /mnt/new /tmp/broken-start; sed -i 's/^if __name__/raise RuntimeError("일부러 못 켜지게 한 판")\n&/' /tmp/broken-start/soc/web.py
 cp -r /mnt/new /tmp/broken-pip; echo 'colorama==0.4.6 --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000' >> /tmp/broken-pip/requirements.txt
 for b in broken-start broken-pip; do
   run $CHK again
-  soc-ctl update /tmp/$b > /tmp/out 2>&1; echo "$b: update 종료 코드 $?, 끝줄: $(grep -v '^$' /tmp/out | tail -1 | cut -c1-140)"
-  refuse "$b 뒤에는 화면이 열리지 않음" curl -skf -m 5 -o /dev/null https://127.0.0.1:8443/login
+  soc-ctl update /tmp/$b > /tmp/out 2>&1; echo "$b: 옛 판의 update 종료 코드 $?, 끝줄: $(grep -v '^$' /tmp/out | tail -1 | cut -c1-140)"
+  echo "$b 뒤의 로그인 화면: $(curl -sk -m 5 -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login) (000이면 열리지 않음. pip에서 멈추면 돌던 옛 콘솔이 그대로 떠 있다)"
   want "$b: rollback" soc-ctl rollback
   want "$b: 되돌린 설치본이 목록과 같음" soc-ctl verify
   run $CHK kept
@@ -48,11 +49,14 @@ step "백업과 복구, 되돌리기와 다시 올리기"
 run $CHK restore
 want "rollback" soc-ctl rollback; want "verify" soc-ctl verify; run $CHK opens
 want "다시 update" soc-ctl update /mnt/new; want "verify" soc-ctl verify; run $CHK opens
+refuse "켜지지 않는 판으로 올리면 update가 그렇게 말함" soc-ctl update /tmp/broken-start
+want "rollback" soc-ctl rollback; want "verify" soc-ctl verify; run $CHK opens
 step "바깥으로 가는 길이 없는 망에서"
 route off
 want "새 판: update" soc-ctl update /mnt/new; want "verify" soc-ctl verify; run $CHK opens
 want "새 판에서 옛 판으로 rollback" soc-ctl rollback; want "verify" soc-ctl verify; run $CHK opens
-soc-ctl update /mnt/old > /tmp/out 2>&1; echo "견줌: 옛 판을 옛 판으로 update하면 종료 코드 $?, 남은 글 $(wc -c < /tmp/out)바이트, 설치본의 코드: $(ls /opt/hacknyang-soc/soc 2>/dev/null | wc -l)개"
+want "새 판의 soc-ctl로 옛 판을 올림" soc-ctl update /mnt/old; want "verify" soc-ctl verify
+soc-ctl update /mnt/old > /tmp/out 2>&1; echo "견줌: 옛 판을 옛 판으로 update하면 종료 코드 $?, 나온 글 $(wc -c < /tmp/out)바이트, 설치본의 코드: $(ls /opt/hacknyang-soc/soc 2>/dev/null | wc -l)개"
 refuse "견줌: 옛 판은 여기서 rollback도 되지 않음" soc-ctl rollback
 want "새 소스의 soc-ctl로 rollback하면 됨" bash /mnt/new/scripts/soc-ctl rollback; want "verify" soc-ctl verify; run $CHK opens
 want "새 판으로 update" soc-ctl update /mnt/new; want "verify" soc-ctl verify; run $CHK opens
