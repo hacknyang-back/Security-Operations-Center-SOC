@@ -369,3 +369,44 @@ def test_disk_full_keeps_the_place_and_says_the_real_reason(env):
     c.execute("PRAGMA max_page_count=1000000")
     drain(t)
     assert uids(c) == sorted(uids(c), key=lambda u: int(u.split(".")[1])) and count(c) == 399 == t.total
+
+
+def test_first_lines_written_and_rotated_before_the_first_read(env):
+    """경보가 하나도 없던 새 설치본: 반입기가 빈 파일만 본 채 멈췄고, 그사이 첫 경보들이 쓰이고 날이 두 번 바뀌었다."""
+    c, path, _ = env
+    open(path, "w").close()
+    drain(Tail(c, path, "alert", ICFG), 2)
+    write(path, 1, 2)
+    rotate(path, "02", gz=True)
+    write(path, 3)
+    rotate(path, "03")
+    write(path, 4)
+    drain(Tail(c, path, "alert", ICFG))
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3, 4)] and not losses(c)
+
+
+def test_cut_file_is_not_read_through_an_old_buffer(env):
+    """잘리기 전에 읽어 둔 버퍼로 견주면 잘린 것을 모르고, 옛 내용을 새 줄에 이어 붙였다(모델 시험이 찾음)."""
+    c, path, _ = env
+    t = Tail(c, path, "event", ICFG)
+    for n in range(1, 5):
+        if os.path.exists(path):
+            os.truncate(path, 0)
+        with open(path, "a") as f:
+            f.write("".join(json.dumps({"timestamp": "2026-12-10T15:07:08.123+0900", "k": n * 100 + i, "full_log": "y" * 50, "agent": {"id": "000"}}) + "\n" for i in range(n * 3)))
+        drain(t, 8)
+    drain(Tail(c, path, "event", ICFG), 5)
+    got = [json.loads(r[0])["k"] for r in c.execute("SELECT raw FROM events ORDER BY id")]
+    assert got == [n * 100 + i for n in range(1, 5) for i in range(n * 3)]
+
+
+def test_file_cut_and_rotated_while_the_ingestor_was_down(env):
+    """멈춘 사이에 파일이 잘리고 날이 바뀌었다. 잘린 파일의 남은 자리는 없으므로 처음부터 읽고, 빠졌을 수 있다고 적는다(모델 시험이 찾음)."""
+    c, path, _ = env
+    write(path, 1, 2)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    os.truncate(path, 0)
+    rotate(path, "02")
+    write(path, 3)
+    drain(Tail(c, path, "alert", ICFG))
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)] and len(losses(c)) == 1

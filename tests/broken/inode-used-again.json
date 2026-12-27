@@ -1,0 +1,20 @@
+{
+ "broke": "지운 파일의 inode 번호를 새 파일이 다시 써서, 그 앞의 파일을 읽은 것으로 잘못 알았다(v1.3.1)",
+ "story": [
+  [
+   "cut",
+   true
+  ],
+  [
+   "stop-ingest"
+  ],
+  [
+   "rotate",
+   true
+  ],
+  [
+   "rotate",
+   false
+  ]
+ ]
+}

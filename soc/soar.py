@@ -211,9 +211,11 @@ def _claim(ctx, p, claim):
 
 
 def _released(ctx, p, resp):
-    """이 차단의 해제 경보. 적용을 봤으면 그 뒤에 온 것만 센다(바로 앞 차단의 해제가 섞이지 않게)."""
+    """이 차단의 해제 경보. 적용을 봤으면 로그에 그 뒤로 적힌 것만 센다(바로 앞 차단의 해제가 섞이지 않게). 시각은 같은 ms일 수 있어 순서로 가린다.
+    적용을 보지 못했으면 풀릴 시각이 된 뒤의 것만 센다: 그보다 이른 해제는 앞 차단의 것일 수 있다."""
     add = _ar_alert(ctx, p, resp, "add")
-    return _ar_alert(ctx, p, resp, "delete", after=add["ts"] if add else resp["requested_at"])
+    r = _ar_alert(ctx, p, resp, "delete", after=add["id"] if add else 0)
+    return r if r and (add or r["ts"] >= resp["requested_at"] + resp["timeout"] * 1000 - 5000) else None
 
 
 def unreleased(c, now):
@@ -267,14 +269,14 @@ def _dig(d, *keys):
     return d
 
 
-def _ar_alert(ctx, p, resp, command, after=None):
+def _ar_alert(ctx, p, resp, command, after=0):
     """대상 에이전트의 active-responses.log가 Wazuh를 거쳐 들어온 경보(독립 관측)로 효과를 확인.
     요청한 프로그램의 규칙만 받고, 원문 JSON을 풀어 프로그램·명령·출발지가 모두 같은 경보만 근거로 삼는다."""
     program = resp.get("program", "firewall-drop")  # 이 필드가 생기기 전의 실행 기록은 모두 firewall-drop이다
     rows = ctx["db"].execute(
-        "SELECT uid, ts, rule_id, raw FROM ev.events WHERE kind='alert' AND agent_id=? AND rule_id=? AND ts>=?"
-        " AND raw LIKE ? ORDER BY ts LIMIT 50",
-        (p["agent_id"], AR_PROGRAMS[program][command], resp["requested_at"] - 2000 if after is None else after, f'%"{p["src_ip"]}"%')).fetchall()
+        "SELECT id, uid, ts, rule_id, raw FROM ev.events WHERE kind='alert' AND agent_id=? AND rule_id=? AND ts>=?"
+        " AND raw LIKE ? AND id>? ORDER BY ts LIMIT 50",
+        (p["agent_id"], AR_PROGRAMS[program][command], resp["requested_at"] - 2000, f'%"{p["src_ip"]}"%', after)).fetchall()
     for r in rows:
         try:
             d = loads(r["raw"]).get("data")
