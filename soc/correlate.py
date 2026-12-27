@@ -201,6 +201,7 @@ def _covered(c, a, uids):
     return False
 
 
+CURSOR_STEP = 5000
 HOP_WINDOW = 1800_000   # ms. 침입 뒤 이 시간 안에 그 노드에서 나간 로그인을 같은 사건으로 본다
 HOP_AGAIN = 600_000     # ms. 같은 (출발 노드, 도착 노드, 계정)의 로그인은 이만큼 지나야 다시 붙인다
 HOP_MAX = 50            # 한 사건에 이렇게 붙이는 로그인 수. 배포 서버처럼 수십 대로 나가는 노드가 사건을 채우지 않게
@@ -342,6 +343,8 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
     if rows:
         auth.set_setting(c, "corr_seen_ts", seen)
         auth.set_setting(c, "corr_cursor", rows[-1]["id"])
+    elif last - cursor > CURSOR_STEP:      # 경보 없이 이벤트만 쌓였다. 커서를 옮겨 두면 '아직 보지 않은 경보가 있는가'를 싸게 물을 수 있다(store.waiting_for_correlation)
+        auth.set_setting(c, "corr_cursor", last)
     return len(rows)
 
 

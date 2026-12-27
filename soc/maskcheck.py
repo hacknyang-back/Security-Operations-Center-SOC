@@ -38,13 +38,14 @@ def _set(c, **kw):
 
 
 def _write(c, fn):
+    from .db import rollback
     c.execute("BEGIN IMMEDIATE")
     try:
         r = fn()
         c.execute("COMMIT")
         return r
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
 
 

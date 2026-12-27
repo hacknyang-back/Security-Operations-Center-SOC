@@ -68,6 +68,7 @@
     <nav class="hstat" aria-label="{{ _('엔진 상태') }}">
       <a href="/health" class="dot {{ health.manager }}" title="Wazuh Manager">Manager</a>
       <a href="/health" class="dot {{ health.ingest }}" title="hnsoc-ingest">{{ _('반입') }}</a>
+      {% if health.detect != 'ok' %}<a href="/correlation" class="dot {{ health.detect }}" title="correlate">{{ _('상관분석') }}</a>{% endif %}
       <a href="/ai/provider" class="dot {{ 'off' if health.ai == 'none' else 'ok' }}" title="AI Provider">AI {{ _('미연결') if health.ai == 'none' else health.ai }}</a>
     </nav>
     <span class="spacer"></span><span class="ver">v{{ version }} Lab Edition</span><span class="hn-mono">{{ tzname }}</span><button type="button" class="hn-btn ghost sm" data-keys title="{{ _('키보드 단축키') }}"><kbd class="hn-kbd">?</kbd></button>

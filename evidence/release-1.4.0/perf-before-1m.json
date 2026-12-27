@@ -1,0 +1,141 @@
+{
+ "when": "2026-12-27T02:15:01+00:00",
+ "data": {
+  "events": 1000000,
+  "rows": {
+   "alert": 210066,
+   "event": 789934
+  },
+  "seed": 1,
+  "made": 1798337446.658804
+ },
+ "cpu": 4,
+ "sqlite": "3.37.2",
+ "python": "3.10.12",
+ "versions": {
+  "old": "1.3.1"
+ },
+ "build": {
+  "old": {
+   "seconds": 517.5,
+   "rows": 1000000,
+   "eps": 1932,
+   "db_bytes": 1394487296
+  }
+ },
+ "runs": {
+  "old": [
+   {
+    "start_ingest_s": 6.08,
+    "start_web_s": 0.62,
+    "screens": {
+     "개요": 210.1,
+     "경보 24시간": 77.6,
+     "경보 7일": 593.0,
+     "경보 7일 목록": 24.0,
+     "탐색 24시간": 94.5,
+     "탐색 7일": 208.7,
+     "검색 흔한 단어 7일(분석가)": 1113.7,
+     "검색 흔한 단어 7일(viewer)": 2492.0,
+     "검색 드문 단어 7일(분석가)": 42.5,
+     "검색 드문 단어 7일(viewer)": 55.5,
+     "데이터 소스": 16.4,
+     "엔진 상태": 180.4,
+     "MITRE 7일": 278.3,
+     "규칙": 44.3,
+     "상단 상태만(/lab)": 4.7
+    },
+    "idle_cpu_web_pct": 0.53,
+    "idle_pss_web_mb": 85.8,
+    "idle_cpu_ingest_pct": 0.02,
+    "idle_pss_ingest_mb": 8.6,
+    "steady_eps": 500,
+    "steady_lost": 0,
+    "delay_p50_ms": 362,
+    "delay_p95_ms": 999,
+    "delay_max_ms": 1104,
+    "flood_lines": 30000,
+    "flood_seconds": 15.46,
+    "flood_eps": 1941,
+    "flood_overview_ms": 266.3,
+    "peak_rss_web_mb": 104.8,
+    "peak_rss_ingest_mb": 66.8,
+    "corr_alerts_per_s": 12188
+   },
+   {
+    "start_ingest_s": 6.1,
+    "start_web_s": 0.69,
+    "screens": {
+     "개요": 277.7,
+     "경보 24시간": 110.4,
+     "경보 7일": 684.8,
+     "경보 7일 목록": 22.1,
+     "탐색 24시간": 102.7,
+     "탐색 7일": 223.3,
+     "검색 흔한 단어 7일(분석가)": 1195.0,
+     "검색 흔한 단어 7일(viewer)": 2983.2,
+     "검색 드문 단어 7일(분석가)": 54.6,
+     "검색 드문 단어 7일(viewer)": 67.4,
+     "데이터 소스": 19.6,
+     "엔진 상태": 222.4,
+     "MITRE 7일": 337.0,
+     "규칙": 56.1,
+     "상단 상태만(/lab)": 6.0
+    },
+    "idle_cpu_web_pct": 0.55,
+    "idle_pss_web_mb": 87.2,
+    "idle_cpu_ingest_pct": 0.02,
+    "idle_pss_ingest_mb": 8.7,
+    "steady_eps": 500,
+    "steady_lost": 0,
+    "delay_p50_ms": 371,
+    "delay_p95_ms": 1008,
+    "delay_max_ms": 1115,
+    "flood_lines": 30000,
+    "flood_seconds": 17.4,
+    "flood_eps": 1724,
+    "flood_overview_ms": 315.7,
+    "peak_rss_web_mb": 111.9,
+    "peak_rss_ingest_mb": 66.8,
+    "corr_alerts_per_s": 7495
+   },
+   {
+    "start_ingest_s": 6.1,
+    "start_web_s": 0.92,
+    "screens": {
+     "개요": 280.2,
+     "경보 24시간": 157.6,
+     "경보 7일": 711.7,
+     "경보 7일 목록": 23.2,
+     "탐색 24시간": 127.8,
+     "탐색 7일": 192.6,
+     "검색 흔한 단어 7일(분석가)": 1197.6,
+     "검색 흔한 단어 7일(viewer)": 2781.3,
+     "검색 드문 단어 7일(분석가)": 51.5,
+     "검색 드문 단어 7일(viewer)": 67.7,
+     "데이터 소스": 18.2,
+     "엔진 상태": 209.2,
+     "MITRE 7일": 317.2,
+     "규칙": 53.3,
+     "상단 상태만(/lab)": 5.6
+    },
+    "idle_cpu_web_pct": 0.53,
+    "idle_pss_web_mb": 88.0,
+    "idle_cpu_ingest_pct": 0.02,
+    "idle_pss_ingest_mb": 8.7,
+    "steady_eps": 500,
+    "steady_lost": 0,
+    "delay_p50_ms": 397,
+    "delay_p95_ms": 1031,
+    "delay_max_ms": 1111,
+    "flood_lines": 30000,
+    "flood_seconds": 15.09,
+    "flood_eps": 1988,
+    "flood_overview_ms": 402.1,
+    "peak_rss_web_mb": 125.2,
+    "peak_rss_ingest_mb": 66.8,
+    "corr_alerts_per_s": 5114
+   }
+  ]
+ }
+}

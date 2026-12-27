@@ -304,3 +304,68 @@ def test_number_too_big_for_the_database_does_not_stop_ingestion(env):
         f.write(alert(1, location=10 ** 30) + alert(2))
     drain(Tail(c, path, "alert", ICFG), 3)
     assert count(c) == 2
+
+
+# ---- v1.4.0: 조용히 잃던 것 -----------------------------------------------------
+def losses(c):
+    return [r[0] for r in c.execute("SELECT error FROM ingest_errors WHERE line='' ORDER BY id")]
+
+
+@pytest.mark.parametrize("after", [1, 3, 30])
+def test_file_cut_and_refilled_past_the_old_place_is_noticed(env, after):
+    """파일이 잘린 뒤 다음에 볼 때까지 전보다 길게 자랐다. v1.3.1까지는 크기만 봐서, 앞부분을 건너뛰고도 아무 말이 없었다."""
+    c, path, _ = env
+    write(path, 1, 2)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 3)
+    with open(path, "r+b") as f:                       # copytruncate: 같은 inode를 0으로 자르고 이어 쓴다
+        f.truncate(0)
+    write(path, *range(100, 100 + after))
+    drain(t)
+    assert uids(c) == [f"a:1765346828.{i}" for i in [1, 2, *range(100, 100 + after)]]
+    assert len(losses(c)) == 1 and "truncated" in losses(c)[0]       # 잘리기 전에 다 읽었는지는 알 수 없다. 빠졌을 수 있다고 적는다
+    write(path, 200)
+    drain(t, 3)
+    assert count(c) == 3 + after and len(losses(c)) == 1
+
+
+def test_two_alerts_with_the_same_wazuh_id_are_both_kept(env):
+    """Wazuh의 경보 번호는 alerts.log의 위치라서 그 파일을 끄거나 돌리면 겹칠 수 있다. 내용이 다르면 다른 경보다."""
+    c, path, _ = env
+    with open(path, "a") as f:
+        f.write(alert(1) + alert(1, full_log="other") + alert(1) + alert(1, full_log="third"))
+    drain(Tail(c, path, "alert", ICFG), 3)
+    assert sorted(r[0] for r in c.execute("SELECT message FROM events"))[1:] == ["other", "third"] and count(c) == 3
+    c.execute("DELETE FROM checkpoints")               # 처음부터 다시 읽어도 늘지 않는다
+    drain(Tail(c, path, "alert", ICFG), 3)
+    assert count(c) == 3
+
+
+def test_a_line_that_never_ends_is_skipped_and_reported(env, monkeypatch):
+    """전원이 나간 디스크는 파일에 0으로 찬 구간을 남긴다. 줄 끝을 찾아 메모리를 끝없이 늘리지 않는다."""
+    c, path, _ = env
+    monkeypatch.setattr(ingest, "MAX_LINE", 1 << 20)
+    write(path, 1)
+    with open(path, "ab") as f:
+        f.write(b"\0" * (5 << 20) + b"\n")
+    write(path, 2)
+    t = Tail(c, path, "alert", {**ICFG, "max_read_bytes": 4096})
+    drain(t)
+    assert uids(c) == ["a:1765346828.1", "a:1765346828.2"]
+    assert any("longer than" in e for e in losses(c)) and count(c) == 2
+
+
+def test_disk_full_keeps_the_place_and_says_the_real_reason(env):
+    """작은 DB로 흉내 낸 가득 찬 디스크. 자리가 생기면 빠짐없이, 겹치지 않게 이어진다."""
+    c, path, _ = env
+    write(path, 1)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 3)
+    c.execute(f"PRAGMA max_page_count={c.execute('PRAGMA page_count').fetchone()[0]}")
+    write(path, *range(2, 400))
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        for _ in range(200):
+            t.poll()
+    c.execute("PRAGMA max_page_count=1000000")
+    drain(t)
+    assert uids(c) == sorted(uids(c), key=lambda u: int(u.split(".")[1])) and count(c) == 399 == t.total

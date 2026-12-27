@@ -242,7 +242,7 @@ def _write(c):
         yield
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
 
 

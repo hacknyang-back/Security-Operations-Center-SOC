@@ -16,7 +16,7 @@
 
 <div class="cols2">
   <section class="panel"><div class="panel-head">{{ m.ic('flag') }}<h2>{{ _('열린 사건') }}</h2><a href="/incidents">{{ _('사건 센터에서 전체 보기') }}</a></div>
-    {% if open_inc %}<table class="grid"><thead><tr><th>{{ _('위험') }}</th><th>{{ _('사건') }}</th><th>{{ _('호스트') }}</th><th>{{ _('상태') }}</th><th>{{ _('최근') }}</th></tr></thead>
+    {{ m.unsure() }}{% if open_inc %}<table class="grid"><thead><tr><th>{{ _('위험') }}</th><th>{{ _('사건') }}</th><th>{{ _('호스트') }}</th><th>{{ _('상태') }}</th><th>{{ _('최근') }}</th></tr></thead>
     {% for i in open_inc %}<tr><td>{{ m.risk(i.risk_score, i.severity) }}</td><td><a class="what" href="/incidents/{{ i.id }}" data-raw>{{ i|isay }}</a><span class="ident mono">#{{ i.id }}</span></td><td>{{ m.host(i.host) }}</td><td>{{ m.label(i.status) }}</td><td class="num">{{ i.updated|ago }}</td></tr>{% endfor %}</table>
     {% else %}<div class="empty"><h3>{{ _('열린 사건이 없습니다') }}</h3><p>{{ _('상관 규칙이 충족되면 사건이 자동으로 만들어집니다. 경보 센터에서 직접 사건으로 묶을 수도 있습니다.') }}</p><p><a href="/correlation">{{ _('상관 규칙 보기') }}</a> · <a href="/alerts">{{ _('경보 센터') }}</a></p></div>{% endif %}</section>
   <section class="panel"><div class="panel-head">{{ m.ic('act') }}<h2>{{ _('수집 이상') }}</h2><span class="hint">{{ _('조용히 끊긴 로그가 가장 위험합니다') }}</span></div>

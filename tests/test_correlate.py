@@ -330,3 +330,17 @@ def test_a_log_from_the_future_does_not_stop_detection_after_a_reset(env):
     correlate.run_once(c)
     correlate.run_once(c)
     assert [r for r, _ in incidents_of(c)] == ["auth_bruteforce"]
+
+
+def test_the_correlation_cursor_keeps_up_when_only_events_arrive(tmp_path):
+    """경보가 없는 날에도 '밀린 경보가 있는가'를 싸게 물을 수 있게 커서가 따라간다."""
+    from soc import auth, correlate, store
+    from soc.normalize import INSERT_SQL, normalize
+    ev = db.init_events(str(tmp_path / "events.db"))
+    c = db.open_soc(str(tmp_path / "soc.db"), str(tmp_path / "events.db"))
+    correlate.run_once(c)
+    line = json.dumps({"timestamp": "2026-12-10T10:00:00.000+0000", "agent": {"id": "001"}, "full_log": "x"})
+    ev.executemany(INSERT_SQL, [normalize(line, "event", 1, i, db.now_ms()) for i in range(6000)])
+    correlate.run_once(c)
+    assert auth.setting(c, "corr_cursor") == 6000
+    assert store.waiting_for_correlation(c, 6000) is None

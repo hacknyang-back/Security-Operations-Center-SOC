@@ -22,6 +22,8 @@ from .normalize import INSERT_SQL, normalize
 
 log = logging.getLogger("hnsoc.ingest")
 HEAD_MAX = 65536
+MAX_LINE = 16 << 20             # 줄 끝이 이만큼 가도 없으면 줄이 아니다(Wazuh의 한 줄은 64 KB 안팎). 그 구간은 건너뛰고 기록한다
+MARK = 64                       # 마지막으로 읽은 자리 바로 앞의 바이트. 다시 읽을 때 견줘서, 잘렸다가 전보다 길게 자란 파일을 알아챈다
 READ_STEP = 256 * 1024          # 회전된 파일을 읽는 단위: 압축이 중간에 깨졌어도 그 앞까지는 살린다
 STATUS_SECONDS, IDLE_STATUS_SECONDS = 2, 6  # 상태 기록 주기(들어오는 것이 없으면 뜸하게). 화면은 15초 넘게 갱신이 없으면 지연으로 본다
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -61,7 +63,7 @@ class Tail:
         self.cfg = cfg
         self.f = None
         self.inode = self.head = None
-        self.offset = 0
+        self.offset, self.mark = 0, b""
         self.total = self.errors = 0
         self.last_event_ts = None
         self.last_ingest_at = None
@@ -93,6 +95,7 @@ class Tail:
             f.close()
             raise
         self.f, self.inode, self.head, self.offset, self.missed = f, st.st_ino, head, offset, missed
+        self.mark = os.pread(f.fileno(), min(MARK, offset), max(0, offset - MARK))
         self.state, self.finished = "ok", False
         return True
 
@@ -160,7 +163,7 @@ class Tail:
                     f.close()
                     raise
                 self.old, self.old_buf = f, b""
-            while len(self.old_buf) < self.max_read or b"\n" not in self.old_buf:
+            while len(self.old_buf) < self.max_read or b"\n" not in self.old_buf and len(self.old_buf) < MAX_LINE:
                 more = self.old.read(min(READ_STEP, self.max_read))
                 if not more:
                     end = True
@@ -169,7 +172,10 @@ class Tail:
         except UNREADABLE as e:
             end, bad = True, e
         if self.old_buf:
-            new = self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0])
+            endless = len(self.old_buf) >= MAX_LINE and b"\n" not in self.old_buf
+            if endless:
+                self._error(offset, f"line longer than {MAX_LINE >> 20} MiB skipped ({len(self.old_buf)} bytes)", "")
+            new = offset + len(self.old_buf) if endless else self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0])
             self.old_buf = self.old_buf[new - offset:]
             offset = new
             self.missed[0] = (path, offset)
@@ -193,21 +199,37 @@ class Tail:
             return 0
         if self.missed:
             return self._poll_missed()
-        want = self.max_read
+        want, back = self.max_read, len(self.mark)
         while True:
-            self.f.seek(self.offset)
-            data = self.f.read(want)
-            if b"\n" in data or len(data) < want:
+            self.f.seek(self.offset - back)
+            data = self.f.read(back + want)
+            if data[:back] != self.mark:      # 같은 파일(inode)인데 읽은 자리의 내용이 다르다: 잘렸거나(copytruncate) 새로 쓰였다
+                self._error(self.offset, "file truncated or rewritten; reading again from 0, lines written before that may be lost", "")
+                self.offset, self.mark, self.head = 0, b"", None
+                return 0
+            if b"\n" in data[back:] or len(data) < back + want or want >= MAX_LINE:
                 break
-            want *= 2  # max_read보다 긴 한 줄: 줄 끝이 보일 때까지만 확장
+            want = min(want * 2, MAX_LINE)  # max_read보다 긴 한 줄: 줄 끝이 보일 때까지만 확장
+        data = data[back:]
         before, start = self.total, self.offset
-        if data:
+        if len(data) >= MAX_LINE and b"\n" not in data:
+            self._skip(len(data))
+        elif data:
             if self.head is None:
                 self.head = head_hash_of(self.f)
-            self.offset = self._ingest_chunk(data, self.offset, self.head)
+            try:
+                self.offset = self._ingest_chunk(data, self.offset, self.head)
+            finally:      # 도중에 DB 오류가 나도 저장된 데까지는 나아갔다
+                self.mark = (self.mark + data[:self.offset - start])[-MARK:]
         if self.offset == start:  # 진전 없음(빈 읽기, 또는 개행 없는 꼬리뿐): 회전됐는지 확인
             self._check_rotation()
         return self.total - before
+
+    def _skip(self, n):
+        self._error(self.offset, f"line longer than {MAX_LINE >> 20} MiB skipped ({n} bytes)", "")
+        self.offset += n
+        self.mark = os.pread(self.f.fileno(), min(MARK, self.offset), max(0, self.offset - MARK))
+        self._save_checkpoint(self.inode, self.offset, self.head)
 
     def _check_rotation(self):
         try:
@@ -215,11 +237,7 @@ class Tail:
         except OSError:
             st = None
         size = os.fstat(self.f.fileno()).st_size
-        if st and st.st_ino == self.inode and st.st_size >= self.offset:
-            return
-        if st and st.st_ino == self.inode:  # 같은 inode가 축소됨(copytruncate)
-            self._error(self.offset, "file truncated; restarting from 0", "")
-            self.offset, self.head = 0, None
+        if st and st.st_ino == self.inode:      # 잘린 것은 poll이 읽은 자리를 견줘 알아챈다
             return
         # inode 변경 = 회전. 이전 fd에 남은 것(개행 없는 마지막 줄 포함)을 끝까지 읽고 새 파일로.
         if size > self.offset:
@@ -251,6 +269,8 @@ class Tail:
             self.c.execute("BEGIN IMMEDIATE")
             try:
                 inserted = self.c.executemany(INSERT_SQL, rows).rowcount if rows else 0
+                if inserted < len(rows):
+                    inserted += self._same_id_other_line(rows)
                 if inserted:
                     maskcheck.new_rows(self.c)
                 if errs:
@@ -268,11 +288,21 @@ class Tail:
             except BaseException:
                 self.total -= inserted
                 self.errors -= len(errs)
-                self.c.execute("ROLLBACK")
+                db.rollback(self.c)
                 raise
             if pos == start:
                 break
         return base + pos
+
+    def _same_id_other_line(self, rows):
+        """번호가 같아 들어가지 않은 줄 가운데 내용이 다른 것을 넣는다. Wazuh의 경보 번호는 '초.alerts.log의 위치'라서 그 파일을 끄거나 돌리면 겹친다.
+        똑같은 줄은 다시 읽은 것이므로 넣지 않는다."""
+        extra = []
+        for r in rows:
+            have = self.c.execute("SELECT raw FROM events WHERE uid=?", (r[0],)).fetchone()
+            if have and have[0] != r[-1]:
+                extra.append((f"{r[0]}~{hashlib.sha256(r[-1].encode()).hexdigest()[:12]}", *r[1:]))
+        return self.c.executemany(INSERT_SQL, extra).rowcount if extra else 0
 
     # ---- 상태 노출 -------------------------------------------------------
     def _error(self, offset, msg, line):
@@ -333,7 +363,7 @@ def retention(c, soc_db_path, cfg):
             db.recount_source_hours(c)
             c.execute("COMMIT")
         except BaseException:
-            c.execute("ROLLBACK")
+            db.rollback(c)
             raise
     if deleted:
         c.execute("PRAGMA incremental_vacuum(20000)").fetchall()
@@ -379,7 +409,7 @@ def run(cfg=None, once=False):
                         t._commit_status(eps=round(counts[i] / (now - last_status), 1))
                     c.execute("COMMIT")
                 except BaseException:
-                    c.execute("ROLLBACK")
+                    db.rollback(c)
                     raise
                 counts = [0] * len(tails)
                 last_status = now
@@ -398,7 +428,7 @@ def run(cfg=None, once=False):
                         left += maskcheck.new_rows(c)
                         c.execute("COMMIT")
                     except BaseException:
-                        c.execute("ROLLBACK")
+                        db.rollback(c)
                         raise
             except sqlite3.OperationalError as e:
                 log.error("mask check: %s", e)

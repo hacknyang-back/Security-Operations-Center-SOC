@@ -162,6 +162,12 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def rollback(c):
+    """되돌린다. 디스크가 가득 차면 SQLite가 스스로 되돌리는데, 그 뒤의 ROLLBACK은 '열린 트랜잭션이 없다'는 다른 오류를 내서 진짜 까닭을 가린다."""
+    if c.in_transaction:
+        c.execute("ROLLBACK")
+
+
 def _connect(path, readonly=False, sync="NORMAL"):
     uri = f"file:{path}?mode=ro" if readonly else f"file:{path}"
     c = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None, check_same_thread=False)
@@ -210,7 +216,7 @@ def _init_source_hours(c):
             recount_source_hours(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
 
 

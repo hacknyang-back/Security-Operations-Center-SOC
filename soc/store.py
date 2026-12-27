@@ -336,6 +336,12 @@ def alerts_after(c, last_id, limit=2000):
                      (last_id, limit)).fetchall()
 
 
+def waiting_for_correlation(c, cursor):
+    """상관분석이 아직 보지 않은 가장 오래된 경보가 반입된 시각. 없으면 None."""
+    r = c.execute("SELECT ingested_at FROM ev.events WHERE +kind='alert' AND id>? ORDER BY id LIMIT 1", (cursor,)).fetchone()
+    return r[0] if r else None
+
+
 def max_id(c):
     return c.execute("SELECT ifnull(max(id),0) FROM ev.events").fetchone()[0]
 
@@ -517,6 +523,12 @@ def ingest_status(c):
 
 def ingest_errors(c, limit=50):
     return c.execute("SELECT * FROM ev.ingest_errors ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+
+
+def ingest_gaps(c, since):
+    """로그가 빠졌을 수 있는 구간(원문이 없는 기록)과 읽지 못한 줄(원문이 있는 기록)의 수. 최근 2,000건 안에서 센다."""
+    r = c.execute("SELECT sum(line='') gaps, sum(line!='') bad FROM (SELECT ts, line FROM ev.ingest_errors ORDER BY id DESC LIMIT 2000) WHERE ts>=?", (since,)).fetchone()
+    return r["gaps"] or 0, r["bad"] or 0
 
 
 DELAY_SAMPLE = 20000

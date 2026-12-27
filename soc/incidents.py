@@ -5,7 +5,7 @@ import math
 from datetime import datetime
 
 from . import store
-from .db import now_ms
+from .db import now_ms, rollback
 from .humanize import CVE_RE
 from .masking import mask
 from .normalize import fields, loads, same_ip
@@ -61,7 +61,7 @@ def add_evidence(c, incident_id, uids, actor, actor_type="human", note=None, res
                   (span["a"], span["b"], now_ms(), incident_id))
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
     if added and rescore:
         score(c, incident_id)

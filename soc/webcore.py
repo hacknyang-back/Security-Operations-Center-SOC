@@ -277,15 +277,36 @@ def _nice(n):
 templates.env.filters.update(nice=_nice, comma=lambda n: f"{n:,}" if isinstance(n, (int, float)) else n)
 
 
+LAG_LIMIT, QUIET_MS, CORR_LATE_MS = 1_000_000, 3600_000, 60_000      # 반입 밀림(바이트), 새 로그 없음(소스별 기준과 같은 1시간), 경보를 보지 못한 시간
+
+
 def topbar_health(c):
+    """모든 화면이 쓰는 상태. trouble은 지금 '아무것도 없음'을 '공격 없음'으로 읽으면 안 되는 까닭들이다: 비어 있는 화면마다 함께 보인다."""
     rows = store.ingest_status(c)
-    now = db.now_ms()
+    now, trouble = db.now_ms(), []
     ingest = "down"
     if rows:
         stale = max(now - (r["updated"] or 0) for r in rows) > 15_000
-        ingest = "down" if stale else "warn" if any((r["lag_bytes"] or 0) > 1_000_000 or r["state"] != "ok" for r in rows) else "ok"
+        lag = sum(r["lag_bytes"] or 0 for r in rows)
+        ingest = "down" if stale else "warn" if lag > LAG_LIMIT or any(r["state"] != "ok" for r in rows) else "ok"
+        if lag > LAG_LIMIT and not stale:
+            trouble.append("lag")
+        if now - max(r["last_ingest_at"] or 0 for r in rows) > QUIET_MS:
+            trouble.append("quiet")
+            ingest = "warn" if ingest == "ok" else ingest
+    gaps = 0
+    if rows:
+        gaps, _ = store.ingest_gaps(c, now - 86400_000)
+        if gaps:
+            trouble.append("gaps")
+            ingest = "warn" if ingest == "ok" else ingest
+    cursor = auth.setting(c, "corr_cursor")
+    waiting = store.waiting_for_correlation(c, cursor) if cursor is not None and rows else None
+    detect = "down" if waiting and now - waiting > CORR_LATE_MS else "ok"
     w = state["wazuh"]
-    return {"ingest": ingest, "manager": (w.status if w else "down"),
+    manager = w.status if w else "down"
+    trouble += [k for k, v in (("ingest", ingest), ("manager", manager), ("detect", detect)) if v != "ok"]
+    return {"ingest": ingest, "manager": manager, "detect": detect, "trouble": trouble, "gaps": gaps,
             "ai": auth.setting(c, "ai", cfg["ai"]).get("provider", "none")}
 
 

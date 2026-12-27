@@ -1028,3 +1028,116 @@ def test_connector_test_ends_on_time_when_the_other_side_answers_slowly(site, mo
     with s, pytest.raises(httpx.TimeoutException):
         respond._reach(f"http://127.0.0.1:{s.getsockname()[1]}/", ["127.0.0.1"])
     assert .8 < time.monotonic() - t < 2.5
+
+
+# ---- v1.4.0: 확인하지 못한 것을 "이상 없음"이라고 하지 않는가 --------------------------------
+@pytest.fixture
+def calm(site, monkeypatch):
+    """아무 이상도 없는 상태에서 시작한다: Manager 정상, 에이전트 하나 연결, 방금 들어온 로그."""
+    import sqlite3
+    from soc import db
+    from soc.webcore import cfg, state
+
+    class W:
+        status, error, agents, daemons, info = "ok", None, [{"id": "000", "name": "soc", "status": "active", "ip": "127.0.0.1"}], {}, {"version": "4.14.11"}
+
+        def items(self, *a, **k):
+            return []
+        get = request = items
+
+        def technique_tactics(self):
+            return {}
+    w = W()
+    monkeypatch.setitem(state, "wazuh", w)
+    ev = sqlite3.connect(cfg["events_db"], isolation_level=None)
+
+    def status(**kw):
+        kw = {"state": "ok", "lag_bytes": 0, "updated": db.now_ms(), "last_ingest_at": db.now_ms(), **kw}
+        ev.execute("UPDATE ingest_status SET " + ",".join(f"{k}=?" for k in kw), list(kw.values()))
+    keep = ev.execute("SELECT path, state, lag_bytes, updated, last_ingest_at FROM ingest_status").fetchall()
+    ev.execute("DELETE FROM ingest_errors")
+    status()
+    from soc import correlate
+    correlate.run_once(site["db"])
+    site["db"].execute("UPDATE incidents SET is_test=1")
+    yield site, w, ev, status
+    site["db"].execute("UPDATE incidents SET is_test=0")
+    ev.execute("DELETE FROM ingest_errors")
+    ev.execute("DELETE FROM events WHERE uid LIKE 'honest%'")
+    for path, st, lag, up, at in keep:
+        ev.execute("UPDATE ingest_status SET state=?, lag_bytes=?, updated=?, last_ingest_at=? WHERE path=?", (st, lag, up, at, path))
+
+
+EMPTY = ["/alerts?rule=999999", "/incidents?status=closed", "/mitre?days=7", "/explorer?rule=999999&range=1h"]
+UNSURE = "공격이 없다는 뜻이 아닙니다"
+
+
+def overview(s):
+    page = s["admin"].get("/").text
+    return page, re.sub(r"<[^>]+>", " ", page)
+
+
+def test_nothing_wrong_says_so_and_only_then(calm):
+    s, *_ = calm
+    page, text = overview(s)
+    assert "수집 이상 없음" in text and UNSURE not in text
+    for p in EMPTY[:2]:
+        assert UNSURE not in s["admin"].get(p).text
+
+
+def broken(name, w, ev, status, s):
+    now = int(time.time() * 1000)
+    if name == "반입기가 멈춤":
+        status(updated=now - 60_000)
+    elif name == "반입이 밀림":
+        status(lag_bytes=50_000_000)
+    elif name == "파일을 열지 못함":
+        status(state="cannot open: Permission denied")
+    elif name == "새 로그가 없음":
+        status(last_ingest_at=now - 61 * 60_000)
+    elif name == "Manager에 닿지 않음":
+        w.status, w.agents = "down", [dict(a, status="unknown") for a in w.agents]
+    elif name == "Manager 데몬이 멈춤":
+        w.status, w.error = "warn", "중지된 데몬: wazuh-analysisd"
+    elif name == "로그가 빠진 구간":
+        ev.execute("INSERT INTO ingest_errors(ts,path,offset,error,line) VALUES (?,?,?,?,'')", (now, "/x/archives.json", 5, "file truncated or rewritten"))
+    elif name == "상관분석이 멈춤":
+        ev.execute("INSERT INTO events(uid,kind,ts,ingested_at,raw,rule_id,rule_level) VALUES ('honest1','alert',?,?,'{}','5710',5)", (now - 120_000, now - 120_000))
+
+
+FAULTS = ["반입기가 멈춤", "반입이 밀림", "파일을 열지 못함", "새 로그가 없음", "Manager에 닿지 않음", "Manager 데몬이 멈춤", "로그가 빠진 구간", "상관분석이 멈춤"]
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_a_broken_part_is_never_shown_as_all_clear(calm, fault, monkeypatch):
+    s, w, ev, status = calm
+    broken(fault, w, ev, status, s)
+    page, text = overview(s)
+    assert "수집 이상 없음" not in text and UNSURE in text, fault
+    monkeypatch.setattr("soc.store.mitre_counts", lambda *a, **k: {})
+    for p in EMPTY:
+        page = s["admin"].get(p).text
+        assert UNSURE in page, (fault, p)
+    foot = page[page.index('<footer class="hn-statusbar">'):]
+    assert re.search(r'class="dot (warn|down)"', foot), fault      # 모든 화면의 아래 줄에서도 보인다
+    assert "정상입니다" not in s["admin"].get(EMPTY[0]).text
+
+
+def test_live_view_does_not_claim_zero_delay_when_ingest_is_dead(calm):
+    s, w, ev, status = calm
+    assert s["admin"].get("/api/live").json()["lag_s"] == 0
+    status(updated=int(time.time() * 1000) - 60_000)
+    assert s["admin"].get("/api/live").json()["lag_s"] is None
+
+
+def test_a_node_that_went_quiet_is_reported_even_if_it_never_was_steady():
+    """v1.3.1까지는 하루 18시간 넘게 들어오던 소스만 봤다. 여섯 시간 일하고 끊긴 노드는 아무 말 없이 사라졌다."""
+    from soc.routes.ops import collection_anomalies
+
+    class W:
+        status, agents = "ok", [{"id": "001", "name": "web", "status": "active"}, {"id": "002", "name": "db", "status": "active"}]
+    src = [{"agent_id": "001", "agent_name": "web", "location": "journald", "n1h": 0, "n24": 900, "hours": 7},
+           {"agent_id": "001", "agent_name": "web", "location": "sca", "n1h": 0, "n24": 90, "hours": 1},
+           {"agent_id": "002", "agent_name": "db", "location": "sca", "n1h": 0, "n24": 90, "hours": 2},
+           {"agent_id": "002", "agent_name": "db", "location": "journald", "n1h": 4, "n24": 90, "hours": 9}]
+    assert [t for _, t, _, _ in collection_anomalies(W, src, [], None, "ok")] == ["web 로그가 끊겼습니다"]

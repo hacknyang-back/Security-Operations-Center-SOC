@@ -30,5 +30,5 @@
 <td>{% if r.suppressed_by %}{{ m.label('억제됨', 'planned') }}{% else %}{{ m.label(r.status) }}{% endif %}</td><td>{{ r.assignee or '' }}</td><td>{% if r.incident_id %}<a href="/incidents/{{ r.incident_id }}">#{{ r.incident_id }}</a>{% endif %}</td></tr>{% endfor %}</table>
 {% if nxt %}<p class="pager"><a class="btn" href="/alerts?{{ qs(f, view='list', cursor=nxt) }}">{{ _('이전 시각의 다음 100건') }}</a></p>{% endif %}
 {% endif %}</form>
-{% elif not err %}<div class="empty"><h3>{{ _('이 조건의 경보가 없습니다') }}</h3><p>{{ _('미처리 경보가 없으면 정상입니다. 기간이나 상태 필터를 바꿔 지난 경보를 볼 수 있습니다.') }}</p><p><a href="/alerts?status=all&range=7d">{{ _('7일간 전체 경보') }}</a> · <a href="/explorer?kind=event">{{ _('경보가 아닌 이벤트 검색') }}</a></p></div>{% endif %}
+{% elif not err %}{{ m.unsure() }}<div class="empty"><h3>{{ _('이 조건의 경보가 없습니다') }}</h3><p>{{ _('기간이나 상태 필터를 바꿔 지난 경보를 볼 수 있습니다.') }}</p><p><a href="/alerts?status=all&range=7d">{{ _('7일간 전체 경보') }}</a> · <a href="/explorer?kind=event">{{ _('경보가 아닌 이벤트 검색') }}</a></p></div>{% endif %}
 {% endblock %}

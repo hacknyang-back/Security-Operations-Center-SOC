@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse, Response
 
 from .. import ai, config, humanize, incidents, soar, store
-from ..db import now_ms
+from ..db import now_ms, rollback
 from ..masking import mask, mask_obj
 from ..webcore import Ctx, cfg, fmt_ts, need, render, state, templates
 from .siem import FILTER_KEYS, filters, go
@@ -53,7 +53,7 @@ def _many(c, sql, rows):
         c.executemany(sql, rows)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
 
 

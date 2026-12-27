@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import yaml
 
 from . import auth, config, incidents, related, store
-from .db import now_ms
+from .db import now_ms, rollback
 from .normalize import loads
 
 log = logging.getLogger("hnsoc.soar")
@@ -533,7 +533,7 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
                      f"대응 승인 (#{run_id}{', 요청자 본인' if own else ''})" if approve_it else f"대응 승인 거부 (#{run_id}): {reason}", ref=f"run:{run_id}")
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
     if approve_it:
         _pool.submit(_safe_execute, run_id)
