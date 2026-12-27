@@ -8,23 +8,27 @@ import time
 from . import auth, incidents, related, store
 from .db import now_ms
 from .normalize import same_ip
-from .related import AUTH_FAIL, groups, is_fail
-from .store import is_local, node
+from .related import AUTH_FAIL, SUCCESS_RULES, groups, is_fail, is_success
+from .store import node, per_node
 
 log = logging.getLogger("hnsoc.correlate")
 _fail_sql = "(" + " OR ".join(f"rule_groups LIKE '%,{g},%'" for g in AUTH_FAIL) + ")"
+_success_sql = "(rule_groups LIKE '%,authentication_success,%' OR rule_id IN (" + ",".join(f"'{x}'" for x in SUCCESS_RULES) + "))"
 
 
 def _actor_key(a):
-    """인증 계열의 묶음 기준: 출발지 IP 우선, 없으면 자산+사용자. 127.0.0.1은 노드마다 있으므로 그 노드 안에서만 같은 출발지다."""
+    """인증 계열의 묶음 기준: 출발지 IP 우선, 없으면 자산+사용자. 노드마다 따로 있는 주소(127.0.0.1, 링크로컬, 도커 다리)는 그 노드 안에서만 같은 출발지다."""
     host, cond, params = node(a)
-    if a["src_ip"] and is_local(a["src_ip"]):
+    if a["src_ip"] and per_node(a["src_ip"]):
         return f"local:{host}/{a['src_ip']}", f"{cond} AND src_ip=?", params + [a["src_ip"]]
     if a["src_ip"]:
         return f"ip:{a['src_ip']}", "src_ip=?", [a["src_ip"]]
-    if a["user"]:
-        return f"user:{host}/{a['user']}", f"{cond} AND user=?", params + [a["user"]]
-    return None, None, None
+    return _user_key(a)
+
+
+def _user_key(a):
+    host, cond, params = node(a)
+    return (f"user:{host}/{a['user']}", f"{cond} AND user=?", params + [a["user"]]) if a["user"] else (None, None, None)
 
 
 def _rule_key(a):
@@ -37,28 +41,48 @@ def _host_key(a):
     return f"agent:{host}", cond, params
 
 
-# 각 규칙: match(경보) → 평가 대상인가, key(경보) → (묶음 키, SQL 조건, 파라미터), members_sql → 같은 묶음의 구성원 조건
+def _few_successes(c, a, members, lo, at):
+    """그 출발지에서 성공한 로그인이 드문가."""
+    _, cond, params = _actor_key(a)
+    good = c.execute(f"SELECT count(*) FROM ev.events e WHERE kind='alert' AND test=0 AND ts BETWEEN ? AND ? AND {cond} AND {_success_sql}", [lo, at] + params).fetchone()[0]
+    return good * 4 <= len(members)
+
+
+def _not_just_an_update(c, a, members, lo, at):
+    """패키지 설치·삭제와 그 때문에 바뀐 파일만으로는 규칙 서너 가지가 한꺼번에 울린다(2902, 2904, 550). 다른 신호가 하나라도 있으면 예전처럼 센다."""
+    return any(not {"dpkg", "yum", "syscheck"} & set(groups(m)) for m in members)
+
+
+# 각 규칙: match(경보) → 평가 대상인가, key(경보) → (묶음 키, SQL 조건, 파라미터), members → 같은 묶음의 구성원 조건
+# distinct: 건수가 아니라 이 칸의 서로 다른 값을 센다. fresh: 다른 사건에 이미 들어간 경보는 세지 않는다. ok: 센 것을 마지막으로 한 번 더 본다
 RULES = [
     {"id": "auth_bruteforce", "name": "반복 인증 실패", "window": 600, "threshold": 5,
      "desc": "같은 출발지 IP(없으면 자산+사용자)에서 10분 안에 인증 실패 경보 5건 이상",
      "match": is_fail, "key": _actor_key, "members": _fail_sql},
     {"id": "auth_fail_then_success", "name": "인증 실패 뒤 성공", "window": 600, "threshold": 3,
      "desc": "같은 출발지 IP(없으면 자산+사용자)에서 10분 안에 인증 실패 3건 이상 뒤 인증 성공",
-     "match": lambda a: "authentication_success" in groups(a), "key": _actor_key, "members": _fail_sql,
-     "include_trigger": True},
+     "match": lambda a: "authentication_success" in groups(a) or is_success(a), "key": _actor_key, "members": _fail_sql, "trigger": _success_sql},
+    {"id": "auth_slow", "name": "천천히 이어진 인증 실패", "window": 86400, "threshold": 25, "fresh": True,
+     # 25: 한 시간마다 도는 작업이 틀린 비밀번호로 하루 종일 돌면 24건이다. 성공이 섞이면 뺀다: 여러 사람이 함께 쓰는 주소(회사 공유기)는 틀리는 사람보다 들어가는 사람이 많다
+     "desc": "같은 출발지 IP(없으면 자산+사용자)에서 24시간 안에 인증 실패 25건 이상 (성공이 실패의 1/4보다 많은 출발지는 제외)",
+     "match": is_fail, "key": _actor_key, "members": _fail_sql, "ok": _few_successes},
+    {"id": "auth_many_sources", "name": "여러 주소에서 한 계정에 인증 실패", "window": 600, "threshold": 10, "distinct": "src_ip", "fresh": True,
+     "desc": "같은 자산의 같은 계정에 10분 안에 서로 다른 출발지 10곳 이상에서 인증 실패",
+     "match": lambda a: is_fail(a) and bool(a["src_ip"]), "key": _user_key, "members": _fail_sql + " AND src_ip IS NOT NULL"},
     {"id": "high_severity", "name": "고위험 단일 경보", "window": 1800, "threshold": 1,
      "desc": "rule.level 12 이상 경보 (같은 자산·규칙의 경보가 30분 안에 이어지면 한 사건으로 묶음)",
      "match": lambda a: (a["rule_level"] or 0) >= 12,
      "key": _rule_key, "members": "rule_level>=12"},
     # SCA(설정 점검) 결과는 뺀다: 점검 때마다 level 7 경보가 수십~수백 건 나오지만 침해 신호가 아니다(실데이터에서 확인)
     {"id": "host_multi_signal", "name": "한 자산의 다중 신호", "window": 900, "threshold": 3, "distinct": "rule_id",
-     "desc": "같은 자산에서 15분 안에 level 7 이상인 서로 다른 규칙 3종 이상 (설정 점검 SCA 결과는 제외)",
+     "desc": "같은 자산에서 15분 안에 level 7 이상인 서로 다른 규칙 3종 이상 (설정 점검 SCA 결과는 제외, 패키지와 파일 변경만 있는 것도 제외)",
      "match": lambda a: (a["rule_level"] or 0) >= 7 and "sca" not in groups(a),
-     "key": _host_key,
+     "key": _host_key, "ok": _not_just_an_update,
      "members": "rule_level>=7 AND ifnull(rule_groups,'') NOT LIKE '%,sca,%'"},
 ]
-
-
+AUTH = [r["id"] for r in RULES if r["id"].startswith("auth_")]      # 같은 출발지의 인증 계열은 한 공격이다
+_AUTH_IN = "corr_rule IN (" + ",".join(f"'{x}'" for x in AUTH) + ")"
+BY_ID = {r["id"]: r for r in RULES}
 MEMBERS = 200      # 사건 하나를 판단할 때 읽는 최근 경보 수
 
 
@@ -74,63 +98,107 @@ def suppression_for(c, a, now=None):
     return None
 
 
-def evaluate(c, a, stale=None):
-    """경보 한 건을 상관 규칙에 대어 본다. 반환: 영향받은 사건 ID 목록.
+def evaluate(c, a, stale=None, seen=None):
+    """경보 한 건을 상관 규칙에 대어 본다. 반환: 영향받은 사건 [(번호, 새로 알려야 하는가)].
     stale(집합)을 주면 이미 있던 사건의 위험 점수는 다시 계산하지 않고 거기에 적어 둔다. 점수는 증거 전체를 읽으므로
-    경보마다 계산하면 한 출발지의 경보가 몰릴 때 증거 수의 제곱으로 느려진다(실측: 2,000건에 45초)."""
+    경보마다 계산하면 한 출발지의 경보가 몰릴 때 증거 수의 제곱으로 느려진다(실측: 2,000건에 45초).
+    seen은 지금까지 본 가장 늦은 경보의 시각이다. 이보다 이른 경보는 순서가 바뀌어 늦게 온 것이므로, 먼저 와 있던 뒤쪽 경보에서 끝나는 창도 본다."""
     hit = []
     for r in RULES:
-        if not r["match"](a):
+        if r["match"](a):
+            key, cond, params = r["key"](a)
+            if not key:
+                continue
+            got = _judge(c, r, a, a, key, cond, params, stale)
+            for b in _later(c, r, a, cond, params, r["members"]) if got is None and seen is not None and a["ts"] < seen else ():
+                got = got or _judge(c, r, a, b, key, cond, params, stale)
+        elif r.get("trigger") and seen is not None and a["ts"] < seen and is_fail(a):      # 성공이 먼저 오고 그 앞의 실패가 늦게 왔다
+            key, cond, params = r["key"](a)
+            got = None
+            for b in _later(c, r, a, cond, params, r["trigger"], 10) if key else ():
+                got = got or _judge(c, r, a, b, key, cond, params, stale)
+        else:
             continue
-        key, cond, params = r["key"](a)
-        if not key:
-            continue
-        lo = a["ts"] - r["window"] * 1000
-        # 같은 규칙·묶음의 사건을 사람이 닫았으면 그 시각까지의 경보는 이미 판단한 것이다. 창에 남은 옛 경보로 닫자마자
-        # 같은 사건이 다시 열리던 것(실데이터, STEP 04)을 막는다. 닫은 뒤의 경보는 기준을 처음부터 다시 채워야 한다.
-        closed = c.execute("SELECT max(closed_at) FROM incidents WHERE corr_rule=? AND corr_key=? AND status='closed'",
-                           (r["id"], key)).fetchone()[0]
-        within, args = (f"FROM ev.events WHERE kind='alert' AND test=0 AND ts BETWEEN ? AND ? AND {cond} AND {r['members']}",
-                        [max(lo, (closed or 0) + 1), a["ts"]] + params)
-        members = c.execute(f"SELECT id, uid, rule_id {within} ORDER BY ts DESC LIMIT {MEMBERS}", args).fetchall()
-        full = len(members) == MEMBERS
-        # 억제된 경보는 근거에서 뺀다
-        sup = {x["uid"] for x in c.execute(
-            f"SELECT uid FROM alert_state WHERE suppressed_by IS NOT NULL AND uid IN ({','.join('?' * len(members))})",
-            [m["uid"] for m in members])} if members else set()
-        members = [m for m in members if m["uid"] not in sup]
-        kind = r.get("distinct")
-        n = len({m[kind] for m in members}) if kind else len(members)
-        if kind and full and n < r["threshold"] and not any(m[kind] == a[kind] and m["id"] < a["id"] for m in members):
-            # 한 규칙이 쏟아져 앞의 다른 규칙이 최근 200건 밖으로 밀렸을 수 있다. 종류마다 최신 1건씩 더 본다. 종류가 늘 수 있는 것은
-            # 앞서 판단한 경보 가운데 없던 규칙이 왔을 때뿐이므로 그때만 창 전체를 읽는다(경보마다 읽으면 제곱으로 느려진다)
-            have = {m["uid"] for m in members}
-            members += [m for m in c.execute(
-                f"SELECT id, uid, rule_id, max(ts) {within} AND uid NOT IN (SELECT uid FROM alert_state WHERE suppressed_by IS NOT NULL)"
-                f" GROUP BY {kind}", args) if m["uid"] not in have]
-            n = len({m[kind] for m in members})
-        if n < r["threshold"]:
-            continue
-        uids = [m["uid"] for m in members] + ([a["uid"]] if r.get("include_trigger") else [])
-        # 경보의 시간 창과 겹치는 사건만: 위쪽 경계가 없으면 옛 경보를 다시 볼 때 나중에 생긴 사건에 섞인다
-        inc = c.execute("SELECT id FROM incidents WHERE corr_rule=? AND corr_key=? AND status!='closed' AND ifnull(last_event_ts,created)>=?"
-                        " AND ifnull(first_event_ts,created)<=? ORDER BY id DESC LIMIT 1", (r["id"], key, lo, a["ts"] + r["window"] * 1000)).fetchone()
-        new = inc is None
-        iid = inc["id"] if inc else incidents.create(
-            c, f"{r['name']} — {key.split(':', 1)[1][:120]}", "correlation", "correlation", "automation",
-            corr_rule=r["id"], corr_key=key)
-        defer = stale is not None and not new
-        if defer:
-            stale.add(iid)
-        added, _ = incidents.add_evidence(c, iid, uids, "correlation", "automation", note=r["desc"], rescore=not defer)
-        if new:
-            incidents.tl(c, iid, "analysis", "correlation",
-                         f"상관 규칙 '{r['name']}' 충족: {r['desc']} (관측 {n}건, 기준 {r['threshold']})", "automation")
-            auth.audit(c, "correlation", "incident.create", iid, {"rule": r["id"], "key": key}, actor_type="automation")
-            hit.append((iid, True))
-        elif added:
-            hit.append((iid, False))
+        if got:
+            hit.append(got)
     return hit
+
+
+def _later(c, r, a, cond, params, members, limit=None):
+    """a보다 뒤의 시각이지만 먼저 처리한 같은 묶음의 경보. a가 든 창은 이 가운데 하나에서 끝난다: 기준이 N이면 바로 뒤 N-1건까지만 보면 된다."""
+    kind = r.get("distinct")
+    n = limit or min(r["threshold"] - 1, 10)
+    if not n:
+        return []
+    return c.execute(f"SELECT *, min(ts) FROM ev.events e WHERE kind='alert' AND test=0 AND ts>? AND ts<=? AND id<? AND {cond} AND {members}"
+                     f" GROUP BY {kind or 'id'} ORDER BY ts LIMIT ?", [a["ts"], a["ts"] + r["window"] * 1000, a["id"], *params, n]).fetchall()
+
+
+def _judge(c, r, a, end, key, cond, params, stale):
+    """end의 시각에서 끝나는 창으로 규칙 r을 판단한다. a는 지금 온 경보(end와 다르면 늦게 온 것). 기준에 못 미치면 None."""
+    at, lo = end["ts"], end["ts"] - r["window"] * 1000
+    auth_rule = r["id"] in AUTH
+    # 같은 묶음의 사건을 사람이 닫았으면 그 시각까지의 경보는 이미 판단한 것이다. 창에 남은 옛 경보로 닫자마자
+    # 같은 사건이 다시 열리던 것(실데이터, STEP 04)을 막는다. 닫은 뒤의 경보는 기준을 처음부터 다시 채워야 한다.
+    closed = c.execute(f"SELECT max(closed_at) FROM incidents WHERE {_AUTH_IN if auth_rule else 'corr_rule=?'} AND corr_key=? AND status='closed'",
+                       ([] if auth_rule else [r["id"]]) + [key]).fetchone()[0]
+    lo = max(lo, (closed or 0) + 1)
+    # 억제된 경보는 근거에서 뺀다. 200건을 고른 뒤에 빼면 억제된 것이 쏟아질 때 진짜 근거가 밀려난다. 아직 처리하지 않은 뒤쪽 줄(id)도 세지 않는다: 억제할 것인지 아직 모른다
+    own = c.execute("SELECT id FROM incidents WHERE corr_rule=? AND corr_key=? AND status!='closed' AND ifnull(last_event_ts,created)>=?"
+                    " AND ifnull(first_event_ts,created)<=? ORDER BY id DESC LIMIT 1", (r["id"], key, lo, at + r["window"] * 1000)).fetchone()
+    taken = f"OR (s.incident_id IS NOT NULL AND s.incident_id IS NOT {own['id'] if own else 'NULL'})" if r.get("fresh") else ""
+    within, args = (f"FROM ev.events e WHERE kind='alert' AND test=0 AND ts BETWEEN ? AND ? AND id<=? AND {cond} AND {r['members']}"
+                    f" AND NOT EXISTS (SELECT 1 FROM alert_state s WHERE s.uid=e.uid AND (s.suppressed_by IS NOT NULL {taken}))",
+                    [lo, at, max(a["id"], end["id"])] + params)
+    if r.get("fresh") and c.execute("SELECT 1 FROM alert_state WHERE uid=? AND incident_id IS NOT NULL AND incident_id IS NOT ?", (a["uid"], own and own["id"])).fetchone():
+        return None      # 앞의 규칙이 이미 사건에 넣었다
+    members = c.execute(f"SELECT id, uid, rule_id, src_ip, rule_groups {within} ORDER BY ts DESC LIMIT {MEMBERS}", args).fetchall()
+    kind = r.get("distinct")
+    n = len({m[kind] for m in members}) if kind else len(members)
+    if kind and len(members) == MEMBERS and n < r["threshold"] and not any(m[kind] == a[kind] and m["id"] < a["id"] for m in members):
+        # 한 규칙이 쏟아져 앞의 다른 규칙이 최근 200건 밖으로 밀렸을 수 있다. 종류마다 최신 1건씩 더 본다. 종류가 늘 수 있는 것은
+        # 앞서 판단한 경보 가운데 없던 규칙이 왔을 때뿐이므로 그때만 창 전체를 읽는다(경보마다 읽으면 제곱으로 느려진다)
+        have = {m["uid"] for m in members}
+        members += [m for m in c.execute(f"SELECT id, uid, rule_id, src_ip, rule_groups, max(ts) {within} GROUP BY {kind}", args) if m["uid"] not in have]
+        n = len({m[kind] for m in members})
+    if n < r["threshold"] or r.get("ok") and not r["ok"](c, a, members, lo, at):
+        return None
+    uids = [m["uid"] for m in members] + [a["uid"], end["uid"]]
+    join = None if own or not auth_rule else c.execute(      # 같은 출발지의 인증 계열 사건이 열려 있으면 거기에 잇는다. 사람이 '격리됨'으로 둔 것은 건드리지 않는다: 그 뒤의 일은 새로 알려야 한다
+        f"SELECT id, corr_rule FROM incidents WHERE {_AUTH_IN} AND corr_key=? AND status IN ('new','investigating') AND ifnull(last_event_ts,created)>=?"
+        " AND ifnull(first_event_ts,created)<=? ORDER BY id DESC LIMIT 1", (key, lo, at + r["window"] * 1000)).fetchone()
+    if not own and not auth_rule and _covered(c, a, uids):
+        return None
+    new = not own and not join
+    iid = own["id"] if own else join["id"] if join else incidents.create(
+        c, _title(r, key), "correlation", "correlation", "automation", corr_rule=r["id"], corr_key=key)
+    defer = stale is not None and not new
+    if defer:
+        stale.add(iid)
+    added, _ = incidents.add_evidence(c, iid, uids, "correlation", "automation", note=r["desc"], rescore=not defer)
+    worse = bool(join) and r["id"] == "auth_fail_then_success"      # 두드리기만 하던 출발지가 들어왔다: 사건의 이름을 바꾸고 새 사건처럼 다시 알린다
+    if new or worse:
+        if worse:
+            c.execute("UPDATE incidents SET corr_rule=?, title=?, updated=? WHERE id=?", (r["id"], incidents.mask(_title(r, key))[0], now_ms(), iid))
+        incidents.tl(c, iid, "analysis", "correlation",
+                     f"상관 규칙 '{r['name']}' 충족: {r['desc']} (관측 {n}건, 기준 {r['threshold']})", "automation")
+        auth.audit(c, "correlation", "incident.create" if new else "incident.escalate", iid, {"rule": r["id"], "key": key}, actor_type="automation")
+        return iid, True
+    return (iid, False) if added else None
+
+
+def _title(r, key):
+    return f"{r['name']} — {key.split(':', 1)[1][:120]}"
+
+
+def _covered(c, a, uids):
+    """이 경보들이 모두 열린 인증 계열 사건 하나에 이미 들어 있는가. 같은 공격의 같은 경보로 사건을 하나 더 만들지 않는다
+    (무차별 대입 하나가 '반복 실패', '실패 뒤 성공', '고위험 경보', '다중 신호'의 네 사건이 됐다)."""
+    want = set(uids)
+    for (iid,) in c.execute(f"SELECT v.incident_id FROM evidence v JOIN incidents i ON i.id=v.incident_id WHERE v.event_uid=? AND i.status IN ('new','investigating') AND i.{_AUTH_IN}", (a["uid"],)).fetchall():
+        if c.execute(f"SELECT count(*) FROM evidence WHERE incident_id=? AND event_uid IN ({','.join('?' * len(want))})", [iid, *want]).fetchone()[0] == len(want):
+            return True
+    return False
 
 
 HOP_WINDOW = 1800_000   # ms. 침입 뒤 이 시간 안에 그 노드에서 나간 로그인을 같은 사건으로 본다
@@ -144,10 +212,10 @@ class Hops:
     출발지 주소가 노드마다 바뀌므로 위의 묶음 규칙으로는 이어지지 않는다. 넣은 로그인은 다시 그다음 노드로 이어지는 근거가 된다(related.DEPTH단계까지).
     한 주기(run_once) 동안만 쓴다. 증거는 새로 늘어난 것만 읽으므로 로그인마다 처음부터 다시 훑지 않는다."""
 
-    def __init__(self, c, rows, agents):
+    def __init__(self, c, rows, agents, seen=0):
         ts = [r["ts"] for r in rows]
         self.c, self.since = c, min(ts) - HOP_WINDOW * related.DEPTH
-        self.addr = store.node_addresses(c, self.since, max(ts), agents)
+        self.addr = store.node_addresses(c, self.since, max(*ts, min(seen, max(ts) + HOP_WINDOW * related.DEPTH)), agents)
         self.last, self.entries, self.done = 0, {}, {}    # entries: {노드: [(시각, 사건, 단계)]}, done: {사건: {(출발 노드, 도착 노드, 계정): 마지막 시각}}
         self.count = {}
 
@@ -203,6 +271,16 @@ class Hops:
         return hit
 
 
+    def again(self, since, last):
+        """침입의 근거가 늦게 왔다: 먼저 처리한 그 뒤의 로그인을 시각 순서로 다시 대어 본다."""
+        if not self.addr:
+            return []
+        rows = self.c.execute(f"SELECT {store.COLS} FROM ev.events e WHERE kind='alert' AND test=0 AND id<=? AND ts BETWEEN ? AND ? AND {_success_sql}"
+                              f" AND src_ip IN ({','.join('?' * len(self.addr))}) AND NOT EXISTS (SELECT 1 FROM alert_state s WHERE s.uid=e.uid AND s.suppressed_by IS NOT NULL)"
+                              " ORDER BY ts LIMIT 2000", (last, since, since + HOP_WINDOW * related.DEPTH, *self.addr)).fetchall()
+        return [iid for a in rows for iid in self.follow(a)]
+
+
 def run_once(c, on_incident=None, limit=2000, agents=()):
     """커서 이후의 새 경보를 처리한다. agents는 Manager가 아는 노드의 주소(related.known_nodes). 처리한 경보 수를 돌려준다."""
     cursor = auth.setting(c, "corr_cursor")
@@ -213,14 +291,16 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
     if cursor > last:
         # events.db를 새로 만들었거나 soc.db만 복구했거나, 보존 정리가 가장 큰 번호의 행을 지웠다. 그대로 두면 새 번호가 커서를
         # 따라잡을 때까지 탐지가 조용히 멈춘다. 마지막으로 본 시각보다 뒤의 첫 경보부터 본다: 이미 본 경보로 사건이나 자동 대응을 다시 만들지 않는다.
-        first = c.execute("SELECT min(id) FROM ev.events WHERE kind='alert' AND ts>?", (auth.setting(c, "corr_seen_ts") or 0,)).fetchone()[0]
+        first = c.execute("SELECT min(id) FROM ev.events WHERE kind='alert' AND ts>?", (min(auth.setting(c, "corr_seen_ts") or 0, now_ms()),)).fetchone()[0]      # 시계가 앞선 로그 하나 때문에 그때까지 탐지가 멈추지 않게
         restart = first - 1 if first else last
         log.warning("event db is behind the correlation cursor (%s > %s); restarting at %s", cursor, last, restart)
         auth.audit(c, "correlation", "correlation.cursor_reset", None, {"cursor": cursor, "max_id": last, "restart": restart}, actor_type="automation")
         auth.set_setting(c, "corr_cursor", restart)
         cursor = restart
     rows, stale, hops = store.alerts_after(c, cursor, limit), set(), None
+    seen, late = auth.setting(c, "corr_seen_ts") or 0, []
     for a in rows:
+        before, seen = seen, max(seen, a["ts"])
         if a["test"]:
             continue
         s = suppression_for(c, a)
@@ -230,10 +310,13 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
                 c.execute("UPDATE suppressions SET hits=hits+1 WHERE id=?", (s["id"],))   # 같은 경보를 다시 처리해도 한 번만 센다
             continue
         try:
-            hits = evaluate(c, a, stale)
+            hits = evaluate(c, a, stale, before)
             if related.is_login(a):
-                hops = hops or Hops(c, rows, agents)      # 로그인 성공이 있는 주기에만 읽는다
-                stale.update(hops.follow(a))
+                hops = hops or Hops(c, rows, agents, seen)      # 로그인 성공이 있는 주기에만 읽는다
+                stale.update(moved := hops.follow(a))
+                hits = hits + [(i, False) for i in moved]
+            if hits and a["ts"] < before and related.is_entry(a):
+                late.append(a["ts"])
         except (ValueError, TypeError, KeyError, AttributeError) as e:
             # 형식이 비정상인 경보 한 건만 건너뛴다(감사 로그에 남김). DB 오류는 위로 올려 커서를 전진시키지 않고 재시도한다.
             log.exception("correlation skipped alert %s", a["uid"])
@@ -246,6 +329,9 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
                     on_incident(c, iid)
                 except Exception:
                     log.exception("on_incident hook failed for incident %s", iid)
+    if late:
+        hops = hops or Hops(c, rows, agents, seen)
+        stale.update(hops.again(min(late), rows[-1]["id"]))
     for iid in stale:
         try:
             incidents.score(c, iid)
@@ -254,7 +340,7 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
         except Exception:              # 점수 하나를 계산하지 못해도 그 뒤 경보의 탐지는 이어져야 한다
             log.exception("scoring incident %s failed", iid)
     if rows:
-        auth.set_setting(c, "corr_seen_ts", max(auth.setting(c, "corr_seen_ts") or 0, max(a["ts"] for a in rows)))
+        auth.set_setting(c, "corr_seen_ts", seen)
         auth.set_setting(c, "corr_cursor", rows[-1]["id"])
     return len(rows)
 

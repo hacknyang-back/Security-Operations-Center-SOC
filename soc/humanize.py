@@ -101,6 +101,10 @@ def incident_say(inc, host=None):
     if rule == "auth_bruteforce":
         return f"{who}에서 {at}로그인 실패가 반복됐습니다" if kind == "ip" else f"{on} 안에서 로그인 실패가 반복됐습니다" if kind == "local" else \
             f"{on}에서 계정({who.split('/', 1)[-1]}) 로그인 실패가 반복됐습니다"
+    if rule == "auth_slow":
+        return f"{who if kind == 'ip' else on}에서 {at if kind == 'ip' else ''}로그인 실패가 하루 동안 천천히 이어졌습니다"
+    if rule == "auth_many_sources":
+        return f"{on}의 계정({who.split('/', 1)[-1]})에 여러 주소에서 로그인 실패가 이어졌습니다"
     if rule == "auth_fail_then_success":
         return (f"{who}에서 {at}" if kind == "ip" else f"{on}에서 ") + "로그인 실패를 반복한 뒤 로그인에 성공했습니다 (계정 탈취 의심)"
     if rule == "high_severity":
@@ -144,7 +148,7 @@ def recommend(inc, host, agent_id, playbooks):
         return {"label": label, "href": "/explorer?" + urlencode(q)}
 
     steps = []
-    if rule in ("auth_bruteforce", "auth_fail_then_success"):
+    if rule in ("auth_bruteforce", "auth_fail_then_success", "auth_slow", "auth_many_sources"):
         if rule == "auth_fail_then_success":
             steps.append({"text": "로그인에 성공한 계정의 비밀번호를 바꾸고 열린 세션을 끊습니다.", "manual": True})
         if ip and agent_id == "000":

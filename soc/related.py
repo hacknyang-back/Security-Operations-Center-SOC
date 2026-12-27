@@ -12,7 +12,7 @@ import ipaddress
 
 from . import incidents, store
 from .normalize import _column, fields, loads
-from .store import is_local, node
+from .store import is_local, node, per_node
 
 NOTE = "enrich.search"                 # 증거의 추가 사유(note) 앞머리. 조회로 붙인 증거는 다음 조회의 근거로 쓰지 않는다
 SOURCE, ACCOUNT, ONWARD, INBOUND, NODE = "같은 상대 주소", "같은 노드의 같은 계정", "침입한 노드에서 이어진 접속", "먼저 들어온 로그인", "같은 노드"
@@ -211,7 +211,7 @@ def find(c, iid, window_ms, by, limit, agents=()):
                 ip = s[col]
                 if not ip or _everyone(ip):
                     continue
-                if is_local(ip):
+                if per_node(ip):
                     local.setdefault((key, ip), (cond, params, []))[2].append(s_.around(s["ts"]))
                 elif key in addr.get(ip, ()):      # 자기 노드의 주소: 상대가 아니다
                     continue

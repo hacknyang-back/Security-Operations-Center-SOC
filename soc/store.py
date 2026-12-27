@@ -367,6 +367,16 @@ def is_local(ip):
     return a.is_loopback or a.is_unspecified
 
 
+def per_node(ip):
+    """노드마다 따로 있어서, 두 노드에 같은 글자로 적혀도 같은 상대가 아닌 주소인가: 자기 자신, 링크로컬(fe80::1), 도커 기본 다리(172.17.0.1)."""
+    if is_local(ip) or ip == "172.17.0.1":
+        return True
+    try:
+        return ipaddress.ip_address(ip).is_link_local
+    except (ValueError, TypeError):
+        return False
+
+
 def node_cond(key):
     """node가 만든 노드 키 → SQL 조건과 값. '000@주소'는 에이전트 없는 Syslog 장비, '000'은 Manager 자신이다."""
     aid, _, dev = key.partition("@")
