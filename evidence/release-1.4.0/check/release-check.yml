@@ -177,6 +177,12 @@ jobs:
         run: |
           systemctl show hnsoc-web hnsoc-ingest -p Id,NRestarts,MemoryPeak,MemoryCurrent
           ! sudo journalctl -u hnsoc-web -u hnsoc-ingest --since "$(cat /tmp/upgraded-at)" --no-pager | grep -E "Traceback|ERROR" | grep -v "timeout graceful shutdown exceeded"      # 끌 때 열려 있던 연결을 기다리다 끊었다는 말
+      - name: 켜지지 않는 판으로 올리면 update가 실패라고 말하고, 되돌리면 되살아나는가
+        if: ${{ !cancelled() }}
+        run: |
+          ! sudo soc-ctl update /tmp/broken-start
+          sudo soc-ctl rollback && sudo soc-ctl verify && sudo bash new/scripts/verify_install.sh
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py opens
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: {name: out, path: /tmp/out, retention-days: 7}
