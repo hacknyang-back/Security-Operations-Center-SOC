@@ -10,6 +10,14 @@
 
 쓴 스크립트와 결과는 [evidence/release-1.4.0/](evidence/release-1.4.0/), 숫자와 채점표는 [docs/PERFORMANCE_v1.4.0.md](docs/PERFORMANCE_v1.4.0.md)에 있다.
 
+### 0. 발행 뒤 공개된 파일
+
+| 확인한 것 | 결과 |
+|---|---|
+| Release v1.4.0에서 새로 받은 묶음 | SHA-256 `6203b6834d509ad657c6db658b2d6fa32bfbb5d487f69ca6ea4fd5d13945b1e2` 일치, 만든 파일과 같은 바이트. 정식 릴리스(Draft, Pre-release 아님) |
+| 그 묶음을 우분투 22.04(Actions)에 README대로 새로 설치 | 설치 점검 14/14, 파일 238개가 목록과 같음, 실제 Wazuh의 줄 수와 DB가 같음(11,728줄) |
+| 그 묶음으로 격리 환경에서 새 설치, v1.3.1에서 올리기, 실패한 뒤 되돌리기, 네트워크 없이 올리기 | 87건 모두 통과 |
+
 ### 1. 설치본 (Actions)
 
 | 확인한 것 | 결과 |
