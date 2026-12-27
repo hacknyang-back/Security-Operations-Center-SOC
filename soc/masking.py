@@ -14,9 +14,10 @@ _OPT = r"-(?:[A-Za-z0-9]{0,7}[Cr]\s{1,4}\d{1,9}|[A-Za-z0-9]{1,8})\s{1,4}"      #
 
 # 식의 비용: 마스킹은 바깥에서 온 로그에 그대로 걸린다. 길이 제한 없는 반복 앞에 \b만 두면 "a-a-a-…"의 글자마다 새로 시작해 끝까지 읽으므로
 # 비용이 길이의 제곱이 된다(64 KB 한 줄에 15초, 그동안 화면 전체가 멈췄다). 시작 자리를 하나로 묶거나(앞에 같은 글자가 없을 때만) 길이를 제한한다.
+# 바깥 경계에 \b를 쓰지 않는다: 한글도 글자로 세어서 "kim@corp.com님이"의 주소가 가려지지 않는다
 RULES = [
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S)),
-    ("bearer", re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}")),
+    ("bearer", re.compile(r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}")),
     # 키 이름 앞뒤에 접두·접미가 붙어도(db_password, api_token_v2) 잡는다. 접두는 바꾸지 않으므로 식에 넣지 않고 비밀 이름부터 찾는다.
     ("kv_secret", re.compile(r"(?i)((?:" + _KW + r")[A-Za-z0-9_-]{0,20})"
                              r"(\\?[\"']?\s*[=:]\s*\\?[\"']?)"
@@ -54,15 +55,23 @@ RULES = [
                              r"|ya29\.[A-Za-z0-9_-]{20,250}|npm_[A-Za-z0-9]{30,250}|hf_[A-Za-z0-9]{30,250}|pypi-AgE[A-Za-z0-9_-]{40,250}|dckr_pat_[A-Za-z0-9_-]{20,250}"
                              r"|SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,64}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,250})")),
     ("api_token", re.compile(r"(?i)(?<=hooks\.slack\.com/services/)[A-Z0-9]{5,20}/[A-Z0-9]{5,20}/[A-Z0-9]{10,40}")),
-    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
-    ("url_cred", re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,30}://[^\s:/@]*):([^\s@/]+)@")),
-    ("aws_key", re.compile(r"\b(AKIA|ASIA)[A-Z0-9]{16}\b")),
-    ("jwt", re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{0,64}?eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
-    ("anthropic_key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
-    ("kr_rrn", re.compile(r"\b\d{6}-[1-4]\d{6}\b")),
-    ("card", re.compile(r"\b(?:\d{4}[- ]){3}\d{4}\b")),
-    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
+    ("github_token", re.compile(r"(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{20,}")),
+    ("url_cred", re.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]{0,30}://[^\s:/@]*):([^\s@/]+)@")),
+    ("aws_key", re.compile(r"(?<![A-Za-z0-9_])(AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_])")),
+    ("jwt", re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{0,64}?eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+    ("anthropic_key", re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}")),
+    ("kr_rrn", re.compile(r"(?<![A-Za-z0-9_])\d{6}-[1-4]\d{6}(?![A-Za-z0-9_])")),
+    ("card", re.compile(r"(?<![A-Za-z0-9_])(?:\d{4}[- ]){3}\d{4}(?![A-Za-z0-9_])")),
+    ("email", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![A-Za-z0-9_])")),
 ]
+
+
+# 따옴표, 역슬래시, 닫는 괄호가 든 비밀번호의 나머지. 위의 식은 그런 글자에서 값이 끝난 것으로 본다. 뒤에 글자가 바로 붙어 있고 그것이 다음 이름(user=, "token":)이 아니면 값이 이어진 것이다.
+# 위의 식을 넓히지 않고 다 가린 뒤에 덧붙여 돈다: 식 하나로 합쳤더니 값이 다음 이름까지 삼켜, 전에는 가려지던 그 이름의 비밀이 드러났다. 이 순서에서는 전보다 덜 가릴 수 없다.
+_MORE = r"(?:\\{0,2}[\"'}]|\\)(?=\w)(?![\w.-]{0,40}\\{0,2}[\"']?\s{0,2}[=:])[^\s\"'\\,;&}\[]*"
+_TAIL = re.compile(r"(?<=\[MASKED:secret\])(?:" + _MORE + r")(?:" + _MORE + r"|[,;&](?=\w)(?![\w.-]{0,40}\s?[=:])[^\s\"'\\,;&}\[]*)*")
+_SHORT = re.compile(r"(?i)((?:" + _KW + r")[A-Za-z0-9_-]{0,20})(\\?[\"']?\s{0,4}[=:]\s{0,4}\\?[\"']?)(?!\[MASKED:)([^\s\"'\\,;&{}()\[\]]{1,2}(?:" + _MORE + r")+)")      # 그런 글자 앞이 두 글자뿐이라 위의 식(세 글자부터)이 지나친 값
+_SHORT_ARG = re.compile(r"(?i)((?<![\w-])--?(?!auth\s)(?:[a-z0-9]{1,15}-){0,3}(?:" + _KW + r"))(\s{1,8})(?!\[MASKED:|-)([^\s\"'\\,;&{}()\[\]]{1,2}(?:" + _MORE + r")+)")
 
 
 _PATH = re.compile(r"/[\w./+-]*")
@@ -173,6 +182,12 @@ def mask(text):
         else:
             text, k = rx.subn(f"[MASKED:{name}]", text)
         n += k
+    if any(h in low for h in _NAMES):
+        hits = []
+        text = _SHORT_ARG.sub(lambda m: _kv(m, hits), _SHORT.sub(lambda m: _kv(m, hits), text))
+        n += len(hits)
+    if "[MASKED:secret]" in text:
+        text = _TAIL.sub("", text)
     return text, n
 
 

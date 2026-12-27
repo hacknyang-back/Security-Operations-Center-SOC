@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS checkpoints(
   path TEXT PRIMARY KEY, inode INTEGER, offset INTEGER NOT NULL, head_hash TEXT, updated INTEGER);
 CREATE TABLE IF NOT EXISTS ingest_errors(
   id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, path TEXT, offset INTEGER, error TEXT, line TEXT);
+CREATE INDEX IF NOT EXISTS ie_gap ON ingest_errors(ts) WHERE line='';
+CREATE INDEX IF NOT EXISTS ie_bad ON ingest_errors(ts) WHERE line!='';
 CREATE TABLE IF NOT EXISTS ingest_status(
   path TEXT PRIMARY KEY, kind TEXT, state TEXT, last_ingest_at INTEGER, last_event_ts INTEGER,
   lag_bytes INTEGER, eps REAL, total INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, updated INTEGER);
@@ -56,7 +58,7 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 # 트리거라서 로그와 같은 트랜잭션에 들어가고, 이 표를 모르는 예전 판으로 되돌려도 계속 맞게 쌓인다.
 # 테스트 로그(test=1)는 세지 않는다. 기본 키에는 NULL을 둘 수 없어 값이 없는 자산·위치는 빈 blob(x'')으로 적는다(빈 문자열과 다르다).
 # 이름과 디코더는 그 시간의 가장 늦은 로그의 것이다(같은 ms에 여럿이면 어느 것인지 정하지 않는다).
-SOURCE_HOURS_DAYS = 2
+SOURCE_HOURS_DAYS = 8      # 끊긴 노드를 일주일까지 말한다(store.silent_nodes)
 SOURCE_HOURS = (
     """CREATE TABLE source_hours(
   hour INTEGER NOT NULL, agent_id TEXT NOT NULL, location TEXT NOT NULL,   -- hour = ts/3600000 (UTC)
@@ -162,6 +164,12 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def rollback(c):
+    """되돌린다. 디스크가 가득 차면 SQLite가 스스로 되돌리는데, 그 뒤의 ROLLBACK은 '열린 트랜잭션이 없다'는 다른 오류를 내서 진짜 까닭을 가린다."""
+    if c.in_transaction:
+        c.execute("ROLLBACK")
+
+
 def _connect(path, readonly=False, sync="NORMAL"):
     uri = f"file:{path}?mode=ro" if readonly else f"file:{path}"
     c = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None, check_same_thread=False)
@@ -210,7 +218,7 @@ def _init_source_hours(c):
             recount_source_hours(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
 
 

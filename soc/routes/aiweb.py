@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from .. import ai, auth, config
 from ..db import now_ms
+from ..masking import mask
 from ..webcore import Ctx, cfg, need, render
 from .siem import go
 
@@ -33,7 +34,7 @@ def api_analysis(aid: int, ctx: Ctx = Depends(need())):
     r = ctx.db.execute("SELECT id, status, error FROM ai_analyses WHERE id=?", (aid,)).fetchone()
     if not r:
         raise HTTPException(404, "분석이 없습니다")
-    return dict(r)
+    return {**dict(r), "error": mask(r["error"] or "")[0] or None}
 
 
 @router.post("/ai/analyses/{aid}/evaluate")

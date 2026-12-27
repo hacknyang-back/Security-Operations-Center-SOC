@@ -16,7 +16,7 @@ code{font-family:monospace;font-size:.88em}.note{border-left:3px solid #bf1273;p
 <h2>타임라인</h2><table><tr><th>시각</th><th>구분</th><th>주체</th><th>내용</th></tr>
 {% for t in timeline %}<tr><td>{{ t.ts|ts }}</td><td{% if t.type == 'analysis' %} class="op"{% endif %}>{{ '관측' if t.type == 'observed' else '의견' if t.type == 'analysis' else '대응' if t.type == 'response' else '기록' }}</td><td>{{ t.actor }}</td><td>{{ t.body }}{% if t.evidence_id %} <code>E{{ t.evidence_id }}</code>{% endif %}</td></tr>{% endfor %}</table>
 <h2>증거 ({{ ev|length }}건)</h2><table><tr><th>ID</th><th>시각</th><th>유형</th><th>요약</th><th>SHA-256</th><th>무결성</th></tr>
-{% for e in ev %}<tr><td>E{{ e.id }}</td><td>{{ e.event_ts|ts }}</td><td>{{ e.kind }}</td><td>{{ e.masked_summary }}</td><td><code>{{ e.sha256 }}</code></td><td>{{ '확인' if e.ok else '불일치' }}</td></tr>{% endfor %}</table>
+{% for e in ev %}<tr><td>E{{ e.id }}</td><td>{{ e.event_ts|ts }}</td><td>{{ e.kind }}</td><td>{{ e.masked_summary }}</td><td><code>{{ e.sha256 if hashes else '-' }}</code></td><td>{{ '확인' if e.ok else '불일치' }}</td></tr>{% endfor %}</table>
 {% if iocs %}<h2>IOC</h2><ul>{% for i in iocs %}<li>{{ i.type }}: <code>{{ i.value }}</code> {{ i.note or '' }}</li>{% endfor %}</ul>{% endif %}
 {% if analysis %}<h2>AI 분석 의견 (#{{ analysis.id }}, {{ analysis.model }}) — 사람의 검토 필요</h2>
 <p><b>{{ analysis.res.verdict }}</b> (신뢰도 {{ '%.2f'|format(analysis.res.confidence) }}) · 근거 {{ analysis.res.evidence_ids|join(', ') }}{% if analysis.bad %} · <b>근거 불일치: {{ analysis.bad|join(', ') }}</b>{% endif %}</p><p>{{ analysis.res.summary }}</p>

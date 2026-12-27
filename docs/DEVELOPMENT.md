@@ -7,7 +7,7 @@
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r requirements.txt   # 고정된 버전·해시
-.venv/bin/pip install pytest                                  # 테스트 도구는 제품 의존성이 아니다
+.venv/bin/pip install pytest hypothesis                       # 테스트 도구는 제품 의존성이 아니다
 ```
 
 화면 점검 도구(선택, 제품 의존성 아님):
@@ -21,6 +21,8 @@ cd scripts/capture && npm ci && npx playwright-core install chromium-headless-sh
 ```bash
 .venv/bin/python -m pytest tests -q
 ```
+
+작은 이야기 수천 개를 채점하는 `tests/scorecard.py`와 장애를 겹치는 `tests/soc_model.py`의 긴 판은 발행 전에 따로 돌린다. 명령은 [RULES](RULES.md) 3절에 있다. 속도와 메모리를 앞 판과 견줄 때는 `scripts/perf.py`(첫머리에 쓰는 법).
 
 Fixture 기반이다. 통과는 "실제 Wazuh에서 동작한다"는 증거가 아니다(그 증거는 4절의 도구가 만든다).
 
@@ -73,6 +75,7 @@ HNSOC_CONFIG=$PWD/var/dev.yaml .venv/bin/python -m soc.web     # https://127.0.0
    ```
    `bandit.json`은 저장소에 `metrics` 합계와 결과별 여섯 항목(파일·줄·검사 번호·이름·심각도·신뢰도)만 남긴다. 제외 경로에 `./`를 붙이면 제외되지 않는다.
 5. `gitleaks git .`(오탐은 `.gitleaksignore`), `image_checks.py`.
+   root가 없을 때는 `evidence/release-1.4.0/check/installbox.sh <앞 판 소스> <새 소스> <일할 폴더>`가 격리된 이름공간에서 진짜 `install.sh`와 `soc-ctl`로 새 설치, 올리기, 실패와 되돌리기, 복구를 돌린다. systemd와 계정 분리는 대역이라 2번을 대신하지는 않는다.
 6. `sudo soc-ctl verify`로 설치본이 설치 때의 sha256 목록과 같은지 확인.
 
 이 순서를 한 번에 돌리는 스크립트는 만들지 않았다. 4번에 로그인 잠금 대기(5분)가 있고 3·4번이 실제 사건과 차단을 만들기 때문에, 사람이 단계마다 결과를 보고 넘어간다.
@@ -92,7 +95,7 @@ python3 -m venv /tmp/pt && /tmp/pt/bin/pip install pip-tools
 ## 7. 릴리스 묶음 만들기
 
 ```bash
-v=1.3.1          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
+v=1.4.0          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
 git tag -a "v$v" -m "HackNyang SOC Sentinel v$v"
 git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hacknyang-soc-sentinel-$v.tar.gz" "v$v"
 (cd dist && sha256sum "hacknyang-soc-sentinel-$v.tar.gz" > SHA256SUMS)
@@ -128,4 +131,4 @@ git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hackn
 
 - 지원 환경은 Ubuntu 22.04(Python 3.10) 한 가지다. 다른 Python 버전에서는 고정 파일의 해시 목록에 맞는 휠이 없을 수 있다.
 - 검증 도구는 설치된 콘솔의 검증 계정(`soc-verify`)과 실습망의 에이전트를 전제로 한다. 다른 환경에서는 `HNSOC_BASE`, `HNSOC_USER`를 바꾼다.
-- 커밋마다 도는 CI는 없다. 점검은 SOC VM에서 손으로 돌린다. SOC VM이 없을 때는 GitHub Actions의 우분투를 빌릴 수 있다: `check/`로 시작하는 임시 브랜치에 `evidence/release-1.3.0/check/release-check.yml`을 `.github/workflows/`로 복사해 올리면 실제 Wazuh 설치, 앞 판에서 올리기, 두 브라우저의 화면, 로그 100만 건까지 약 35분에 돈다. 끝나면 브랜치를 지운다. **저장소가 공개라서 그 로그도 공개된다.** 고치지 않은 약점의 재현을 거기서 돌리지 않는다.
+- 커밋마다 도는 CI는 없다. 점검은 SOC VM에서 손으로 돌린다. SOC VM이 없을 때는 GitHub Actions의 우분투를 빌릴 수 있다: `check/`로 시작하는 임시 브랜치에 `evidence/release-1.4.0/check/release-check.yml`을 `.github/workflows/`로 복사해 올리면 실제 Wazuh 설치, 앞 판에서 올리기, 두 브라우저의 화면, 로그 100만 건까지 약 35분에 돈다. 끝나면 브랜치를 지운다. **저장소가 공개라서 그 로그도 공개된다.** 고치지 않은 약점의 재현을 거기서 돌리지 않는다.

@@ -1,10 +1,13 @@
 """hnsoc-web: 웹 콘솔 + API + 백그라운드(상관분석·SOAR·Wazuh API 폴링). 단일 워커."""
+import asyncio
 import importlib
 import logging
+import math
 import os
 import pkgutil
 import secrets
 import threading
+import time
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
@@ -32,6 +35,21 @@ async def body_limit(request: Request, call_next):
         if not (n.isascii() and n.isdigit()) or int(n) > MAX_BODY:
             return PlainTextResponse("Payload Too Large", 413)
     return await call_next(request)
+
+
+EVEN_STEP = .25
+
+
+@app.middleware("http")
+async def even_time(request: Request, call_next):
+    """가린 사본만 보는 역할의 전문 검색은 답하는 시간을 0.25초 칸으로 맞춘다. 검색 색인은 원문으로 만들어서, 가려진 단어를 맞혔을 때와 틀렸을 때의
+    시간이 아주 조금 다르다. 되풀이해 재면 드러나므로 드문 단어의 검색이 모두 같은 칸에 들게 한다. 기다리는 동안 작업 스레드를 쓰지 않는다."""
+    t0 = time.monotonic()
+    resp = await call_next(request)
+    if getattr(request.state, "even_time", False):
+        spent = time.monotonic() - t0
+        await asyncio.sleep(math.ceil(spent / EVEN_STEP) * EVEN_STEP - spent)
+    return resp
 
 
 @app.middleware("http")
@@ -87,6 +105,11 @@ async def login_post(request: Request):
     origin = request.headers.get("origin")
     if origin and origin.split("//", 1)[-1] != request.headers.get("host"):
         raise HTTPException(403, "cross-origin login rejected")
+    # 아직 누군지 모르는 상대다. 글자표를 고를 수 있는 multipart와 큰 본문은 해석하지 않는다: 1 MB 하나가 콘솔 전체를 1분 가까이 세웠다
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "form only")
+    if len(await request.body()) > 8192:
+        raise HTTPException(413, "too large")
     form = await request.form()
     ip = request.client.host if request.client else "?"
     token, err = auth.login(get_db(), str(form.get("username", ""))[:64], str(form.get("password", ""))[:auth.MAX_PASSWORD + 1], ip)

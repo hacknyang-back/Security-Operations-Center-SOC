@@ -304,3 +304,214 @@ def test_number_too_big_for_the_database_does_not_stop_ingestion(env):
         f.write(alert(1, location=10 ** 30) + alert(2))
     drain(Tail(c, path, "alert", ICFG), 3)
     assert count(c) == 2
+
+
+# ---- v1.4.0: 조용히 잃던 것 -----------------------------------------------------
+def losses(c):
+    return [r[0] for r in c.execute("SELECT error FROM ingest_errors WHERE line='' ORDER BY id")]
+
+
+@pytest.mark.parametrize("after", [1, 3, 30])
+def test_file_cut_and_refilled_past_the_old_place_is_noticed(env, after):
+    """파일이 잘린 뒤 다음에 볼 때까지 전보다 길게 자랐다. v1.3.1까지는 크기만 봐서, 앞부분을 건너뛰고도 아무 말이 없었다."""
+    c, path, _ = env
+    write(path, 1, 2)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 3)
+    with open(path, "r+b") as f:                       # copytruncate: 같은 inode를 0으로 자르고 이어 쓴다
+        f.truncate(0)
+    write(path, *range(100, 100 + after))
+    drain(t)
+    assert uids(c) == [f"a:1765346828.{i}" for i in [1, 2, *range(100, 100 + after)]]
+    assert len(losses(c)) == 1 and "truncated" in losses(c)[0]       # 잘리기 전에 다 읽었는지는 알 수 없다. 빠졌을 수 있다고 적는다
+    write(path, 200)
+    drain(t, 3)
+    assert count(c) == 3 + after and len(losses(c)) == 1
+
+
+def test_two_alerts_with_the_same_wazuh_id_are_both_kept(env):
+    """Wazuh의 경보 번호는 alerts.log의 위치라서 그 파일을 끄거나 돌리면 겹칠 수 있다. 내용이 다르면 다른 경보다."""
+    c, path, _ = env
+    with open(path, "a") as f:
+        f.write(alert(1) + alert(1, full_log="other") + alert(1) + alert(1, full_log="third"))
+    drain(Tail(c, path, "alert", ICFG), 3)
+    assert sorted(r[0] for r in c.execute("SELECT message FROM events"))[1:] == ["other", "third"] and count(c) == 3
+    c.execute("DELETE FROM checkpoints")               # 처음부터 다시 읽어도 늘지 않는다
+    drain(Tail(c, path, "alert", ICFG), 3)
+    assert count(c) == 3
+
+
+def test_a_line_that_never_ends_is_skipped_and_reported(env, monkeypatch):
+    """전원이 나간 디스크는 파일에 0으로 찬 구간을 남긴다. 줄 끝을 찾아 메모리를 끝없이 늘리지 않는다."""
+    c, path, _ = env
+    monkeypatch.setattr(ingest, "MAX_LINE", 1 << 20)
+    write(path, 1)
+    with open(path, "ab") as f:
+        f.write(b"\0" * (5 << 20) + b"\n")
+    write(path, 2)
+    t = Tail(c, path, "alert", {**ICFG, "max_read_bytes": 4096})
+    drain(t)
+    assert uids(c) == ["a:1765346828.1", "a:1765346828.2"]
+    assert any("longer than" in e for e in losses(c)) and count(c) == 2
+
+
+def test_disk_full_keeps_the_place_and_says_the_real_reason(env):
+    """작은 DB로 흉내 낸 가득 찬 디스크. 자리가 생기면 빠짐없이, 겹치지 않게 이어진다."""
+    c, path, _ = env
+    write(path, 1)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 3)
+    c.execute(f"PRAGMA max_page_count={c.execute('PRAGMA page_count').fetchone()[0]}")
+    write(path, *range(2, 400))
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        for _ in range(200):
+            t.poll()
+    c.execute("PRAGMA max_page_count=1000000")
+    drain(t)
+    assert uids(c) == sorted(uids(c), key=lambda u: int(u.split(".")[1])) and count(c) == 399 == t.total
+
+
+def test_first_lines_written_and_rotated_before_the_first_read(env):
+    """경보가 하나도 없던 새 설치본: 반입기가 빈 파일만 본 채 멈췄고, 그사이 첫 경보들이 쓰이고 날이 두 번 바뀌었다."""
+    c, path, _ = env
+    open(path, "w").close()
+    drain(Tail(c, path, "alert", ICFG), 2)
+    write(path, 1, 2)
+    rotate(path, "02", gz=True)
+    write(path, 3)
+    rotate(path, "03")
+    write(path, 4)
+    drain(Tail(c, path, "alert", ICFG))
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3, 4)] and not losses(c)
+
+
+def test_cut_file_is_not_read_through_an_old_buffer(env):
+    """잘리기 전에 읽어 둔 버퍼로 견주면 잘린 것을 모르고, 옛 내용을 새 줄에 이어 붙였다(모델 시험이 찾음)."""
+    c, path, _ = env
+    t = Tail(c, path, "event", ICFG)
+    for n in range(1, 5):
+        if os.path.exists(path):
+            os.truncate(path, 0)
+        with open(path, "a") as f:
+            f.write("".join(json.dumps({"timestamp": "2026-12-10T15:07:08.123+0900", "k": n * 100 + i, "full_log": "y" * 50, "agent": {"id": "000"}}) + "\n" for i in range(n * 3)))
+        drain(t, 8)
+    drain(Tail(c, path, "event", ICFG), 5)
+    got = [json.loads(r[0])["k"] for r in c.execute("SELECT raw FROM events ORDER BY id")]
+    assert got == [n * 100 + i for n in range(1, 5) for i in range(n * 3)]
+
+
+def test_file_cut_and_rotated_while_the_ingestor_was_down(env):
+    """멈춘 사이에 파일이 잘리고 날이 바뀌었다. 잘린 파일의 남은 자리는 없으므로 처음부터 읽고, 빠졌을 수 있다고 적는다(모델 시험이 찾음)."""
+    c, path, _ = env
+    write(path, 1, 2)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    os.truncate(path, 0)
+    rotate(path, "02")
+    write(path, 3)
+    drain(Tail(c, path, "alert", ICFG))
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)] and len(losses(c)) == 1
+
+
+def test_file_read_again_in_the_same_second_keeps_each_broken_line_once(env):
+    """체크포인트가 가리키던 파일이 사라져, 같은 1초에 끝난 파일을 모두 다시 읽는다. 로그는 번호로 걸러지지만 깨진 줄에는 번호가 없다.
+    이미 적은 깨진 줄은 또 적지 않고, 아직 읽지 않은 파일의 깨진 줄은 빠뜨리지 않는다."""
+    c, path, _ = env
+    write(path, 1)
+    with open(path, "a") as f:
+        f.write("{broken one\n")
+    drain(Tail(c, path, "alert", ICFG), 3)
+    read = rotate(path, "01", gz=True)
+    write(path, 2)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 5)
+    os.remove(path)                      # 체크포인트가 가리키는 파일은 이제 어디에도 없다
+    write(path, 3)
+    with open(path, "a") as f:
+        f.write("{broken two\n")
+    unread = rotate(path, "02")
+    write(path, 4)
+    second = c.execute("SELECT updated FROM checkpoints").fetchone()[0] // 1000
+    for p in (read, unread):
+        os.utime(p, (second, second))
+    drain(Tail(c, path, "alert", ICFG), 8)
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 5)]
+    assert [r[0] for r in c.execute("SELECT line FROM ingest_errors WHERE line!='' ORDER BY id")] == ["{broken one", "{broken two"]
+
+
+@pytest.mark.parametrize("gz", [False, True])
+@pytest.mark.parametrize("running", [False, True])
+def test_two_days_that_start_with_the_same_long_line_are_two_files(env, gz, running):
+    """바깥 프로그램이 로그를 잘라 앞이 NUL로 채워지면 이틀 치 파일의 첫머리가 똑같다. 첫 줄만 보고 같은 파일로 알면 새 파일의 앞부분을 말없이 건너뛴다."""
+    c, path, _ = env
+    def day(*ids):
+        with open(path, "a") as f:
+            f.write("\0" * 200_000 + "\n")
+        write(path, *ids)
+    day(1, 2)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 4)
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2)]
+    write(path, 3)
+    rotate(path, "01", gz=gz)
+    day(4, 5, 6, 7)
+    drain(t if running and not gz else Tail(c, path, "alert", ICFG), 12)
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 8)]
+
+
+def test_checkpoint_written_by_an_older_version_is_still_understood(env):
+    """예전 판은 읽은 자리의 내용을 적지 않는다. 올린 뒤에도, 되돌렸다가 다시 올린 뒤에도 하던 자리에서 이어 읽는다."""
+    c, path, _ = env
+    write(path, 1, 2)
+    drain(Tail(c, path, "alert", ICFG), 3)
+    for old in ("DELETE FROM meta WHERE key LIKE 'tail:%'", "UPDATE meta SET value='7|x|3:0123456789abcdef' WHERE key LIKE 'tail:%'"):
+        c.execute(old)
+        write(path, 3)
+        rotate(path, "01" if old.startswith("DELETE") else "02", gz=True)
+        write(path, 4)
+        drain(Tail(c, path, "alert", ICFG), 6)
+        assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 5)]
+        assert c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("gz", [False, True])
+@pytest.mark.parametrize("stalled", [False, True])
+def test_nothing_but_the_same_long_line_was_read_before_the_next_days(env, gz, stalled):
+    """읽은 것이 똑같은 덩어리뿐이면 어느 날의 파일을 읽던 것인지 알 수 없다. 짐작해서 건너뛰지 않고 다 읽는다."""
+    c, path, _ = env
+    def nul():
+        with open(path, "a") as f:
+            f.write("\0" * 200_000 + "\n")
+    nul()
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 4)
+    if stalled:                      # 첫날은 그것뿐이었고, 이튿날을 통째로 보지 못했다
+        rotate(path, "01", gz=gz)
+        nul()
+    write(path, 1, 2)
+    rotate(path, "02", gz=gz)
+    nul()
+    write(path, 3)
+    drain(t if stalled and not gz else Tail(c, path, "alert", ICFG), 12)
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)]
+    assert c.execute("SELECT count(*) FROM ingest_errors WHERE line=''").fetchone()[0] == 0      # 빠진 것이 없으니 빠졌다고 하지 않는다
+    drain(Tail(c, path, "alert", ICFG), 5)
+    assert c.execute("SELECT count(*) FROM events").fetchone()[0] == 3
+
+
+def test_a_plain_day_between_two_that_start_alike_is_read(env):
+    """똑같은 덩어리로 시작하는 두 날 사이의 평범한 하루도 빠뜨리지 않는다."""
+    c, path, _ = env
+    def nul():
+        with open(path, "a") as f:
+            f.write("\0" * 200_000 + "\n")
+    nul()
+    drain(Tail(c, path, "alert", ICFG), 4)
+    rotate(path, "01")
+    write(path, 1, 2)
+    rotate(path, "02")
+    nul()
+    write(path, 3)
+    rotate(path, "03")
+    nul()
+    drain(Tail(c, path, "alert", ICFG), 12)
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)]

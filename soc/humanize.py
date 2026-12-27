@@ -6,6 +6,8 @@
 import re
 from urllib.parse import urlencode
 
+from .masking import mask
+
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}")
 
 # rule.id → 문장 틀. Linux 규칙은 실데이터에서, Windows 규칙(601xx·602xx)은 설치된 ruleset의 ID만 확인했다.
@@ -101,6 +103,10 @@ def incident_say(inc, host=None):
     if rule == "auth_bruteforce":
         return f"{who}에서 {at}로그인 실패가 반복됐습니다" if kind == "ip" else f"{on} 안에서 로그인 실패가 반복됐습니다" if kind == "local" else \
             f"{on}에서 계정({who.split('/', 1)[-1]}) 로그인 실패가 반복됐습니다"
+    if rule == "auth_slow":
+        return f"{who if kind == 'ip' else on}에서 {at if kind == 'ip' else ''}로그인 실패가 하루 동안 천천히 이어졌습니다"
+    if rule == "auth_many_sources":
+        return f"{on}의 계정({who.split('/', 1)[-1]})에 여러 주소에서 로그인 실패가 이어졌습니다"
     if rule == "auth_fail_then_success":
         return (f"{who}에서 {at}" if kind == "ip" else f"{on}에서 ") + "로그인 실패를 반복한 뒤 로그인에 성공했습니다 (계정 탈취 의심)"
     if rule == "high_severity":
@@ -128,23 +134,24 @@ def risk_cards(items):
     return cards + [{"label": i[0], "pts": i[1], "why": [i[2]]} for i in items if i[0] not in known]
 
 
-def recommend(inc, host, agent_id, playbooks):
+def recommend(inc, host, agent_id, playbooks, hide=False):
     """사건 유형별 권장 대응(번호 순서). 플레이북은 실제로 등록된 것만 연결하고, 실행은 대응 탭에서 사람이 요청한다."""
     iid, rule = inc["id"], _g(inc, "corr_rule")
     kind, _, who = _g(inc, "corr_key").partition(":")
     ip = who if kind == "ip" else ""
     where = host or "대상 자산"
+    shown = lambda d: {k: mask(str(v))[0] if hide else v for k, v in d.items()}      # 주소로 바꾼 뒤에는 가릴 수 없다('@'가 %40이 된다)
 
     def pb(pid, **target):
         if pid not in playbooks:
             return None
-        return {"id": pid, "name": playbooks[pid], "href": f"/incidents/{iid}?" + urlencode({"tab": "response", "playbook": pid, **target})}
+        return {"id": pid, "name": playbooks[pid], "href": f"/incidents/{iid}?" + urlencode(shown({"tab": "response", "playbook": pid, **target}))}
 
     def look(label, **q):
-        return {"label": label, "href": "/explorer?" + urlencode(q)}
+        return {"label": label, "href": "/explorer?" + urlencode(shown(q))}
 
     steps = []
-    if rule in ("auth_bruteforce", "auth_fail_then_success"):
+    if rule in ("auth_bruteforce", "auth_fail_then_success", "auth_slow", "auth_many_sources"):
         if rule == "auth_fail_then_success":
             steps.append({"text": "로그인에 성공한 계정의 비밀번호를 바꾸고 열린 세션을 끊습니다.", "manual": True})
         if ip and agent_id == "000":

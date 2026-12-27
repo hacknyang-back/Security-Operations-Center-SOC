@@ -22,7 +22,7 @@
 ## 증거 ({{ ev|length }}건)
 | ID | 시각 | 유형 | 요약 | SHA-256 | 무결성 |
 |---|---|---|---|---|---|
-{% for e in ev %}| E{{ e.id }} | {{ e.event_ts|ts }} | {{ e.kind }} | {{ e.masked_summary|md }} | `{{ e.sha256[:16] }}…` | {{ '확인' if e.ok else '불일치' }} |
+{% for e in ev %}| E{{ e.id }} | {{ e.event_ts|ts }} | {{ e.kind }} | {{ e.masked_summary|md }} | {{ '`' ~ e.sha256[:16] ~ '…`' if hashes else '-' }} | {{ '확인' if e.ok else '불일치' }} |
 {% endfor %}
 {% if iocs %}## IOC
 {% for i in iocs %}- {{ i.type }}: {{ i.value|md }} {{ (i.note or '')|md }}

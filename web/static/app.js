@@ -156,7 +156,7 @@
       el('p', { class: 'meta' }, evidence ? `${T('증거')} E${d.evidence_id} · ` : '', kindName(d.kind),
         d.rule_id ? [' · ', el('span', { class: 'mono' }, `rule ${d.rule_id}`), ` · level ${d.rule_level}`] : null,
         d.say && d.rule_desc ? ' · ' + d.rule_desc : null),
-      evidence ? el('p', {}, el('span', { class: 'lab ' + (d.integrity_ok ? 'ok' : 'failed') }, d.integrity_ok ? T('해시 일치') : T('해시 불일치')), ' SHA-256 ', el('code', {}, d.sha256)) : '',
+      evidence ? el('p', {}, el('span', { class: 'lab ' + (d.integrity_ok ? 'ok' : 'failed') }, d.integrity_ok ? T('해시 일치') : T('해시 불일치')), d.sha256 ? [' SHA-256 ', el('code', {}, d.sha256)] : null) : '',
       el('p', { class: 'hint' }, original ? T('보호된 원본을 보고 있습니다(조회가 감사 로그에 기록됨).') : `${T('마스킹 사본')} (${T('가려진 항목')} ${d.masked}). `,
         original ? null : el('button', { 'data-original': evidence ? 'e' + evidence : uid }, T('마스킹 없이 보기'))),
       el('dl', { class: 'kv' },

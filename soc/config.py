@@ -1,11 +1,12 @@
 """설정 로드. 파일(soc.yaml)은 배포 경로·엔진 연결, 비밀값은 환경변수(secrets.env → systemd EnvironmentFile)."""
+import copy
 import os
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 
 DEFAULTS = {
     "data_dir": str(ROOT / "var"),
@@ -37,7 +38,7 @@ def _merge(base, over):
 
 def load(path=None):
     path = path or os.environ.get("HNSOC_CONFIG", "/etc/hacknyang-soc/soc.yaml")
-    cfg = DEFAULTS
+    cfg = copy.deepcopy(DEFAULTS)
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             cfg = _merge(DEFAULTS, yaml.safe_load(f) or {})

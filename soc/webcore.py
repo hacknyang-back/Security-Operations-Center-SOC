@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException, Request
 from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
+from jinja2.filters import do_urlencode
 from markupsafe import Markup
 
 from . import auth, config, db, humanize, i18n, masking, store
@@ -89,6 +90,8 @@ class Ctx:
 
     def f(self, key, default=""):
         v = self.form.get(key, default)
+        if isinstance(v, (list, dict)):      # JSON으로 보낸 이상한 모양
+            raise HTTPException(400, f"{key}: 글자 하나가 필요합니다")
         return v.strip() if isinstance(v, str) else v
 
     def back(self, default="/"):
@@ -128,6 +131,8 @@ def need(perm="read"):
                     raise HTTPException(400, "JSON 객체가 필요합니다")
                 token = request.headers.get("x-csrf-token", "")
             else:
+                if re.search(r"(?i)charset\s*=(?!\s*\"?utf-?8\"?\s*(?:;|$))", ctype):      # 글자표를 상대가 고르게 두면 punycode처럼 길이의 제곱으로 느린 것을 고른다
+                    raise HTTPException(400, "utf-8만 받습니다")
                 form = dict(await request.form())
                 token = form.pop("_csrf", "") or request.headers.get("x-csrf-token", "")
             if not secrets.compare_digest(str(token).encode("utf-8", "replace"), user["csrf"].encode()):
@@ -185,8 +190,29 @@ def sev_of_level(level):
     return "critical" if level >= 15 else "high" if level >= 12 else "medium" if level >= 7 else "low"
 
 
-def qs(base=None, **over):
-    d = {k: v for k, v in (base or {}).items() if v not in (None, "") and k != "masked_only"}
+def _hides(jctx):
+    """이 화면을 보는 사람이 가린 사본만 보는가. 누가 보는지 모르면(보고서 파일) 가린다."""
+    can = jctx.get("can")
+    return not (can and can("triage"))
+
+
+@pass_context
+def _show(jctx, v):
+    """템플릿이 내보내는 모든 값이 지나는 곳(finalize). 칸마다 |masked를 붙이는 방식은 붙이지 않은 칸 하나로 샜다(위험 점수의 까닭, 메모, IOC, 억제 사유)."""
+    return masking.mask(v)[0] if isinstance(v, str) and not isinstance(v, Markup) and _hides(jctx) else v
+
+
+@pass_context
+def _urlencode(jctx, v):
+    """주소에 넣는 값. 주소로 바꾼 뒤에는 '@'나 '='가 없어 가릴 수 없으므로 먼저 가린다."""
+    return do_urlencode(masking.mask(v)[0] if isinstance(v, str) and _hides(jctx) else v)
+
+
+@pass_context
+def qs(jctx, base=None, **over):
+    hide = _hides(jctx)
+    base, over = ({k: masking.mask(v)[0] if hide and isinstance(v, str) else v for k, v in (d or {}).items()} for d in (base, over))
+    d = {k: v for k, v in base.items() if v not in (None, "") and k != "masked_only"}
     for k, v in over.items():
         if v in (None, ""):
             d.pop(k, None)
@@ -215,7 +241,8 @@ def md_text(v):
     return re.sub(r"(?i)\bwww\.", "www\\.", s.replace("://", "\\://"))      # 맨 주소도 렌더러가 링크로 만든다
 
 
-templates.env.filters.update(md=md_text, masked=lambda s: masking.mask(s or '')[0], ts=fmt_ts, iso=fmt_iso, ago=_ago, dur=_dur, sev=sev_of_level,
+templates.env.finalize = _show
+templates.env.filters.update(md=md_text, urlencode=_urlencode, masked=lambda s: masking.mask(s or '')[0], ts=fmt_ts, iso=fmt_iso, ago=_ago, dur=_dur, sev=sev_of_level,
                              fromjson=lambda s: json.loads(s) if s else None,
                              pretty=lambda o: json.dumps(o, ensure_ascii=False, indent=2),
                              size=lambda n: "-" if n is None else next(
@@ -233,7 +260,12 @@ def asset_version(root):
     return h.hexdigest()[:10]
 
 
-templates.env.globals.update(qs=qs, ranges=list(store.RANGES), asset=asset_version(STATIC))
+@pass_context
+def event_ref(jctx, r):
+    return store.public_uid(r, not _hides(jctx))
+
+
+templates.env.globals.update(qs=qs, event_ref=event_ref, ranges=list(store.RANGES), asset=asset_version(STATIC))
 
 # 상태·심각도 값의 화면 이름. 저장·필터·CSS 클래스는 원래 값을 그대로 쓴다.
 NAMES = {"critical": "치명", "high": "높음", "medium": "중간", "low": "낮음", "new": "신규", "ack": "확인", "investigating": "조사 중",
@@ -277,15 +309,36 @@ def _nice(n):
 templates.env.filters.update(nice=_nice, comma=lambda n: f"{n:,}" if isinstance(n, (int, float)) else n)
 
 
+LAG_LIMIT, QUIET_MS, CORR_LATE_MS = 1_000_000, 3600_000, 60_000      # 반입 밀림(바이트), 새 로그 없음(소스별 기준과 같은 1시간), 경보를 보지 못한 시간
+
+
 def topbar_health(c):
+    """모든 화면이 쓰는 상태. trouble은 지금 '아무것도 없음'을 '공격 없음'으로 읽으면 안 되는 까닭들이다: 비어 있는 화면마다 함께 보인다."""
     rows = store.ingest_status(c)
-    now = db.now_ms()
+    now, trouble = db.now_ms(), []
     ingest = "down"
     if rows:
         stale = max(now - (r["updated"] or 0) for r in rows) > 15_000
-        ingest = "down" if stale else "warn" if any((r["lag_bytes"] or 0) > 1_000_000 or r["state"] != "ok" for r in rows) else "ok"
+        lag = sum(r["lag_bytes"] or 0 for r in rows)
+        ingest = "down" if stale else "warn" if lag > LAG_LIMIT or any(r["state"] != "ok" for r in rows) else "ok"
+        if lag > LAG_LIMIT and not stale:
+            trouble.append("lag")
+        if now - max(r["last_ingest_at"] or 0 for r in rows) > QUIET_MS:
+            trouble.append("quiet")
+            ingest = "warn" if ingest == "ok" else ingest
+    gaps = unread = 0
+    if rows:
+        gaps, unread = store.ingest_gaps(c, now - 86400_000)
+        if gaps:
+            trouble.append("gaps")
+            ingest = "warn" if ingest == "ok" else ingest
+    cursor = auth.setting(c, "corr_cursor")
+    waiting = store.waiting_for_correlation(c, cursor) if cursor is not None and rows else None
+    detect = "down" if waiting and now - waiting > CORR_LATE_MS else "ok"
     w = state["wazuh"]
-    return {"ingest": ingest, "manager": (w.status if w else "down"),
+    manager = w.status if w else "down"
+    trouble += [k for k, v in (("ingest", ingest), ("manager", manager), ("detect", detect)) if v != "ok"]
+    return {"ingest": ingest, "manager": manager, "detect": detect, "trouble": trouble, "gaps": gaps, "unread": unread,
             "ai": auth.setting(c, "ai", cfg["ai"]).get("provider", "none")}
 
 

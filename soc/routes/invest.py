@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse, Response
 
 from .. import ai, config, humanize, incidents, soar, store
-from ..db import now_ms
+from ..db import now_ms, rollback
 from ..masking import mask, mask_obj
 from ..webcore import Ctx, cfg, fmt_ts, need, render, state, templates
 from .siem import FILTER_KEYS, filters, go
@@ -34,10 +34,11 @@ def alerts(ctx: Ctx = Depends(need())):
     seen = store.max_id(ctx.db)   # 목록보다 먼저 읽는다: 그 사이 들어온 경보는 화면에 보여도 일괄 처리에서 빠질 뿐이다
     try:
         window = store.time_window(f)
-        if grouped:
-            groups = store.alert_groups(ctx.db, f)
-        else:
-            rows, nxt = store.alerts(ctx.db, f, 100, q.get("cursor"))
+        with store.matched(ctx.db, f) as g:
+            if grouped:
+                groups = store.alert_groups(ctx.db, g)
+            else:
+                rows, nxt = store.alerts(ctx.db, g, 100, q.get("cursor"))
     except store.QueryError as e:
         err = str(e)
     open_inc = ctx.db.execute("SELECT id, title FROM incidents WHERE status!='closed' ORDER BY id DESC LIMIT 50").fetchall()
@@ -53,7 +54,7 @@ def _many(c, sql, rows):
         c.executemany(sql, rows)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        rollback(c)
         raise
 
 
@@ -181,7 +182,7 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
     books = {p["id"]: p.get("name") or p["id"] for p in soar.load_playbooks(cfg).values() if not p["_errors"]}
     risk = json.loads(inc["risk_detail"] or "[]")
     data = dict(inc=inc, tab=tab, ev=ev, risk=risk, cards=humanize.risk_cards(risk), host=host,
-                steps=humanize.recommend(inc, host, aid, books), pre=ctx.request.query_params,
+                steps=humanize.recommend(inc, host, aid, books, hide=not ctx.can("triage")), pre=ctx.request.query_params,
                 say=mask(ctx._(humanize.incident_say(inc, host)))[0],
                 ents=masked_entities(c, iid), users=[r["username"] for r in c.execute(
                     "SELECT username FROM users WHERE disabled=0 AND role!='viewer' ORDER BY username")],
@@ -235,7 +236,7 @@ def incident_update(iid: int, ctx: Ctx = Depends(need("triage"))):
         elif op == "title":
             if not ctx.f("title"):
                 raise ValueError("제목이 필요합니다")
-            c.execute("UPDATE incidents SET title=?, updated=? WHERE id=?", (ctx.f("title")[:200], now_ms(), iid))
+            c.execute("UPDATE incidents SET title=?, updated=? WHERE id=?", (mask(ctx.f("title"))[0][:200], now_ms(), iid))
             ctx.audit("incident.title", iid)
         elif op == "ioc":
             if ctx.f("type") not in ("ip", "domain", "hash", "user", "file", "url") or not ctx.f("value"):
@@ -270,12 +271,13 @@ def api_evidence(eid: int, ctx: Ctx = Depends(need())):
         raw, masked = mask_obj(raw)
     rule = raw.get("rule") or {}
     f = fields(raw)
-    d = {"uid": e["event_uid"], "kind": e["kind"], "ts": e["event_ts"], "ingested_at": e["added_at"], "evidence_id": e["id"],
-            "sha256": e["sha256"], "integrity_ok": incidents.evidence_ok(e), "masked": masked, "raw": raw,
-            "rule_id": rule.get("id"), "rule_level": rule.get("level"), "rule_desc": rule.get("description"),
+    full = ctx.can("triage")      # uid와 SHA-256은 원문의 해시다: 가린 사본만 보는 사람에게 주면 가려진 값을 짐작해 맞춰 볼 수 있다
+    d = {"uid": e["event_uid"] if full else f"E{e['id']}", "kind": e["kind"], "ts": e["event_ts"], "ingested_at": e["added_at"], "evidence_id": e["id"],
+            "sha256": e["sha256"] if full else None, "integrity_ok": incidents.evidence_ok(e), "masked": masked, "raw": raw,
+            "rule_id": rule.get("id"), "rule_level": rule.get("level"), "rule_desc": str(rule.get("description") or ""),
             **{k: f[k] for k in ("agent_id", "agent_name", "src_ip", "dst_ip", "user", "decoder", "program", "location",
                                  "message", "orig_ts")},
-            "mitre": rule.get("mitre"), "note": e["note"], "added_by": e["added_by"]}
+            "mitre": rule.get("mitre"), "note": e["note"] if full else mask(e["note"] or "")[0], "added_by": e["added_by"]}
     d["say"] = "" if ctx.lang == "en" else humanize.say(
         {**d, "rule_groups": "," + ",".join(g for g in rule.get("groups") or [] if isinstance(g, str)) + ","})
     return d
@@ -307,7 +309,7 @@ def incident_report(iid: int, fmt: str, ctx: Ctx = Depends(need())):
         raise HTTPException(404, "html 또는 md")
     d = report_data(ctx.db, iid)
     ctx.audit("report.export", iid, {"format": fmt})
-    body = templates.get_template(f"report.{fmt}.j2").render(**d, _=ctx._, tzname=cfg["timezone"], brand_mark=BRAND_MARK)
+    body = templates.get_template(f"report.{fmt}.j2").render(**d, hashes=ctx.can("triage"), _=ctx._, tzname=cfg["timezone"], brand_mark=BRAND_MARK)
     if fmt == "md":
         # 자동 이스케이프는 유지하되(렌더러가 HTML을 실행하지 못하게 < > &는 그대로 엔티티), 본문에서 무해한 따옴표만 되돌린다
         body = body.replace("&#39;", "'").replace("&#34;", '"')

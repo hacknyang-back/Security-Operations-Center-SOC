@@ -1,0 +1,40 @@
+{
+ "broke": "이틀 치 파일이 똑같은 긴 덩어리로 시작하면 읽은 파일을 가려내지 못해 깨진 줄을 두 번 적었다",
+ "story": [
+  [
+   "rotate",
+   true
+  ],
+  [
+   "log",
+   "002",
+   "endless"
+  ],
+  [
+   "rotate",
+   false
+  ],
+  [
+   "log",
+   "001",
+   "junk"
+  ],
+  [
+   "rotate",
+   false
+  ],
+  [
+   "log",
+   "002",
+   "endless"
+  ],
+  [
+   "wait",
+   0.5
+  ],
+  [
+   "rotate",
+   true
+  ]
+ ]
+}

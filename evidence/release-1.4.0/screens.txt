@@ -1,0 +1,18 @@
+# 화면 전수 점검 check.js crawl, ux.js keys/design (실험망의 v1.4.0)
+pages 41 × profiles 8, links 381, forms 34
+지적(묶음 기준): {"미번역":2,"화면":4} 합계 6
+
+keys:
+확인 19건: 통과 19, 실패 0
+design:
+확인 60건: 통과 50, 실패 10
+✗ classic-390-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.168
+✗ classic-1366-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.16
+✗ classic-1366-light-ko: 33개 화면에 넘침·오류·미번역 없음 — /runs 끊긴 낱말: admin 2줄 <td.>
+✗ ember-390-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.168.1
+✗ ember-1366-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.168.
+✗ arena-390-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.168.1
+✗ arena-1366-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.168.
+✗ dense-390-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.168.1
+✗ dense-1366-light-ko: 33개 화면에 넘침·오류·미번역 없음 — /runs 끊긴 낱말: admin 2줄 <td.>
+✗ dense-1366-dark-en: 33개 화면에 넘침·오류·미번역 없음 — /agents 의심 문자열 "None": 002	node-01	192.168.

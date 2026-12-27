@@ -50,7 +50,9 @@ def brute(log, node, start, ip=S, user="root", n=5):
 
 def incident(c, rule="auth_bruteforce"):
     correlate.run_once(c)
-    return c.execute("SELECT id FROM incidents WHERE corr_rule=? ORDER BY id DESC", (rule,)).fetchone()[0]
+    # 두드리던 출발지가 로그인까지 하면 그 사건의 이름이 '실패 뒤 성공'으로 바뀐다. 같은 사건이므로 함께 찾는다
+    names = (rule, "auth_fail_then_success" if rule == "auth_bruteforce" else rule)
+    return c.execute("SELECT id FROM incidents WHERE corr_rule IN (?,?) ORDER BY id DESC", names).fetchone()[0]
 
 
 # ---- 이름만 같은 로그는 붙지 않는다 ------------------------------------------

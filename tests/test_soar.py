@@ -219,3 +219,165 @@ def test_wazuh_partial_response_is_error_with_data():
         with pytest.raises(WazuhError) as e:
             w.get("/rules")
         assert e.value.partial == want
+
+
+# ---- v1.4.0: 같은 조치는 한 번, 풀기로 한 차단은 풀렸는지 끝까지 본다 ---------------------
+T = {"agent_id": "001", "src_ip": IP}
+
+
+def approved(c, cfg, iid, target=T):
+    rid = soar.request_run(c, cfg, "pb-block-ip", iid, target, "analyst1")
+    soar.execute(c, cfg, rid, sleep=nosleep)
+    soar.approve(c, rid, "admin", run_row(c, rid)["params_hash"])
+    return rid
+
+
+def observe(w, cmd, at, ip=IP, n=[0]):
+    n[0] += 1
+    rule = {"add": "651", "delete": "652"}[cmd]
+    line = json.dumps({"timestamp": db_time(at), "id": f"obs.{n[0]}", "agent": {"id": "001", "name": "web-01"}, "rule": {"id": rule, "level": 3, "description": "x"},
+                       "data": {"command": cmd, "parameters": {"alert": {"data": {"srcip": ip}}, "program": "active-response/bin/firewall-drop"}}}, separators=(",", ":"))
+    w.ev.execute(INSERT_SQL, normalize(line, "alert", 9, n[0], at))
+
+
+def db_time(ms):
+    import datetime
+    return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + "%03d+0000" % (ms % 1000)
+
+
+def said(c, iid):
+    return [r[0] for r in c.execute("SELECT body FROM timeline WHERE incident_id=? ORDER BY id", (iid,))]
+
+
+def test_two_incidents_do_not_block_the_same_address_twice(env, monkeypatch):
+    """두 사건에서 같은 노드의 같은 주소를 거의 함께 차단했다. v1.3.1까지는 명령이 두 번 나가고, 둘째 실행이 첫째의 적용 경보를 자기 것으로 셌다."""
+    c, cfg, w, iid = env
+    w.observe = False
+    monkeypatch.setitem(soar.ACTIONS["wazuh.ar.firewall_drop"], "verify_timeout", 0)
+    other = incidents.create(c, "다른 사건", "manual", "analyst1", "human")
+    a, b = approved(c, cfg, iid), approved(c, cfg, other)
+    soar.execute(c, cfg, a, sleep=nosleep)
+    observe(w, "add", db.now_ms())
+    soar.execute(c, cfg, b, sleep=nosleep)
+    assert len(w.calls) == 1
+    assert run_row(c, b)["status"] == "failed" and f"#{a}" in run_row(c, b)["error"] and "이미" in run_row(c, b)["error"]
+    assert steps(c, b)["contained"] == "skipped"
+    # 다른 주소나 다른 노드는 막지 않는다
+    d = approved(c, cfg, other, {"agent_id": "001", "src_ip": "203.0.113.8"})
+    soar.execute(c, cfg, d, sleep=nosleep)
+    assert len(w.calls) == 2
+
+
+def test_block_again_after_the_first_was_released(env, monkeypatch):
+    """풀린 것이 확인되면 다시 차단할 수 있다. 앞 차단의 해제 경보를 새 차단의 해제로 세지 않는다."""
+    c, cfg, w, iid = env
+    w.observe = False
+    monkeypatch.setitem(soar.ACTIONS["wazuh.ar.firewall_drop"], "verify_timeout", 0)
+    monkeypatch.setitem(soar.ACTIONS["wazuh.ar.await_unblock"], "verify_timeout", 0)
+    a = approved(c, cfg, iid)
+    soar.execute(c, cfg, a, sleep=nosleep)
+    now = db.now_ms()      # 첫 차단은 181초 전에 보냈고 방금 풀렸다
+    c.execute("UPDATE run_steps SET response=json_set(response,'$.requested_at',?) WHERE run_id=? AND step_id='block'", (now - 181_000, a))
+    observe(w, "add", now - 180_000), observe(w, "delete", now - 1)
+    b = approved(c, cfg, iid)
+    real = w.active_response
+
+    def answer(*x, **k):
+        observe(w, "add", db.now_ms() + 5)
+        return real(*x, **k)
+    w.active_response = answer
+    soar.execute(c, cfg, b, sleep=nosleep)
+    assert len(w.calls) == 2 and steps(c, b)["block"] == "succeeded"
+    assert steps(c, b)["await-unblock"] == "failed", "앞 차단의 해제를 이번 차단의 해제로 셌다"
+
+
+@pytest.mark.parametrize("end", ["중지", "재시작", "결과를 모름"])
+@pytest.mark.parametrize("released", [True, False])
+def test_someone_always_reports_how_the_block_ended(env, monkeypatch, end, released):
+    """차단을 보낸 뒤 실행이 끝나 버렸다. v1.3.1까지는 그 뒤로 아무도 풀렸는지 보지 않았다."""
+    from soc.wazuh import WazuhError
+    c, cfg, w, iid = env
+    w.observe = False
+    rid = approved(c, cfg, iid)
+    t0 = db.now_ms()
+    if end == "중지":
+        def stop(_):
+            c.execute("UPDATE playbook_runs SET cancel_requested=1 WHERE id=?", (rid,))
+        soar.execute(c, cfg, rid, sleep=stop)
+    elif end == "재시작":
+        def dies(*a, **k):
+            raise KeyboardInterrupt
+        w.active_response = dies
+        with pytest.raises(KeyboardInterrupt):
+            soar.execute(c, cfg, rid, sleep=nosleep)
+        soar.mark_interrupted(c)
+    else:
+        def late(*a, **k):
+            e = WazuhError("답이 없음")
+            e.unknown = True
+            raise e
+        w.active_response = late
+        soar.execute(c, cfg, rid, sleep=nosleep)
+    status = run_row(c, rid)["status"]
+    assert status in ("cancelled", "interrupted", "failed")
+    observe(w, "add", t0 + 1000)
+    soar.watch_unblocks(c, t0 + 60_000)
+    assert not any("해제" in s for s in said(c, iid)[-1:])                   # 아직 풀릴 때가 아니다
+    if released:
+        observe(w, "delete", t0 + 181_000)
+    for _ in range(3):                                                      # 여러 번 봐도 한 번만 말한다
+        soar.watch_unblocks(c, t0 + 3600_000)
+    got = [s for s in said(c, iid) if ("해제를 확인" in s)]
+    assert len(got) == 1 and ("확인하지 못했습니다" in got[0]) != released, got
+    assert run_row(c, rid)["status"] == status                              # 지난 결과를 성공으로 고쳐 쓰지 않는다
+    assert soar.unreleased(c, t0 + 3600_000) == ([] if released else [rid])
+    if not released:                                                        # 늦게라도 해제 경보가 오면 다시 알린다
+        observe(w, "delete", t0 + 181_000)
+        soar.watch_unblocks(c, t0 + 3700_000)
+        assert "해제를 확인했습니다" in said(c, iid)[-1] and soar.unreleased(c, t0 + 3700_000) == []
+
+
+def test_a_refused_request_is_not_an_open_block(env):
+    """Manager가 받아들이지 않은(4xx) 요청은 차단이 아니다. 풀리기를 기다리지도, 다음 차단을 막지도 않는다."""
+    from soc.wazuh import WazuhError
+    c, cfg, w, iid = env
+    real = w.active_response
+
+    def no(*a, **k):
+        raise WazuhError("HTTP 403")
+    w.active_response = no
+    rid = approved(c, cfg, iid)
+    soar.execute(c, cfg, rid, sleep=nosleep)
+    assert run_row(c, rid)["status"] == "failed" and soar.unreleased(c, db.now_ms() + 3600_000) == []
+    w.active_response = real
+    again = approved(c, cfg, iid)
+    soar.execute(c, cfg, again, sleep=nosleep)
+    assert run_row(c, again)["status"] == "succeeded"
+
+
+def test_request_is_all_or_nothing(env, monkeypatch):
+    """요청을 적다가 DB가 막히면 단계 없는 실행이 '대기'로 남아 같은 대상을 영영 잠갔다."""
+    import sqlite3
+    c, cfg, w, iid = env
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    with monkeypatch.context() as m:
+        m.setattr(soar.incidents, "tl", boom)
+        with pytest.raises(sqlite3.OperationalError):
+            soar.request_run(c, cfg, "pb-block-ip", iid, T, "analyst1")
+    assert c.execute("SELECT (SELECT count(*) FROM playbook_runs)+(SELECT count(*) FROM run_steps)").fetchone()[0] == 0
+    soar.request_run(c, cfg, "pb-block-ip", iid, T, "analyst1")
+
+
+def test_a_run_nobody_is_working_on_is_closed(env):
+    """실행기가 DB 잠김으로 끝맺지 못하고 죽으면 '실행 중'이 재시작 때까지 남았다."""
+    c, cfg, w, iid = env
+    rid = approved(c, cfg, iid)
+    soar._live.clear()
+    c.execute("UPDATE run_steps SET status='running' WHERE run_id=? AND step_id='block'", (rid,))
+    waiting = soar.request_run(c, cfg, "pb-block-ip", iid, {"agent_id": "001", "src_ip": "203.0.113.9"}, "analyst1")
+    soar.execute(c, cfg, waiting, sleep=nosleep)
+    soar.close_orphans(c)
+    assert run_row(c, rid)["status"] == "interrupted" and run_row(c, waiting)["status"] == "waiting_approval"
+    assert not w.calls

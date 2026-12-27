@@ -22,6 +22,8 @@ from .normalize import INSERT_SQL, normalize
 
 log = logging.getLogger("hnsoc.ingest")
 HEAD_MAX = 65536
+MAX_LINE = 16 << 20             # 줄 끝이 이만큼 가도 없으면 줄이 아니다(Wazuh의 한 줄은 64 KB 안팎). 그 구간은 건너뛰고 기록한다
+MARK = 2048                     # 마지막으로 읽은 자리 바로 앞의 바이트 수(줄 끝은 서로 비슷해서 시각과 번호까지 들어가게 넉넉히). 다시 읽을 때 견줘서, 잘렸다가 전보다 길게 자란 파일을 알아챈다
 READ_STEP = 256 * 1024          # 회전된 파일을 읽는 단위: 압축이 중간에 깨졌어도 그 앞까지는 살린다
 STATUS_SECONDS, IDLE_STATUS_SECONDS = 2, 6  # 상태 기록 주기(들어오는 것이 없으면 뜸하게). 화면은 15초 넘게 갱신이 없으면 지연으로 본다
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -31,15 +33,30 @@ UNREADABLE = (OSError, EOFError, zlib.error)  # 없는 파일·권한, 잘린 gz
 
 
 def head_hash_of(f):
-    """파일 정체성: 첫 줄의 sha256 (rename·gzip 후에도 유지됨). 첫 줄이 아직 완성되지 않았으면 None."""
+    """파일 정체성: 첫 줄의 sha256 (rename·gzip 후에도 유지됨). 첫 줄이 아직 완성되지 않았으면 None. 첫 줄이 끝없이 길면 앞 HEAD_MAX 바이트로 정한다."""
     f.seek(0)
     head = f.readline(HEAD_MAX)  # read()는 뒤가 잘린 gzip에서 앞부분까지 못 읽는다
-    return hashlib.sha256(head[:-1]).hexdigest()[:16] if head.endswith(b"\n") else None
+    return hashlib.sha256(head[:-1] if head.endswith(b"\n") else head).hexdigest()[:16] if head.endswith(b"\n") or len(head) == HEAD_MAX else None
 
 
-def same_file(ck, inode, head):
-    """체크포인트가 가리키는 파일인가. inode는 지운 파일의 번호가 새 파일에 다시 쓰이므로 첫 줄을 비교할 수 없을 때만 본다."""
-    return ck["head_hash"] == head if ck["head_hash"] and head else ck["inode"] == inode
+def blank(b):
+    """한 글자만 되풀이되는 덩어리인가. 바깥 프로그램이 파일을 잘라 앞이 NUL로 채워지면 이틀 치 파일의 첫머리가 똑같다: 이런 것으로는 파일을 알아볼 수 없다."""
+    return len(set(b.rstrip(b"\n"))) <= 1
+
+
+def tail_of(b):
+    return f"{len(b)}:{hashlib.sha256(b).hexdigest()[:16]}"
+
+
+def prefix_of(f, live):
+    """f의 내용이 지금 파일의 앞부분과 같은가(오늘 파일의 사본). 첫 줄이 같은 다른 날의 파일은 뒤가 다르다."""
+    at = 0
+    f.seek(0)
+    while b := f.read(READ_STEP):
+        if os.pread(live.fileno(), len(b), at) != b:
+            return False
+        at += len(b)
+    return True
 
 
 def loadtest_active(cfg, now_ms):
@@ -61,12 +78,13 @@ class Tail:
         self.cfg = cfg
         self.f = None
         self.inode = self.head = None
-        self.offset = 0
+        self.offset, self.mark = 0, b""
         self.total = self.errors = 0
         self.last_event_ts = None
         self.last_ingest_at = None
         self.state = "waiting"
         self.missed = []             # 지금 파일보다 먼저 읽을 회전된 파일들 [(경로, 시작 위치)]
+        self.again = {}              # 그 가운데 이미 읽었을지도 모르는 파일 {경로(.gz 없이): 깨진 줄의 기록을 찾아볼 시각}
         self.old, self.old_buf = None, b""  # 읽고 있는 회전된 파일과, 아직 줄이 끝나지 않은 꼬리
         self.finished = False        # 실행 중 회전에서 이전 파일을 끝까지 읽었다
         r = self.c.execute("SELECT total, errors, last_ingest_at, last_event_ts FROM ingest_status WHERE path=?", (path,)).fetchone()
@@ -85,14 +103,17 @@ class Tail:
             ck = self.c.execute("SELECT inode, offset, head_hash, updated FROM checkpoints WHERE path=?", (self.path,)).fetchone()
             offset, missed = 0, []
             if ck:
-                if same_file(ck, st.st_ino, head) and st.st_size >= ck["offset"]:
+                if st.st_size >= ck["offset"] and self._is_read(ck, st.st_ino, head, f):
                     offset = ck["offset"]
-                elif ck["offset"] > 0 or ck["head_hash"]:
-                    missed = self._missed_files(ck, st.st_ino, head)  # 중단된 동안 회전됨 → 그 사이의 파일부터
+                else:
+                    missed = self._missed_files(ck, st.st_ino, head, f)  # 중단된 동안 회전됨 → 그 사이의 파일부터
+            else:
+                self._save_checkpoint(st.st_ino, 0, None)      # 아직 빈 파일이라도 '여기부터 본다'고 적는다: 첫 줄이 쓰인 뒤 읽기 전에 날이 바뀌어도 찾아 읽는다
         except BaseException:
             f.close()
             raise
         self.f, self.inode, self.head, self.offset, self.missed = f, st.st_ino, head, offset, missed
+        self.mark = os.pread(f.fileno(), min(MARK, offset), max(0, offset - MARK))
         self.state, self.finished = "ok", False
         return True
 
@@ -107,21 +128,52 @@ class Tail:
                     found[key] = p
         return [found[k] for k in sorted(found)]
 
-    def _missed_files(self, ck, live_inode, live_head):
+    def _is_read(self, ck, inode, head, f):
+        """체크포인트가 가리키는 파일인가. 맞으면 True, 아니면 False, 내용만으로 알아볼 수 없으면 None.
+        보통은 첫 줄로 안다(시각과 번호가 들어 있다). 첫머리가 똑같은 덩어리이거나 끝나지 않은 줄 하나뿐이면 마지막으로 읽은 자리의 바로 앞까지 견준다.
+        inode는 지운 파일의 번호가 새 파일에 다시 쓰이므로 다른 것이 없을 때만 본다. 한 줄도 읽지 않은 체크포인트는 아무 파일도 가리키지 않는다: 그 시각 뒤에 쓰인 파일을 모두 읽는다."""
+        if not ck["head_hash"] and not ck["offset"] or ck["head_hash"] and ck["head_hash"] != head:
+            return False
+        if ck["head_hash"]:
+            f.seek(0)
+            if not blank(f.read(HEAD_MAX).partition(b"\n")[0]):
+                return True
+        r = self.c.execute("SELECT value FROM meta WHERE key=?", (f"tail:{self.path}",)).fetchone()
+        at, _, tail = (r[0] if r else "").rpartition("|")
+        if tail and at == f"{ck['offset']}|{ck['head_hash']}":      # 아니면 이것을 모르는 예전 판이 그 뒤로 읽었다
+            n = int(tail.split(":")[0])
+            try:
+                f.seek(ck["offset"] - n)
+                got = f.read(n)
+            except UNREADABLE:
+                got = b""
+            if len(got) == n and tail_of(got) != tail:
+                return False
+            if len(got) == n and not blank(got):
+                return True
+        return None if ck["head_hash"] else ck["inode"] == inode
+
+    def _missed_files(self, ck, live_inode, live_head, live):
         """체크포인트가 가리키는 파일의 남은 부분과 그 뒤의 파일들. 오늘 파일은 날짜 폴더에도 하드링크로 있으므로 뺀다."""
-        files, start, unreadable = [], None, []
+        files, start, unreadable, sure = [], None, [], False
+        second = (ck["updated"] or 0) // 1000 * 1000
+        updated = second - 1000      # 커널은 파일의 시각을 몇 ms 늦게 적는다: 초가 바뀔 때 쓰인 줄은 체크포인트보다 앞선 것으로 보인다
+        maybe = self._is_read(ck, live_inode, live_head, live) is None      # 알아볼 수 없는 후보가 있다: 처음부터 다 읽는다. 이미 저장한 로그는 번호로 걸러진다
         for p in map(self._present, self._rotated_files()):
             try:
                 st = os.stat(p)
                 if st.st_ino == live_inode:
                     continue
-                if start is None:
+                if not sure:
                     with self._opener(p) as f:
                         head = head_hash_of(f)
-                    if live_head and head == live_head:
-                        continue
-                    if same_file(ck, st.st_ino, head):
-                        files, start = [], ck["offset"]   # 이보다 오래된 파일은 이미 읽었다
+                        if live_head and head == live_head and prefix_of(f, live):
+                            continue
+                        same = self._is_read(ck, st.st_ino, head, f)
+                    if same:
+                        files, start, sure = [], ck["offset"], True   # 이보다 오래된 파일은 이미 읽었다
+                    elif same is None and start is None and st.st_mtime * 1000 >= updated - 86400_000:
+                        files, start = [x for x in files if x[1] * 1000 >= updated], 0      # 그 앞이라도 체크포인트 뒤에 쓰인 것은 읽지 않은 것이다
                 files.append((p, st.st_mtime))
             except UNREADABLE as e:
                 log.warning("rotated candidate %s: %s", p, e)
@@ -129,11 +181,15 @@ class Tail:
                 if start is not None:
                     files.append((p, 0))  # 그 뒤의 파일이면 읽을 차례에 오류로 남는다
         if start is None:
-            if not self.finished:
+            if not maybe and not self.finished and (ck["offset"] > 0 or ck["head_hash"]):
                 self._error(ck["offset"], "rotated file not found; events after checkpoint may be lost"
                             + (f" (unreadable: {', '.join(unreadable[-3:])})" if unreadable else ""), "")
-            return [(p, 0) for p, mtime in files if mtime * 1000 > (ck["updated"] or 0)]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
-        return [(p, start if i == 0 else 0) for i, (p, _) in enumerate(files)]
+            files = [(p, mtime) for p, mtime in files if mtime * 1000 >= updated]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
+        # 이미 읽었을지도 모르는 파일: 체크포인트와 같은 때에 끝났거나, 알아볼 수 없는 것. 로그는 번호로 걸러지지만 깨진 줄에는 번호가 없다. 파일 하나에는 하루 치가 들어 있다
+        self.again = {} if sure else {p.removesuffix(".gz"): int(mtime * 1000) - 86400_000 for p, mtime in files if start == 0 or int(mtime) * 1000 <= second}
+        if maybe and not sure:
+            self.again[self.path] = updated - 86400_000
+        return [(p, (start or 0) if i == 0 else 0) for i, (p, _) in enumerate(files)]
 
     @staticmethod
     def _present(p):
@@ -156,11 +212,15 @@ class Tail:
                 try:
                     self.old_id = (os.fstat(f.fileno()).st_ino, head_hash_of(f))
                     f.seek(offset)
+                    if (f.tell() if path.endswith(".gz") else os.fstat(f.fileno()).st_size) < offset:      # 회전되기 전에 잘렸다
+                        self._error(offset, "file truncated or rewritten; reading again from 0, lines written before that may be lost", "")
+                        offset = 0
+                        f.seek(0)
                 except BaseException:
                     f.close()
                     raise
                 self.old, self.old_buf = f, b""
-            while len(self.old_buf) < self.max_read or b"\n" not in self.old_buf:
+            while len(self.old_buf) < self.max_read or b"\n" not in self.old_buf and len(self.old_buf) < MAX_LINE:
                 more = self.old.read(min(READ_STEP, self.max_read))
                 if not more:
                     end = True
@@ -169,7 +229,12 @@ class Tail:
         except UNREADABLE as e:
             end, bad = True, e
         if self.old_buf:
-            new = self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0])
+            endless = len(self.old_buf) >= MAX_LINE and b"\n" not in self.old_buf
+            if endless:
+                self._error(offset, f"line longer than {MAX_LINE >> 20} MiB skipped ({len(self.old_buf)} bytes)", "")
+                self._save_checkpoint(self.old_id[0], offset + len(self.old_buf), self.old_id[1], self.old_buf[-MARK:])
+            new = offset + len(self.old_buf) if endless else self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0],
+                                                                               again=self.again.get(path.removesuffix(".gz")))
             self.old_buf = self.old_buf[new - offset:]
             offset = new
             self.missed[0] = (path, offset)
@@ -183,8 +248,9 @@ class Tail:
             self.missed.pop(0)   # 체크포인트는 다 읽은 이 파일에 둔다: 새 파일의 첫 줄을 읽기 전에 꺼진 채 하루가 지나도 다음 날부터 이어 읽는다
         return self.total - before
 
-    def _save_checkpoint(self, inode, offset, head):
+    def _save_checkpoint(self, inode, offset, head, tail=b""):
         self.c.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)", (self.path, inode, offset, head, db.now_ms()))
+        self.c.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"tail:{self.path}", f"{offset}|{head}|{tail_of(tail)}" if tail else ""))
 
     # ---- 읽기·반입 -------------------------------------------------------
     def poll(self):
@@ -193,21 +259,38 @@ class Tail:
             return 0
         if self.missed:
             return self._poll_missed()
-        want = self.max_read
+        want, back = self.max_read, len(self.mark)
         while True:
-            self.f.seek(self.offset)
-            data = self.f.read(want)
-            if b"\n" in data or len(data) < want:
+            # 읽은 자리는 줄을 읽은 뒤에 견준다: 먼저 견주면 그 사이에 잘린 것을 모른다. 한 번에 읽어 나누지 않는 것은 8 MB를 한 벌 더 두지 않으려는 것이다
+            data = os.pread(self.f.fileno(), want, self.offset)      # f.read()는 버퍼에 남은 잘리기 전의 내용을 돌려줄 수 있다
+            if os.pread(self.f.fileno(), back, self.offset - back) != self.mark:      # 같은 파일(inode)인데 읽은 자리의 내용이 다르다: 잘렸거나(copytruncate) 새로 쓰였다
+                self._error(self.offset, "file truncated or rewritten; reading again from 0, lines written before that may be lost", "")
+                self.offset, self.mark, self.head = 0, b"", None
+                old, self.f = self.f, open(os.dup(self.f.fileno()), "rb")      # 버퍼를 버린다: 그대로 두면 첫 줄(파일의 정체)을 잘리기 전의 것으로 읽는다
+                old.close()
+                return 0
+            if b"\n" in data or len(data) < want or want >= MAX_LINE:
                 break
-            want *= 2  # max_read보다 긴 한 줄: 줄 끝이 보일 때까지만 확장
+            want = min(want * 2, MAX_LINE)  # max_read보다 긴 한 줄: 줄 끝이 보일 때까지만 확장
         before, start = self.total, self.offset
-        if data:
+        if len(data) >= MAX_LINE and b"\n" not in data:
+            self._skip(len(data))
+        elif data:
             if self.head is None:
                 self.head = head_hash_of(self.f)
-            self.offset = self._ingest_chunk(data, self.offset, self.head)
+            try:
+                self.offset = self._ingest_chunk(data, self.offset, self.head, again=self.again.get(self.path))
+            finally:      # 도중에 DB 오류가 나도 저장된 데까지는 나아갔다
+                self.mark = (self.mark + data[max(0, self.offset - start - MARK):self.offset - start])[-MARK:]
         if self.offset == start:  # 진전 없음(빈 읽기, 또는 개행 없는 꼬리뿐): 회전됐는지 확인
             self._check_rotation()
         return self.total - before
+
+    def _skip(self, n):
+        self._error(self.offset, f"line longer than {MAX_LINE >> 20} MiB skipped ({n} bytes)", "")
+        self.offset += n
+        self.mark = os.pread(self.f.fileno(), min(MARK, self.offset), max(0, self.offset - MARK))
+        self._save_checkpoint(self.inode, self.offset, self.head, self.mark)
 
     def _check_rotation(self):
         try:
@@ -215,22 +298,18 @@ class Tail:
         except OSError:
             st = None
         size = os.fstat(self.f.fileno()).st_size
-        if st and st.st_ino == self.inode and st.st_size >= self.offset:
-            return
-        if st and st.st_ino == self.inode:  # 같은 inode가 축소됨(copytruncate)
-            self._error(self.offset, "file truncated; restarting from 0", "")
-            self.offset, self.head = 0, None
+        if st and st.st_ino == self.inode:      # 잘린 것은 poll이 읽은 자리를 견줘 알아챈다
             return
         # inode 변경 = 회전. 이전 fd에 남은 것(개행 없는 마지막 줄 포함)을 끝까지 읽고 새 파일로.
         if size > self.offset:
-            self.f.seek(self.offset)
-            self.offset = self._ingest_chunk(self.f.read(), self.offset, self.head, final=True)
+            self.offset = self._ingest_chunk(os.pread(self.f.fileno(), size - self.offset, self.offset), self.offset, self.head, final=True)
         log.info("rotation detected on %s (inode %s), reopening", self.path, self.inode)
         self.f.close()
         self.f, self.finished = None, True  # 체크포인트는 다 읽은 이전 파일을 가리킨다: 다시 열 때 그 뒤로 지나간 파일이 있으면 그것부터 읽는다
 
-    def _ingest_chunk(self, data, base, file_id, final=False, inode=None):
-        """data의 완성된 줄을 batch 단위 트랜잭션으로 반입하고 새 offset을 돌려준다. inode를 주면 회전된 파일이다(지금 파일의 위치는 그대로)."""
+    def _ingest_chunk(self, data, base, file_id, final=False, inode=None, again=None):
+        """data의 완성된 줄을 batch 단위 트랜잭션으로 반입하고 새 offset을 돌려준다. inode를 주면 회전된 파일이다(지금 파일의 위치는 그대로).
+        again을 주면 이미 읽었을지도 모르는 파일이다: 그 시각 뒤에 같은 자리의 같은 깨진 줄을 적었으면 또 적지 않는다."""
         end = len(data) if final else data.rfind(b"\n") + 1  # 개행 없는 꼬리는 다음 주기에
         pos = 0
         while pos < end:
@@ -248,9 +327,15 @@ class Tail:
                         errs.append((now, self.path, base + pos, str(e)[:300], raw.decode("utf-8", "replace")[:20000]))
                     n += 1
                 pos = nxt
+            if errs and again is not None:
+                said = {(r[0], r[1]) for r in self.c.execute("SELECT offset, line FROM ingest_errors WHERE line!='' AND ts>=? AND path=? AND offset BETWEEN ? AND ?",
+                                                             (again, self.path, errs[0][2], errs[-1][2]))}
+                errs = [e for e in errs if (e[2], e[4]) not in said]
             self.c.execute("BEGIN IMMEDIATE")
             try:
                 inserted = self.c.executemany(INSERT_SQL, rows).rowcount if rows else 0
+                if inserted < len(rows):
+                    inserted += self._same_id_other_line(rows)
                 if inserted:
                     maskcheck.new_rows(self.c)
                 if errs:
@@ -260,7 +345,7 @@ class Tail:
                 if rows:
                     self.last_event_ts = rows[-1][2]
                     self.last_ingest_at = now
-                self._save_checkpoint(inode or self.inode, base + pos, file_id)
+                self._save_checkpoint(inode or self.inode, base + pos, file_id, data[max(0, pos - MARK):pos])
                 self._status_row(lag=None)
                 self.c.execute("COMMIT")
                 if inode is None:
@@ -268,11 +353,21 @@ class Tail:
             except BaseException:
                 self.total -= inserted
                 self.errors -= len(errs)
-                self.c.execute("ROLLBACK")
+                db.rollback(self.c)
                 raise
             if pos == start:
                 break
         return base + pos
+
+    def _same_id_other_line(self, rows):
+        """번호가 같아 들어가지 않은 줄 가운데 내용이 다른 것을 넣는다. Wazuh의 경보 번호는 '초.alerts.log의 위치'라서 그 파일을 끄거나 돌리면 겹친다.
+        똑같은 줄은 다시 읽은 것이므로 넣지 않는다."""
+        extra = []
+        for r in rows:
+            have = self.c.execute("SELECT raw FROM events WHERE uid=?", (r[0],)).fetchone()
+            if have and have[0] != r[-1]:
+                extra.append((f"{r[0]}~{hashlib.sha256(r[-1].encode()).hexdigest()[:12]}", *r[1:]))
+        return self.c.executemany(INSERT_SQL, extra).rowcount if extra else 0
 
     # ---- 상태 노출 -------------------------------------------------------
     def _error(self, offset, msg, line):
@@ -333,7 +428,7 @@ def retention(c, soc_db_path, cfg):
             db.recount_source_hours(c)
             c.execute("COMMIT")
         except BaseException:
-            c.execute("ROLLBACK")
+            db.rollback(c)
             raise
     if deleted:
         c.execute("PRAGMA incremental_vacuum(20000)").fetchall()
@@ -379,7 +474,7 @@ def run(cfg=None, once=False):
                         t._commit_status(eps=round(counts[i] / (now - last_status), 1))
                     c.execute("COMMIT")
                 except BaseException:
-                    c.execute("ROLLBACK")
+                    db.rollback(c)
                     raise
                 counts = [0] * len(tails)
                 last_status = now
@@ -391,14 +486,14 @@ def run(cfg=None, once=False):
         left = 0
         if n == 0 and not once:   # 한가할 때만: 업데이트 전에 반입한 줄에 가릴 것이 있는지 조금씩 확인한다
             try:
-                left = maskcheck.backfill(c)
+                left = maskcheck.backfill(c) or maskcheck.fill_shown(c)
                 if maskcheck.pending(c):      # 예전 판으로 되돌렸다 온 동안 쌓인, 확인하지 않은 줄
                     c.execute("BEGIN IMMEDIATE")
                     try:
                         left += maskcheck.new_rows(c)
                         c.execute("COMMIT")
                     except BaseException:
-                        c.execute("ROLLBACK")
+                        db.rollback(c)
                         raise
             except sqlite3.OperationalError as e:
                 log.error("mask check: %s", e)

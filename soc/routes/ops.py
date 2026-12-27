@@ -5,10 +5,11 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import humanize, incidents, store
+from .. import humanize, incidents, soar, store
 from ..db import now_ms
 from ..wazuh import WazuhError
 from ..masking import mask
+from .siem import masked_view
 from ..webcore import Ctx, ago, cfg, fmt_iso, need, render, sev_of_level, state, topbar_health, tz
 
 router = APIRouter()
@@ -40,7 +41,7 @@ def dashboard(ctx: Ctx = Depends(need())):
                      " sum(status!='closed' AND assignee IS NULL) unassigned,"
                      " sum(severity='critical' AND status='investigating') critical FROM incidents WHERE is_test=0").fetchone()
     return render(ctx, "dashboard.html", hist=hist, tot=tot, inc=inc, runs=runs, agents=agents, todo=todo, n_sources=len(sources),
-                  anomalies=collection_anomalies(w, sources, ingest, delay, topbar_health(c)["ingest"]),
+                  anomalies=collection_anomalies(w, sources, ingest, delay, (h := topbar_health(c))["ingest"], h, soar.unreleased(c, now), store.silent_nodes(c, now)),
                   open_inc=c.execute(f"SELECT i.*, {incidents.HOST_SQL} FROM incidents i WHERE is_test=0 AND status!='closed'"
                                      " ORDER BY risk_score DESC, id DESC LIMIT 6").fetchall(),
                   sev=top["sev"], f=f, top_rules=top["rules"], rule_names=top["names"], top_agents=top["agents"],
@@ -51,7 +52,7 @@ def dashboard(ctx: Ctx = Depends(need())):
 DELAY_LIMIT_MS = 10_000  # 반입 지연 기준(제품 목표 p95 10초)
 
 
-def collection_anomalies(w, sources, ingest, delay, ingest_state):
+def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None, stuck=(), silent=()):
     """수집 이상: 끊긴 에이전트, 0건 소스, 반입 지연. 전부 Manager 상태와 실제 수신 기록에서 나온 사실만 싣는다.
     반환: [(등급 bad|warn, 제목, 설명, 링크)]"""
     out, agents = [], (w.agents if w else [])
@@ -59,6 +60,20 @@ def collection_anomalies(w, sources, ingest, delay, ingest_state):
         out.append(("bad", "Wazuh Manager API 응답 없음", "에이전트 연결 상태를 확인할 수 없습니다.", "/health"))
     if ingest_state == "down":
         out.append(("bad", "반입기(hnsoc-ingest)가 멈춰 있습니다", "새 로그가 화면에 들어오지 않습니다.", "/health"))
+    if w and w.status == "warn":
+        out.append(("bad", "Wazuh Manager의 필수 데몬이 멈춰 있습니다", w.error or "", "/health"))
+    trouble = (health or {}).get("trouble", ())
+    if "detect" in trouble:
+        out.append(("bad", "상관분석이 멈췄거나 밀려 있습니다", "들어온 경보를 아직 사건으로 판단하지 못했습니다.", "/correlation"))
+    if stuck:
+        out.append(("bad", "풀렸는지 확인하지 못한 차단이 있습니다", "대상에서 방화벽 상태를 직접 확인하세요.", f"/runs/{stuck[-1]}"))
+    if "gaps" in trouble:
+        out.append(("bad", "로그가 빠졌을 수 있는 구간이 있습니다", f"최근 24시간에 {health['gaps']}번. 그동안의 공격은 이 화면에 없을 수 있습니다.", "/health"))
+    if "quiet" in trouble and ingest_state != "down":
+        newest = max((r["last_ingest_at"] or 0 for r in ingest), default=0)
+        out.append(("warn", "새로 들어오는 로그가 없습니다", f"마지막 반입 {ago(newest or None)}", "/sources"))
+    if "lag" in trouble:
+        out.append(("warn", "아직 읽지 못한 로그가 쌓여 있습니다", f"{sum(r['lag_bytes'] or 0 for r in ingest) / 1e6:.0f} MB", "/health"))
     for r in ingest:
         if r["state"] != "ok":
             out.append(("bad", f"{r['path'].split('/')[-1]} 반입 실패", f"마지막 반입 {ago(r['last_ingest_at'])}", "/health"))
@@ -78,6 +93,12 @@ def collection_anomalies(w, sources, ingest, delay, ingest_state):
         if s["agent_id"] in active and s["n1h"] == 0 and s["hours"] >= 18:
             out.append(("warn", f"{s['agent_name']} {s['location']} 로그 0건",
                         f"지난 24시간 중 {s['hours']}시간 동안 들어오던 소스가 최근 1시간 동안 조용합니다.", "/sources"))
+    told = {o[1].split(" ", 1)[0] for o in out if o[1].endswith("로그 0건")}
+    for aid, name, last in silent:
+        if aid in active and name not in told:
+            out.append(("warn", f"{name} 로그가 끊겼습니다", f"마지막 반입 {ago(last)}", "/sources"))
+    if (health or {}).get("unread"):
+        out.append(("warn", "읽지 못한 줄이 있습니다", f"최근 24시간에 {health['unread']}줄. 원문은 엔진 상태 화면에 있습니다.", "/health"))
     if delay and delay["p95"] > DELAY_LIMIT_MS:
         out.append(("warn", f"반입 지연 {delay['p95'] / 1000:.1f}초", f"최근 15분 p95, 기준 {DELAY_LIMIT_MS // 1000}초", "/health"))
     return out
@@ -95,15 +116,16 @@ def api_live(ctx: Ctx = Depends(need())):
         after = int(q.get("after") or 0)
         if after == 0:  # 첫 조회는 최근 50건만
             after = max(0, store.max_id(ctx.db) - 50)
-        rows, skipped = store.live(ctx.db, after, {**q, **({} if ctx.can("triage") else {"masked_only": "1"})})
+        rows, skipped = store.live(ctx.db, after, dict(q) if ctx.can("triage") else masked_view(ctx, dict(q)))
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     st = store.ingest_status(ctx.db)
     newest = max((r["last_event_ts"] or 0 for r in st), default=0)
     lagb = sum(r["lag_bytes"] or 0 for r in st)
+    dead = topbar_health(ctx.db)["ingest"] == "down"      # 반입기가 멈췄으면 마지막에 적힌 값으로 '지연 0초'라고 하지 않는다
     return {"last": rows[-1]["id"] if rows else after, "skipped": skipped, "lag_bytes": lagb,
-            "lag_s": round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
-            "rows": [dict(uid=r["uid"], ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
+            "lag_s": None if dead else round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
+            "rows": [dict(uid=store.public_uid(r, ctx.can("triage")), ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
                           rule_desc=mask(r["rule_desc"] or "")[0], agent_name=r["agent_name"], message=mask(r["message"] or "")[0][:300],
                           sev=sev_of_level(r["rule_level"]),
                           # 규칙이 붙은 행은 사람 말 한 줄(영어 화면은 Wazuh 규칙 설명)

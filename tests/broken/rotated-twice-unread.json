@@ -1,0 +1,17 @@
+{
+ "broke": "읽기 전에 날이 두 번 바뀌었다(v1.3.1)",
+ "story": [
+  [
+   "rotate",
+   false
+  ],
+  [
+   "cut",
+   true
+  ],
+  [
+   "rotate",
+   false
+  ]
+ ]
+}

@@ -5,6 +5,9 @@
 {% macro gauge(pct, text, label, state='', sev='') %}<div class="hn-gauge" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct|round|int }}" aria-label="{{ label }}"{% if state %} data-state="{{ state }}"{% endif %}{% if sev %} data-sev="{{ sev }}"{% endif %}>
 <svg viewBox="0 0 76 76" aria-hidden="true"><circle class="track" cx="38" cy="38" r="32"/><circle class="val" cx="38" cy="38" r="32" stroke-dasharray="201.06" stroke-dashoffset="{{ (201.06 * (1 - [[pct, 0]|max, 100]|min / 100))|round(2) }}"/></svg>
 <div class="hn-gauge-num"><span>{{ text }}</span></div></div>{% endmacro %}
+{# 비어 있는 화면마다 붙인다: 로그가 없는 것과 공격이 없는 것은 다르다. 이상이 없으면 아무것도 그리지 않는다 #}
+{% macro unsure() %}{% if health and health.trouble %}<p class="err" role="alert"><b>{{ _('비어 있어도 공격이 없다는 뜻이 아닙니다.') }}</b> {{ _('지금 로그를 받거나 살피는 일에 이상이 있습니다:') }}
+{% for k in health.trouble %}{% set why = {'ingest': '반입', 'manager': 'Wazuh Manager', 'detect': '상관분석', 'gaps': '로그가 빠진 구간', 'quiet': '새 로그 없음', 'lag': '반입 밀림'}[k] %}{{ _(why) }}{{ ', ' if not loop.last }}{% endfor %}. <a href="/">{{ _('보안 개요의 수집 이상 보기') }}</a></p>{% endif %}{% endmacro %}
 {% macro chain(nodes, note='') %}
 {# 이 화면의 데이터가 어디서 오는가 — 교육의 최소 단위. nodes = [(이름, 설명)] #}
 <details class="chain">
