@@ -55,7 +55,7 @@
 
 `soc/ingest.py`의 `Tail` 두 개가 `alerts.json`(kind `alert`)과 `archives.json`(kind `event`)을 따라 읽는다.
 
-- **배치와 체크포인트**: 완성된 줄을 `batch_lines`(기본 4000)줄씩 한 트랜잭션으로 넣는다. 같은 트랜잭션에 `checkpoints`(path, inode, offset, 첫 줄 해시)와 `ingest_status`, 손상 줄의 `ingest_errors`가 함께 들어간다. 그래서 강제 종료 뒤에는 마지막 커밋 지점부터 다시 읽는다.
+- **배치와 체크포인트**: 완성된 줄을 `batch_lines`(기본 1000)줄씩 한 트랜잭션으로 넣는다. 같은 트랜잭션에 `checkpoints`(path, inode, offset, 첫 줄 해시)와 `ingest_status`, 손상 줄의 `ingest_errors`가 함께 들어간다. 그래서 강제 종료 뒤에는 마지막 커밋 지점부터 다시 읽는다.
 - **부분 줄**: 개행으로 끝나지 않은 꼬리는 반입하지 않고 다음 주기에 다시 읽는다.
 - **파일 정체성**: 첫 줄의 sha256 앞 16자(`head_hash_of`). 이름이 바뀌거나 gzip으로 압축돼도 같다. 첫 줄이 아직 없으면 inode로 비교한다.
 - **회전(실행 중)**: 진전이 없을 때(읽을 것이 없거나 개행 없는 꼬리만 남았을 때) `_check_rotation`이 경로의 inode를 확인한다. inode가 바뀌었으면 열어 둔 fd의 잔여분을 끝까지 넣고 다시 연다. 체크포인트는 새 파일의 첫 줄을 넣을 때까지 다 읽은 이전 파일을 가리킨다(그 사이에 하루가 지나가도 아래 절차로 이어 읽는다). 같은 inode가 줄어들었으면(copytruncate) 오류를 기록하고 0부터 다시 읽는다.

@@ -190,9 +190,6 @@ def init_events(path, tokenizer="unicode61"):
     if new:
         c.execute("PRAGMA auto_vacuum=INCREMENTAL")  # DB 생성 시에만 유효
     c.execute("PRAGMA journal_mode=WAL")
-    # WAL을 64 MB까지 모았다가 옮긴다(기본은 4 MB). 고유 번호의 색인은 순서가 없어서 같은 쪽을 거듭 고친다: 자주 옮기면 같은 쪽을 그때마다 다시 쓴다.
-    # 한 번에 4,000줄(config)과 함께 100만 건에서 쓰는 양이 3만 줄에 827 → 543 MB로 줄었다
-    c.execute("PRAGMA wal_autocheckpoint=16000")
     c.executescript(EVENTS_SCHEMA.replace("{tokenizer}", tokenizer))
     c.execute("INSERT OR IGNORE INTO meta VALUES('fts_tokenizer', ?)", (tokenizer,))
     _init_source_hours(c)

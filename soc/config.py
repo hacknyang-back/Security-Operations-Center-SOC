@@ -18,7 +18,7 @@ DEFAULTS = {
         "api_cert": "/etc/hacknyang-soc/wazuh-api.crt",  # 고정(pin)할 자체 서명 인증서
     },
     "web": {"host": "127.0.0.1", "port": 8443, "tls_cert": "", "tls_key": ""},
-    "ingest": {"batch_lines": 4000, "poll_seconds": 1.0, "max_read_bytes": 8 * 1024 * 1024,
+    "ingest": {"batch_lines": 1000, "poll_seconds": 1.0, "max_read_bytes": 8 * 1024 * 1024,
                "fts_tokenizer": "unicode61"},
     "retention": {"event_days": 7, "alert_days": 30},
     # 대응 대상에서 서버 측으로 차단되는 관리 경로 (Manager 자신, 게이트웨이, 운영자 PC 등)
