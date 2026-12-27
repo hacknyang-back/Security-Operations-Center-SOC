@@ -210,17 +210,17 @@ class Tail:
             return self._poll_missed()
         want, back = self.max_read, len(self.mark)
         while True:
-            data = os.pread(self.f.fileno(), back + want, self.offset - back)      # f.read()는 버퍼에 남은 잘리기 전의 내용을 돌려줄 수 있다
-            if data[:back] != self.mark:      # 같은 파일(inode)인데 읽은 자리의 내용이 다르다: 잘렸거나(copytruncate) 새로 쓰였다
+            # 읽은 자리는 줄을 읽은 뒤에 견준다: 먼저 견주면 그 사이에 잘린 것을 모른다. 한 번에 읽어 나누지 않는 것은 8 MB를 한 벌 더 두지 않으려는 것이다
+            data = os.pread(self.f.fileno(), want, self.offset)      # f.read()는 버퍼에 남은 잘리기 전의 내용을 돌려줄 수 있다
+            if os.pread(self.f.fileno(), back, self.offset - back) != self.mark:      # 같은 파일(inode)인데 읽은 자리의 내용이 다르다: 잘렸거나(copytruncate) 새로 쓰였다
                 self._error(self.offset, "file truncated or rewritten; reading again from 0, lines written before that may be lost", "")
                 self.offset, self.mark, self.head = 0, b"", None
                 old, self.f = self.f, open(os.dup(self.f.fileno()), "rb")      # 버퍼를 버린다: 그대로 두면 첫 줄(파일의 정체)을 잘리기 전의 것으로 읽는다
                 old.close()
                 return 0
-            if b"\n" in data[back:] or len(data) < back + want or want >= MAX_LINE:
+            if b"\n" in data or len(data) < want or want >= MAX_LINE:
                 break
             want = min(want * 2, MAX_LINE)  # max_read보다 긴 한 줄: 줄 끝이 보일 때까지만 확장
-        data = data[back:]
         before, start = self.total, self.offset
         if len(data) >= MAX_LINE and b"\n" not in data:
             self._skip(len(data))
@@ -230,7 +230,7 @@ class Tail:
             try:
                 self.offset = self._ingest_chunk(data, self.offset, self.head)
             finally:      # 도중에 DB 오류가 나도 저장된 데까지는 나아갔다
-                self.mark = (self.mark + data[:self.offset - start])[-MARK:]
+                self.mark = (self.mark + data[max(0, self.offset - start - MARK):self.offset - start])[-MARK:]
         if self.offset == start:  # 진전 없음(빈 읽기, 또는 개행 없는 꼬리뿐): 회전됐는지 확인
             self._check_rotation()
         return self.total - before

@@ -348,6 +348,11 @@ def run(a):
             print(t.name, out["build"][t.name], flush=True)
         elif free(a.dir) < FREE_FLOOR:
             sys.exit("디스크 여유가 5 GiB보다 적습니다")
+    # 개요와 엔진 상태는 '최근 15분에 저장한 로그'를 본다. 막 만든 DB는 전부가 그 안에 들어 늦게 만든 판만 느려 보인다(1.4.0을 재다가 속았다)
+    newest = max(t.ro().execute("SELECT max(ingested_at) FROM events").fetchone()[0] for t in trees) / 1000
+    if (wait := newest + 16 * 60 - time.time()) > 0:
+        print(f"방금 만든 자료가 식기를 {wait:.0f}초 기다린다", flush=True)
+        time.sleep(wait)
     try:
         for i in range(a.times):
             for t in trees if i % 2 == 0 else trees[::-1]:       # 순서도 번갈아: 늘 뒤에 재는 쪽이 캐시의 덕을 보지 않게

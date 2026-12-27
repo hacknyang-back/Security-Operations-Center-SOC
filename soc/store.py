@@ -434,6 +434,7 @@ def node(a):
     return f"000@{dev}" if dev else "000", "agent_id=? AND agent_name IS ?", ["000", a["agent_name"]]
 
 
+@functools.lru_cache(4096)
 def is_local(ip):
     """자기 자신을 가리키는 주소인가. 노드마다 127.0.0.1이 있으므로 이 값이 같다고 같은 상대가 아니다."""
     try:
@@ -444,6 +445,7 @@ def is_local(ip):
     return a.is_loopback or a.is_unspecified
 
 
+@functools.lru_cache(4096)
 def per_node(ip):
     """노드마다 따로 있어서, 두 노드에 같은 글자로 적혀도 같은 상대가 아닌 주소인가: 자기 자신, 링크로컬(fe80::1), 도커 기본 다리(172.17.0.1)."""
     if is_local(ip) or ip == "172.17.0.1":
