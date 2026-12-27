@@ -45,7 +45,9 @@ def test_update_passes_the_configured_address(tmp_path):
     """되돌릴 때는 옛 판의 install.sh가 돈다. 그 판도 멈추지 않게 soc-ctl이 주소를 넘긴다."""
     line = next(x for x in (ROOT / "scripts/soc-ctl").read_text().splitlines() if x.strip().startswith('bind="$(awk'))
     (tmp_path / "soc.yaml").write_text(YAML.format("192.0.2.77"))
-    for etc, want in ((tmp_path, "--bind 192.0.2.77"), (tmp_path / "none", "")):
+    (tmp_path / "flow").mkdir()
+    (tmp_path / "flow/soc.yaml").write_text("web: {host: 192.0.2.77, port: 8443}\n")      # 읽지 못하는 모양이어도 넘긴다
+    for etc, want in ((tmp_path, "--bind 192.0.2.77"), (tmp_path / "flow", "--bind 127.0.0.1"), (tmp_path / "none", "")):
         r = subprocess.run(["bash", "-c", f'set -euo pipefail; ETC={etc}\n{line}\necho ${{bind:+--bind "$bind"}}'], capture_output=True, text=True)
         assert (r.returncode, r.stdout.strip()) == (0, want), r.stderr
     assert '--no-start ${bind:+--bind "$bind"}' in (ROOT / "scripts/soc-ctl").read_text()

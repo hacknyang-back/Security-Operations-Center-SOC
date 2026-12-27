@@ -96,13 +96,15 @@ PY
       find "$APP" -mindepth 1 -maxdepth 1 ! -name .venv -exec rm -rf {} +
     fi
     rm -f "$ETC/MANIFEST.sha256"
-    # 주소를 설정에서 읽어 넘긴다: v1.3.1까지의 install.sh는 바깥으로 가는 길이 없으면 주소를 찾다가 멈춘다(rollback이 그것을 부른다)
-    bind="$(awk '/^  host:/{gsub(/["\x27]/, "", $2); print $2; exit}' "$ETC/soc.yaml" 2>/dev/null || true)"
+    # 주소를 설정에서 읽어 넘긴다: v1.3.1까지의 install.sh는 바깥으로 가는 길이 없으면 주소를 찾다가 멈춘다(rollback이 그것을 부른다).
+    # 설정이 이미 있으면 이 주소는 안내에만 쓰인다. 다른 모양으로 적어 읽지 못해도(web: {host: …}) 빈 채로 넘기지 않는다
+    bind="$(awk '/^  host:/{gsub(/["\x27]/, "", $2); print $2; exit}' "$ETC/soc.yaml" 2>/dev/null || true)"; [ ! -f "$ETC/soc.yaml" ] || bind="${bind:-127.0.0.1}"
     bash "$src/scripts/install.sh" --no-start ${bind:+--bind "$bind"}
     systemctl restart $UNITS; sleep 4
     # 켜지다 죽기를 되풀이하는 서비스는 볼 때에 따라 켜진 것으로 보인다. 4초를 두고 같은 프로세스가 살아 있는지 본다
     p1="$(systemctl show -p MainPID --value $UNITS)"; sleep 4; p2="$(systemctl show -p MainPID --value $UNITS)"; "$0" status
     if [ "$p1" != "$p2" ] || grep -qx 0 <<< "$p2"; then
+      if [ -n "${HNSOC_ROLLING_BACK:-}" ]; then echo "되돌린 코드의 서비스도 켜지지 않습니다. 까닭: journalctl -u hnsoc-web -u hnsoc-ingest -n 50   설정이나 DB의 문제일 수 있습니다. 백업에서 되살리기: sudo soc-ctl restore <백업 파일>" >&2; exit 1; fi
       echo "새 코드(v$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$APP/soc/config.py"))의 서비스가 켜지지 않습니다. 까닭: journalctl -u hnsoc-web -u hnsoc-ingest -n 50   되돌리기: sudo soc-ctl rollback" >&2; exit 1
     fi
     ;;
@@ -114,7 +116,7 @@ PY
     tmp="$(mktemp -d /opt/hnsoc-rollback.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
     cp -a "$APP.prev/." "$tmp/"
     echo "되돌릴 버전: v$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$tmp/soc/config.py")"
-    "$0" update "$tmp"
+    HNSOC_ROLLING_BACK=1 "$0" update "$tmp"
     ;;
   verify)
     # 설치본이 설치 때 기록한 목록(sha256)과 같은지 본다: 바뀐 파일, 없어진 파일, 목록에 없는 파일, 따로 복사된 유닛·명령.

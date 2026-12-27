@@ -143,7 +143,7 @@ class Tail:
                             + (f" (unreadable: {', '.join(unreadable[-3:])})" if unreadable else ""), "")
             files = [(p, mtime) for p, mtime in files if mtime * 1000 >= (ck["updated"] or 0) // 1000 * 1000]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
             # 체크포인트와 같은 1초에 끝난 파일은 이미 읽은 것일 수도 있다. 로그는 번호로 걸러지지만 깨진 줄에는 번호가 없다. 파일 하나에는 하루 치가 들어 있다
-            self.again = {p.removesuffix(".gz"): int(mtime * 1000) - 86400_000 for p, mtime in files if mtime * 1000 <= (ck["updated"] or 0) // 1000 * 1000 + 999}
+            self.again = {p.removesuffix(".gz"): int(mtime * 1000) - 86400_000 for p, mtime in files if int(mtime) <= (ck["updated"] or 0) // 1000}
             return [(p, 0) for p, _ in files]
         return [(p, start if i == 0 else 0) for i, (p, _) in enumerate(files)]
 
