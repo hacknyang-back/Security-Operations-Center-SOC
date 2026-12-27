@@ -1,25 +1,23 @@
 # NEXT — 다시 시작할 때 먼저 읽는 파일
 
-기준: 2026-12-25.
+기준: 2026-12-27.
 
 ## 지금 상태
 
-- **v1.3.1**(2026-12-26)은 마스코트 그림만 바꾼 판이다. 설치본에서 확인하지 않았다. 다음에 설치본에 올릴 때는 1.3.1로 올리고 `docs/DEVELOPMENT.md` 5절의 점검을 함께 돌린다.
-- **v1.3.0을 릴리스했다**(2026-12-25, 사용자 지시, PR 2). 디자인 네 개(HSF 1.3.0)와 앞 점검에서 남긴 약점을 고친 판이다. 태그 `v1.3.0`과 GitHub Release가 있다. 앞 판은 같은 날의 v1.2.0(PR 1).
-- 실제 Wazuh Manager를 깐 우분투 22.04(GitHub Actions)에서 v1.2.0 설치본을 v1.3.0으로 올려 확인했다. **실습망의 SOC VM에는 아직 올리지 않았다.** 아래 1번이 먼저다. 3월에 한다(사용자 결정).
-- 검사 기록 `VERIFICATION.md` 맨 위 · 찾은 것 `docs/SECURITY_LESSONS.md` · 결정 `docs/DECISIONS.md` 33번 · 변경 기록 `CHANGELOG.md` 맨 위 · 남은 확인 `docs/TO_VERIFY.md` · 증거 `evidence/release-1.3.0/`.
+- **v1.4.0을 릴리스했다**(2026-12-27, 사용자 지시). 새 기능은 없다. 정답을 먼저 적은 이야기로 채점하고, 장애를 겹쳐 깨 보고, 드러난 것을 고친 판이다.
+- 실제 Wazuh Manager를 깐 우분투(GitHub Actions)에서 새로 설치, v1.3.1에서 올리기, 실패한 뒤 되돌리기를 확인했다. **실습망의 SOC VM에는 아직 올리지 않았다.** 아래 1번이 먼저다. 3월에 한다(사용자 결정).
+- 지키는 규칙 `docs/RULES.md` · 숫자와 채점표 `docs/PERFORMANCE_v1.4.0.md` · 검사 기록 `VERIFICATION.md` 맨 위 · 찾은 것 `docs/SECURITY_LESSONS.md` 29~40번 · 결정 `docs/DECISIONS.md` 34, 35번 · 남은 확인 `docs/TO_VERIFY.md` · 증거 `evidence/release-1.4.0/`.
 - 묶음은 GitHub Release와 이 PC의 `dist/`에 있다(`dist/`는 git에 넣지 않는다).
 
 ## 그다음 할 일
 
-1. 실습망의 설치본에 1.3.0 올리기: 묶음을 풀고 그 폴더에서 `sudo soc-ctl backup` → `sudo soc-ctl update "$PWD"` → `sudo bash scripts/verify_install.sh` → `sudo soc-ctl verify`. 문제가 있으면 `sudo soc-ctl rollback`. 이어서 `docs/TO_VERIFY.md`의 NOT RUN과 `docs/DEVELOPMENT.md` 5절의 릴리스 전 점검.
-2. 실제 AI Provider로 사건 한 건 분석(`docs/TO_VERIFY.md` 6번).
-3. viewer의 흔한 단어 검색을 실제 로그가 많이 쌓인 설치본에서 다시 재기: v1.2.0은 183만 건에서 7일 `sshd`가 25초였다. v1.3.0은 만들어 낸 100만 건에서 1초 안이고, 올린 뒤 예전 로그를 확인하는 약 2분 동안은 8초에 멈춘다(`soc/maskcheck.py`).
-4. 화면 응답: 로그 183만 건에서 개요 약 1초, 경보 7일 0.8초, `sshd` 7일 검색 1.4초(v1.1.2와 같다). 데이터 소스 요약처럼 집계할지는 쓰기 비용을 먼저 재고 정한다.
-5. 로드맵 11의 남은 것: 4 GiB 부하 한계 재측정, 재부팅 뒤 복원, 백업·복원, 서로 다른 컴퓨터의 노드.
-6. 로드맵 08: 제품군 연동.
-
-7. 설치 스크립트(`scripts/install.sh`)가 빼는 폴더에 `memory/` 더하기. 개발할 때만 쓰는 폴더라 설치본에 필요 없다. 묶음에는 이미 들어가지 않는다.
+1. 실습망의 설치본에 1.4.0 올리기: 묶음을 풀고 그 폴더에서 `sudo soc-ctl backup` → `sudo soc-ctl update "$PWD"` → `sudo soc-ctl status` → `sudo bash scripts/verify_install.sh` → `sudo soc-ctl verify`. 문제가 있으면 `sudo soc-ctl rollback`. 이어서 `docs/TO_VERIFY.md`의 NOT RUN과 `docs/DEVELOPMENT.md` 5절의 릴리스 전 점검.
+2. 실제로 쌓인 로그에서 사건을 하나씩 보며 잘못 울린 것을 세기(`docs/TO_VERIFY.md` 8번). 채점표는 만들어 낸 이야기라서, 문턱을 더 고치려면 실제 비율이 있어야 한다.
+3. 아직 놓치는 것: 하루 24번 아래로 두드리거나 주소마다 한 번씩만 쓰는 공격. 횟수로는 정상 자동 작업과 가를 수 없다. 규칙 엔진 쪽(로드맵 09)에서 다른 신호와 함께 본다.
+4. 화면에서 가장 느린 것은 경보 7일(100만 건에서 0.4~0.9초)이다. 색인을 더하는 것과 나눠 묶는 것은 나아지지 않았다(DECISIONS 35). 데이터 소스처럼 시간별로 모아 두는 방법이 남았고, 쓰기 비용을 먼저 잰다.
+5. 실제 AI Provider로 사건 한 건 분석(`docs/TO_VERIFY.md` 6번).
+6. 로드맵 11의 남은 것: 4 GiB 부하 한계 재측정, 재부팅 뒤 복원, 서로 다른 컴퓨터의 노드.
+7. 로드맵 08: 제품군 연동.
 
 판을 낼 때는 발행 문을 지난다. 차례는 `CLAUDE.md`의 "끝날 때"와 `docs/DEVELOPMENT.md` 7절에 있다.
 
