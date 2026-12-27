@@ -39,12 +39,9 @@ def head_hash_of(f):
     return hashlib.sha256(head[:-1] if head.endswith(b"\n") else head).hexdigest()[:16] if head.endswith(b"\n") or len(head) == HEAD_MAX else None
 
 
-def same_file(ck, inode, head):
-    """체크포인트가 가리키는 파일인가. inode는 지운 파일의 번호가 새 파일에 다시 쓰이므로 적어 둔 첫 줄이 없을 때만 본다.
-    한 줄도 읽지 않은 체크포인트는 아무 파일도 가리키지 않는다: 그 시각 뒤에 쓰인 파일을 모두 읽는다."""
-    if not ck["head_hash"] and not ck["offset"]:
-        return False
-    return ck["head_hash"] == head if ck["head_hash"] else ck["inode"] == inode
+def blank(b):
+    """한 글자만 되풀이되는 덩어리인가. 바깥 프로그램이 파일을 잘라 앞이 NUL로 채워지면 이틀 치 파일의 첫머리가 똑같다: 이런 것으로는 파일을 알아볼 수 없다."""
+    return len(set(b.rstrip(b"\n"))) <= 1
 
 
 def tail_of(b):
@@ -106,7 +103,7 @@ class Tail:
             ck = self.c.execute("SELECT inode, offset, head_hash, updated FROM checkpoints WHERE path=?", (self.path,)).fetchone()
             offset, missed = 0, []
             if ck:
-                if same_file(ck, st.st_ino, head) and st.st_size >= ck["offset"] and self._same_spot(f, ck) is not False:
+                if st.st_size >= ck["offset"] and self._is_read(ck, st.st_ino, head, f):
                     offset = ck["offset"]
                 else:
                     missed = self._missed_files(ck, st.st_ino, head, f)  # 중단된 동안 회전됨 → 그 사이의 파일부터
@@ -131,24 +128,37 @@ class Tail:
                     found[key] = p
         return [found[k] for k in sorted(found)]
 
-    def _same_spot(self, f, ck):
-        """체크포인트까지 읽은 자리의 바로 앞이 적어 둔 것과 같은가. 알 수 없으면(적어 둔 것이 없거나, 파일이 그보다 짧거나 깨졌으면) None.
-        첫 줄만으로는 모자란다: 바깥 프로그램이 파일을 잘라 앞이 NUL로 채워지면 이틀 치 파일의 첫머리가 똑같다."""
+    def _is_read(self, ck, inode, head, f):
+        """체크포인트가 가리키는 파일인가. 맞으면 True, 아니면 False, 내용만으로 알아볼 수 없으면 None.
+        보통은 첫 줄로 안다(시각과 번호가 들어 있다). 첫머리가 똑같은 덩어리이거나 끝나지 않은 줄 하나뿐이면 마지막으로 읽은 자리의 바로 앞까지 견준다.
+        inode는 지운 파일의 번호가 새 파일에 다시 쓰이므로 다른 것이 없을 때만 본다. 한 줄도 읽지 않은 체크포인트는 아무 파일도 가리키지 않는다: 그 시각 뒤에 쓰인 파일을 모두 읽는다."""
+        if not ck["head_hash"] and not ck["offset"] or ck["head_hash"] and ck["head_hash"] != head:
+            return False
+        if ck["head_hash"]:
+            f.seek(0)
+            if not blank(f.read(HEAD_MAX).partition(b"\n")[0]):
+                return True
         r = self.c.execute("SELECT value FROM meta WHERE key=?", (f"tail:{self.path}",)).fetchone()
-        at, _, tail = (r[0] if r else "").partition(":")
-        if not tail or int(at) != ck["offset"]:      # 이것을 모르는 예전 판이 그 뒤로 읽었다
-            return None
-        n = int(tail.split(":")[0])
-        try:
-            f.seek(ck["offset"] - n)
-            got = f.read(n)
-        except UNREADABLE:
-            return None
-        return tail_of(got) == tail if len(got) == n else None
+        at, _, tail = (r[0] if r else "").rpartition("|")
+        if tail and at == f"{ck['offset']}|{ck['head_hash']}":      # 아니면 이것을 모르는 예전 판이 그 뒤로 읽었다
+            n = int(tail.split(":")[0])
+            try:
+                f.seek(ck["offset"] - n)
+                got = f.read(n)
+            except UNREADABLE:
+                got = b""
+            if len(got) == n and tail_of(got) != tail:
+                return False
+            if len(got) == n and not blank(got):
+                return True
+        return None if ck["head_hash"] else ck["inode"] == inode
 
     def _missed_files(self, ck, live_inode, live_head, live):
         """체크포인트가 가리키는 파일의 남은 부분과 그 뒤의 파일들. 오늘 파일은 날짜 폴더에도 하드링크로 있으므로 뺀다."""
         files, start, unreadable, sure = [], None, [], False
+        second = (ck["updated"] or 0) // 1000 * 1000
+        updated = second - 1000      # 커널은 파일의 시각을 몇 ms 늦게 적는다: 초가 바뀔 때 쓰인 줄은 체크포인트보다 앞선 것으로 보인다
+        maybe = self._is_read(ck, live_inode, live_head, live) is None      # 알아볼 수 없는 후보가 있다: 처음부터 다 읽는다. 이미 저장한 로그는 번호로 걸러진다
         for p in map(self._present, self._rotated_files()):
             try:
                 st = os.stat(p)
@@ -159,9 +169,11 @@ class Tail:
                         head = head_hash_of(f)
                         if live_head and head == live_head and prefix_of(f, live):
                             continue
-                        spot = self._same_spot(f, ck) if same_file(ck, st.st_ino, head) else False
-                    if spot or spot is None and start is None:
-                        files, start, sure = [], ck["offset"], bool(spot)   # 이보다 오래된 파일은 이미 읽었다
+                        same = self._is_read(ck, st.st_ino, head, f)
+                    if same:
+                        files, start, sure = [], ck["offset"], True   # 이보다 오래된 파일은 이미 읽었다
+                    elif same is None and start is None and st.st_mtime * 1000 >= updated - 86400_000:
+                        files, start = [x for x in files if x[1] * 1000 >= updated], 0      # 그 앞이라도 체크포인트 뒤에 쓰인 것은 읽지 않은 것이다
                 files.append((p, st.st_mtime))
             except UNREADABLE as e:
                 log.warning("rotated candidate %s: %s", p, e)
@@ -169,14 +181,15 @@ class Tail:
                 if start is not None:
                     files.append((p, 0))  # 그 뒤의 파일이면 읽을 차례에 오류로 남는다
         if start is None:
-            if not self.finished and (ck["offset"] > 0 or ck["head_hash"]):
+            if not maybe and not self.finished and (ck["offset"] > 0 or ck["head_hash"]):
                 self._error(ck["offset"], "rotated file not found; events after checkpoint may be lost"
                             + (f" (unreadable: {', '.join(unreadable[-3:])})" if unreadable else ""), "")
-            files = [(p, mtime) for p, mtime in files if mtime * 1000 >= (ck["updated"] or 0) // 1000 * 1000]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
-            # 체크포인트와 같은 1초에 끝난 파일은 이미 읽은 것일 수도 있다. 로그는 번호로 걸러지지만 깨진 줄에는 번호가 없다. 파일 하나에는 하루 치가 들어 있다
-            self.again = {p.removesuffix(".gz"): int(mtime * 1000) - 86400_000 for p, mtime in files if int(mtime) <= (ck["updated"] or 0) // 1000}
-            return [(p, 0) for p, _ in files]
-        return [(p, start if i == 0 else 0) for i, (p, _) in enumerate(files)]
+            files = [(p, mtime) for p, mtime in files if mtime * 1000 >= updated]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
+        # 이미 읽었을지도 모르는 파일: 체크포인트와 같은 때에 끝났거나, 알아볼 수 없는 것. 로그는 번호로 걸러지지만 깨진 줄에는 번호가 없다. 파일 하나에는 하루 치가 들어 있다
+        self.again = {} if sure else {p.removesuffix(".gz"): int(mtime * 1000) - 86400_000 for p, mtime in files if start == 0 or int(mtime) * 1000 <= second}
+        if maybe and not sure:
+            self.again[self.path] = updated - 86400_000
+        return [(p, (start or 0) if i == 0 else 0) for i, (p, _) in enumerate(files)]
 
     @staticmethod
     def _present(p):
@@ -219,6 +232,7 @@ class Tail:
             endless = len(self.old_buf) >= MAX_LINE and b"\n" not in self.old_buf
             if endless:
                 self._error(offset, f"line longer than {MAX_LINE >> 20} MiB skipped ({len(self.old_buf)} bytes)", "")
+                self._save_checkpoint(self.old_id[0], offset + len(self.old_buf), self.old_id[1], self.old_buf[-MARK:])
             new = offset + len(self.old_buf) if endless else self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0],
                                                                                again=self.again.get(path.removesuffix(".gz")))
             self.old_buf = self.old_buf[new - offset:]
@@ -236,7 +250,7 @@ class Tail:
 
     def _save_checkpoint(self, inode, offset, head, tail=b""):
         self.c.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)", (self.path, inode, offset, head, db.now_ms()))
-        self.c.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"tail:{self.path}", f"{offset}:{tail_of(tail)}" if tail else ""))
+        self.c.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"tail:{self.path}", f"{offset}|{head}|{tail_of(tail)}" if tail else ""))
 
     # ---- 읽기·반입 -------------------------------------------------------
     def poll(self):
@@ -265,7 +279,7 @@ class Tail:
             if self.head is None:
                 self.head = head_hash_of(self.f)
             try:
-                self.offset = self._ingest_chunk(data, self.offset, self.head)
+                self.offset = self._ingest_chunk(data, self.offset, self.head, again=self.again.get(self.path))
             finally:      # 도중에 DB 오류가 나도 저장된 데까지는 나아갔다
                 self.mark = (self.mark + data[max(0, self.offset - start - MARK):self.offset - start])[-MARK:]
         if self.offset == start:  # 진전 없음(빈 읽기, 또는 개행 없는 꼬리뿐): 회전됐는지 확인

@@ -74,9 +74,9 @@ def test_without_one_transaction_for_lines_and_place(monkeypatch):
     """읽은 자리를 로그와 따로 적으면, 그 사이에 꺼질 때 잃거나 건너뛴다."""
     real = ingest.Tail._ingest_chunk
 
-    def first_the_place(self, data, base, file_id, final=False, inode=None):
+    def first_the_place(self, data, base, file_id, final=False, inode=None, again=None):
         self._save_checkpoint(inode or self.inode, base + data.rfind(b"\n") + 1, file_id)
-        return real(self, data, base, file_id, final, inode)
+        return real(self, data, base, file_id, final, inode, again)
     monkeypatch.setattr(ingest.Tail, "_ingest_chunk", first_the_place)
     assert any("저장되지 않음" in m.replay([["attack", "001"], ["ingest", ["die", k]]]) for k in range(2, 12))
 

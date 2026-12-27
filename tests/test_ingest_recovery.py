@@ -463,7 +463,7 @@ def test_checkpoint_written_by_an_older_version_is_still_understood(env):
     c, path, _ = env
     write(path, 1, 2)
     drain(Tail(c, path, "alert", ICFG), 3)
-    for old in ("DELETE FROM meta WHERE key LIKE 'tail:%'", "UPDATE meta SET value='7:3:0123456789abcdef' WHERE key LIKE 'tail:%'"):
+    for old in ("DELETE FROM meta WHERE key LIKE 'tail:%'", "UPDATE meta SET value='7|x|3:0123456789abcdef' WHERE key LIKE 'tail:%'"):
         c.execute(old)
         write(path, 3)
         rotate(path, "01" if old.startswith("DELETE") else "02", gz=True)
@@ -471,3 +471,47 @@ def test_checkpoint_written_by_an_older_version_is_still_understood(env):
         drain(Tail(c, path, "alert", ICFG), 6)
         assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 5)]
         assert c.execute("SELECT count(*) FROM ingest_errors").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("gz", [False, True])
+@pytest.mark.parametrize("stalled", [False, True])
+def test_nothing_but_the_same_long_line_was_read_before_the_next_days(env, gz, stalled):
+    """읽은 것이 똑같은 덩어리뿐이면 어느 날의 파일을 읽던 것인지 알 수 없다. 짐작해서 건너뛰지 않고 다 읽는다."""
+    c, path, _ = env
+    def nul():
+        with open(path, "a") as f:
+            f.write("\0" * 200_000 + "\n")
+    nul()
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 4)
+    if stalled:                      # 첫날은 그것뿐이었고, 이튿날을 통째로 보지 못했다
+        rotate(path, "01", gz=gz)
+        nul()
+    write(path, 1, 2)
+    rotate(path, "02", gz=gz)
+    nul()
+    write(path, 3)
+    drain(t if stalled and not gz else Tail(c, path, "alert", ICFG), 12)
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)]
+    assert c.execute("SELECT count(*) FROM ingest_errors WHERE line=''").fetchone()[0] == 0      # 빠진 것이 없으니 빠졌다고 하지 않는다
+    drain(Tail(c, path, "alert", ICFG), 5)
+    assert c.execute("SELECT count(*) FROM events").fetchone()[0] == 3
+
+
+def test_a_plain_day_between_two_that_start_alike_is_read(env):
+    """똑같은 덩어리로 시작하는 두 날 사이의 평범한 하루도 빠뜨리지 않는다."""
+    c, path, _ = env
+    def nul():
+        with open(path, "a") as f:
+            f.write("\0" * 200_000 + "\n")
+    nul()
+    drain(Tail(c, path, "alert", ICFG), 4)
+    rotate(path, "01")
+    write(path, 1, 2)
+    rotate(path, "02")
+    nul()
+    write(path, 3)
+    rotate(path, "03")
+    nul()
+    drain(Tail(c, path, "alert", ICFG), 12)
+    assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)]
