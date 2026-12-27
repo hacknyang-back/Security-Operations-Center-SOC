@@ -5,7 +5,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import humanize, incidents, store
+from .. import humanize, incidents, soar, store
 from ..db import now_ms
 from ..wazuh import WazuhError
 from ..masking import mask
@@ -40,7 +40,7 @@ def dashboard(ctx: Ctx = Depends(need())):
                      " sum(status!='closed' AND assignee IS NULL) unassigned,"
                      " sum(severity='critical' AND status='investigating') critical FROM incidents WHERE is_test=0").fetchone()
     return render(ctx, "dashboard.html", hist=hist, tot=tot, inc=inc, runs=runs, agents=agents, todo=todo, n_sources=len(sources),
-                  anomalies=collection_anomalies(w, sources, ingest, delay, (h := topbar_health(c))["ingest"], h),
+                  anomalies=collection_anomalies(w, sources, ingest, delay, (h := topbar_health(c))["ingest"], h, soar.unreleased(c, now)),
                   open_inc=c.execute(f"SELECT i.*, {incidents.HOST_SQL} FROM incidents i WHERE is_test=0 AND status!='closed'"
                                      " ORDER BY risk_score DESC, id DESC LIMIT 6").fetchall(),
                   sev=top["sev"], f=f, top_rules=top["rules"], rule_names=top["names"], top_agents=top["agents"],
@@ -54,7 +54,7 @@ DELAY_LIMIT_MS = 10_000  # 반입 지연 기준(제품 목표 p95 10초)
 NODE_HOURS = 6      # 24시간 가운데 이만큼 들어오던 노드가 한 시간 동안 아무것도 보내지 않으면 끊긴 것으로 본다
 
 
-def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None):
+def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None, stuck=()):
     """수집 이상: 끊긴 에이전트, 0건 소스, 반입 지연. 전부 Manager 상태와 실제 수신 기록에서 나온 사실만 싣는다.
     반환: [(등급 bad|warn, 제목, 설명, 링크)]"""
     out, agents = [], (w.agents if w else [])
@@ -62,11 +62,13 @@ def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None):
         out.append(("bad", "Wazuh Manager API 응답 없음", "에이전트 연결 상태를 확인할 수 없습니다.", "/health"))
     if ingest_state == "down":
         out.append(("bad", "반입기(hnsoc-ingest)가 멈춰 있습니다", "새 로그가 화면에 들어오지 않습니다.", "/health"))
-    elif w.status == "warn":
+    if w and w.status == "warn":
         out.append(("bad", "Wazuh Manager의 필수 데몬이 멈춰 있습니다", w.error or "", "/health"))
     trouble = (health or {}).get("trouble", ())
     if "detect" in trouble:
         out.append(("bad", "상관분석이 멈췄거나 밀려 있습니다", "들어온 경보를 아직 사건으로 판단하지 못했습니다.", "/correlation"))
+    if stuck:
+        out.append(("bad", "풀렸는지 확인하지 못한 차단이 있습니다", "대상에서 방화벽 상태를 직접 확인하세요.", f"/runs/{stuck[-1]}"))
     if "gaps" in trouble:
         out.append(("bad", "로그가 빠졌을 수 있는 구간이 있습니다", f"최근 24시간에 {health['gaps']}번. 그동안의 공격은 이 화면에 없을 수 있습니다.", "/health"))
     if "quiet" in trouble and ingest_state != "down":

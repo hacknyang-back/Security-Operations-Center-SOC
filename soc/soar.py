@@ -4,6 +4,7 @@ pending → running → waiting_approval → running → verifying → succeeded
 서비스 재시작 시 진행 중이던 실행은 interrupted로 표시하고 자동 재실행하지 않는다.
 API 성공 ≠ 대응 성공: verify가 독립 관측으로 효과를 확인한 경우에만 succeeded.
 """
+import collections
 import glob
 import hashlib
 import ipaddress
@@ -12,6 +13,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -20,6 +22,7 @@ import yaml
 from . import auth, config, incidents, related, store
 from .db import now_ms, rollback
 from .normalize import loads
+from .wazuh import WazuhError
 
 log = logging.getLogger("hnsoc.soar")
 ACTIVE = ("pending", "running", "waiting_approval", "verifying")
@@ -32,6 +35,23 @@ def new_pool():
 
 _pool = new_pool()
 _state = {}
+_live, _live_lock = collections.Counter(), threading.Lock()      # 이 프로세스가 맡고 있는 실행. 여기 없는데 '실행 중'이면 끝맺지 못하고 죽은 것이다
+
+
+def _take(run_id, n=1):
+    with _live_lock:
+        _live[run_id] += n
+        if _live[run_id] <= 0:
+            del _live[run_id]
+
+
+def _submit(run_id):
+    """맡았다고 먼저 적은 다음(부르는 쪽의 커밋 전) 줄에 세운다."""
+    try:
+        _pool.submit(_safe_execute, run_id)
+    except BaseException:
+        _take(run_id, -1)
+        raise
 
 
 class ActionError(Exception):
@@ -137,14 +157,101 @@ def _fw_drop(ctx, p):
     ag = w.agent(p["agent_id"])
     if not ag or ag.get("status") != "active":
         raise ActionError(f"에이전트 {p['agent_id']}가 active 상태가 아닙니다.")
-    t0 = now_ms()
     # Windows 에이전트는 firewall-drop이 없다 → netsh.exe(Windows 방화벽 인바운드 차단 규칙)
     program = "netsh" if (ag.get("os") or {}).get("platform") == "windows" else "firewall-drop"
     name, default = AR_PROGRAMS[program]["command"]
-    data = w.active_response(p["agent_id"], ctx["cfg"].get("soar", {}).get(name, default),
-                             alert={"data": {"srcip": p["src_ip"]},
-                                    "rule": {"id": "100900", "description": f"HNSOC SOAR run {ctx['run_id']}"}})
-    return {"requested_at": t0, "api": data, "owner": "hnsoc-soar", "program": program}
+    command = ctx["cfg"].get("soar", {}).get(name, default)
+    t0, seconds = now_ms(), int((re.search(r"[0-9]+$", command) or ["180"])[0])
+    claim = {"requested_at": t0, "owner": "hnsoc-soar", "program": program, "timeout": seconds}
+    _claim(ctx, p, claim)
+    try:
+        data = w.active_response(p["agent_id"], command, alert={"data": {"srcip": p["src_ip"]},
+                                 "rule": {"id": "100900", "description": f"HNSOC SOAR run {ctx['run_id']}"}})
+    except WazuhError as e:
+        if not e.unknown:      # Manager가 받아들이지 않았다. 차단은 없다
+            ctx["db"].execute("UPDATE run_steps SET response=NULL WHERE run_id=? AND status='running'", (ctx["run_id"],))
+        raise
+    return {**claim, "api": data}
+
+
+RELEASE_GRACE_MS = 60_000      # 만료 뒤 해제 경보가 들어올 때까지 기다려 주는 시간
+WATCH_MS = 86400_000           # 풀렸는지 확인하지 못한 차단을 이만큼 지켜본다
+
+
+def _blocks(c, since):
+    """대상에 남아 있을 수 있는 차단 요청: [(단계, 입력, 응답)]. 응답을 모르는 요청도 들어간다. 해제가 확인된 것은 빠진다."""
+    out = []
+    for s in c.execute("SELECT s.*, r.status run_status, r.incident_id FROM run_steps s JOIN playbook_runs r ON r.id=s.run_id"
+                       " WHERE s.action='wazuh.ar.firewall_drop' AND s.response IS NOT NULL AND s.started>=? ORDER BY s.id", (since,)):
+        try:
+            p, resp = json.loads(s["request"]), json.loads(s["response"])
+            resp.setdefault("requested_at", s["started"])
+            resp.setdefault("timeout", 180)
+            if resp.get("release") != "seen":
+                out.append((s, p, resp))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def _claim(ctx, p, claim):
+    """보내기 직전에 '결과를 모름'으로 먼저 적는다: 여기서 끊겨도 보냈을 수 있다는 기록이 남고, 같은 노드의 같은 주소를 둘이 함께 차단하지 못한다."""
+    c = ctx["db"]
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        for s, q, resp in _blocks(c, claim["requested_at"] - WATCH_MS):
+            if (s["run_id"] != ctx["run_id"] and q["agent_id"] == p["agent_id"] and _same_ip(ipaddress.ip_address(p["src_ip"]), q["src_ip"])
+                    and claim["requested_at"] < resp["requested_at"] + resp["timeout"] * 1000 + RELEASE_GRACE_MS and not _released(ctx, q, resp)):
+                raise ActionError(f"서버 측 차단: 실행 #{s['run_id']}이 같은 대상을 이미 차단했고 아직 풀린 것이 확인되지 않았습니다.")
+        c.execute("UPDATE run_steps SET response=? WHERE run_id=? AND status='running'", (json.dumps({**claim, "result": "unknown"}), ctx["run_id"]))
+        c.execute("COMMIT")
+    except BaseException:
+        rollback(c)
+        raise
+
+
+def _released(ctx, p, resp):
+    """이 차단의 해제 경보. 적용을 봤으면 그 뒤에 온 것만 센다(바로 앞 차단의 해제가 섞이지 않게)."""
+    add = _ar_alert(ctx, p, resp, "add")
+    return _ar_alert(ctx, p, resp, "delete", after=add["ts"] if add else resp["requested_at"])
+
+
+def unreleased(c, now):
+    """풀릴 때가 지났는데 해제를 확인하지 못한 차단의 실행 번호."""
+    return [s["run_id"] for s, _, resp in _blocks(c, now - WATCH_MS) if resp.get("release") == "missing"]
+
+
+def watch_unblocks(c, now=None):
+    """실행이 중지되거나 실패하거나 서비스가 다시 떠서 해제를 기다리는 이가 없는 차단을 대신 지켜보고, 풀렸는지 못 풀었는지 한 번씩 알린다."""
+    now = now or now_ms()
+    for s, p, resp in _blocks(c, now - WATCH_MS):
+        if s["run_status"] in ACTIVE or resp["requested_at"] > now:
+            continue
+        r = _released({"db": c}, p, resp)
+        late = now > resp["requested_at"] + resp["timeout"] * 1000 + RELEASE_GRACE_MS
+        if not r and (not late or resp.get("release") == "missing"):
+            continue
+        done = c.execute("SELECT 1 FROM run_steps WHERE run_id=? AND action='wazuh.ar.await_unblock' AND status='succeeded'", (s["run_id"],)).fetchone()
+        text = (f"실행 #{s['run_id']}: {p['src_ip']} 차단 해제를 확인했습니다 (규칙 {r['rule_id']}, {r['uid']})" if r else
+                f"실행 #{s['run_id']}: {p['src_ip']} 차단이 풀릴 시간이 지났지만 해제를 확인하지 못했습니다. 에이전트 {p['agent_id']}에서 방화벽을 직접 확인하세요")
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("UPDATE run_steps SET response=? WHERE id=?", (json.dumps({**resp, "release": "seen" if r or done else "missing"}, ensure_ascii=False, default=str), s["id"]))
+            if not done:      # 플레이북이 스스로 확인하고 끝난 것은 이미 알렸다
+                incidents.tl(c, s["incident_id"], "response", "soar", text, "automation", ref=f"run:{s['run_id']}")
+                auth.audit(c, "soar", "soar.released" if r else "soar.release_missing", f"run:{s['run_id']}", dict(p), actor_type="automation")
+            c.execute("COMMIT")
+        except BaseException:
+            rollback(c)
+            raise
+
+
+def close_orphans(c):
+    """맡은 이가 없는데 '실행 중'인 실행을 중단으로 끝맺는다(실행기가 DB 오류로 끝맺지 못하고 죽은 경우)."""
+    with _live_lock:
+        live = set(_live)
+    return _interrupt(c, [r for r in c.execute("SELECT * FROM playbook_runs WHERE status IN ('pending','running','verifying')").fetchall() if r["id"] not in live],
+                      "실행기가 끝맺지 못하고 멈춤")
 
 
 # 요청한 프로그램별로 받아들이는 관측 규칙. netsh.exe는 전용 규칙이 없어 657(add·delete 공용)로 온다.
@@ -160,14 +267,14 @@ def _dig(d, *keys):
     return d
 
 
-def _ar_alert(ctx, p, resp, command):
+def _ar_alert(ctx, p, resp, command, after=None):
     """대상 에이전트의 active-responses.log가 Wazuh를 거쳐 들어온 경보(독립 관측)로 효과를 확인.
     요청한 프로그램의 규칙만 받고, 원문 JSON을 풀어 프로그램·명령·출발지가 모두 같은 경보만 근거로 삼는다."""
     program = resp.get("program", "firewall-drop")  # 이 필드가 생기기 전의 실행 기록은 모두 firewall-drop이다
     rows = ctx["db"].execute(
         "SELECT uid, ts, rule_id, raw FROM ev.events WHERE kind='alert' AND agent_id=? AND rule_id=? AND ts>=?"
         " AND raw LIKE ? ORDER BY ts LIMIT 50",
-        (p["agent_id"], AR_PROGRAMS[program][command], resp["requested_at"] - 2000, f'%"{p["src_ip"]}"%')).fetchall()
+        (p["agent_id"], AR_PROGRAMS[program][command], resp["requested_at"] - 2000 if after is None else after, f'%"{p["src_ip"]}"%')).fetchall()
     for r in rows:
         try:
             d = loads(r["raw"]).get("data")
@@ -209,13 +316,13 @@ def _await_unblock(ctx, p):
     if not step:
         raise ActionError("확인할 차단 단계가 없습니다.")
     prev = json.loads(step["response"])
-    return {"requested_at": prev["requested_at"], "program": prev.get("program", "firewall-drop")}
+    return {"requested_at": prev["requested_at"], "program": prev.get("program", "firewall-drop"), "timeout": prev.get("timeout", 180)}
 
 
 def _unblock_verify(ctx, p, resp):
     if _netsh_no_effect(ctx, p, resp):  # 경고가 적용 경보보다 늦게 반입된 경우를 여기서 한 번 더 거른다
         return False, NO_EFFECT
-    r = _ar_alert(ctx, p, resp, "delete")
+    r = _released(ctx, p, resp)
     if r:
         incidents.add_evidence(ctx["db"], ctx["incident_id"], [r["uid"]], ctx["actor"], ctx["actor_type"], "차단 해제 관측")
         return True, f"timeout 만료로 차단 해제 관측 (규칙 {r['rule_id']}, {r['uid']})"
@@ -474,24 +581,32 @@ def request_run(c, cfg, playbook_id, incident_id, target, actor, actor_type="hum
         if why:
             auth.audit(c, actor, "soar.blocked", f"incident:{incident_id}", {"playbook": playbook_id, "why": why}, actor_type=actor_type)
             raise ActionError(f"서버 측 차단: {why}")
-    tkey = json.dumps(target, sort_keys=True)
+    tkey, run_id = json.dumps(target, sort_keys=True), None
+    c.execute("BEGIN IMMEDIATE")      # 실행과 단계와 기록은 함께 남거나 함께 없다
     try:
         cur = c.execute(
             "INSERT INTO playbook_runs(playbook,incident_id,target,status,params,params_hash,definition,requested_by,"
             "actor_type,created) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (playbook_id, incident_id, tkey, "pending", tkey, _hash(definition, target, tkey),
              json.dumps(definition, ensure_ascii=False), actor, actor_type, now_ms()))
-    except sqlite3.IntegrityError:
-        raise ActionError("같은 사건·플레이북·대상의 실행이 이미 진행 중입니다(중복 실행 방지).")
-    run_id = cur.lastrowid
-    for i, s in enumerate(definition["steps"]):
-        c.execute("INSERT INTO run_steps(run_id,idx,step_id,action) VALUES (?,?,?,?)",
-                  (run_id, i, s["id"], s.get("action") or "approval"))
-    auth.audit(c, actor, "soar.request", f"run:{run_id}", {"playbook": playbook_id, "incident": incident_id, "target": target},
-               actor_type=actor_type)
-    incidents.tl(c, incident_id, "response", actor, f"플레이북 '{pb.get('name', playbook_id)}' 실행 요청 (#{run_id})", actor_type,
-                 ref=f"run:{run_id}")
-    _pool.submit(_safe_execute, run_id)
+        _take(cur.lastrowid)
+        run_id = cur.lastrowid
+        for i, s in enumerate(definition["steps"]):
+            c.execute("INSERT INTO run_steps(run_id,idx,step_id,action) VALUES (?,?,?,?)",
+                      (run_id, i, s["id"], s.get("action") or "approval"))
+        auth.audit(c, actor, "soar.request", f"run:{run_id}", {"playbook": playbook_id, "incident": incident_id, "target": target},
+                   actor_type=actor_type)
+        incidents.tl(c, incident_id, "response", actor, f"플레이북 '{pb.get('name', playbook_id)}' 실행 요청 (#{run_id})", actor_type,
+                     ref=f"run:{run_id}")
+        c.execute("COMMIT")
+    except BaseException as e:
+        rollback(c)
+        if run_id:
+            _take(run_id, -1)
+        if isinstance(e, sqlite3.IntegrityError) and not run_id:
+            raise ActionError("같은 사건·플레이북·대상의 실행이 이미 진행 중입니다(중복 실행 방지).")
+        raise
+    _submit(run_id)
     return run_id
 
 
@@ -507,6 +622,8 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
         raise ActionError("무엇이 실행될지 미리 정해지지 않은 정의라 승인할 수 없습니다. 플레이북을 고친 뒤 다시 요청하세요.")
     now = now_ms()
     c.execute("BEGIN IMMEDIATE")  # 두 사람이 동시에 누르거나 중지와 엇갈려도 먼저 바꾼 한 쪽만 유효하다
+    if approve_it:
+        _take(run_id)
     try:
         # 거부와 중지는 요청한 사람도 할 수 있다: 실행을 막는 쪽이라 두 번째 눈이 필요하지 않다
         own = approve_it and run["actor_type"] == "human" and run["requested_by"] == approver
@@ -534,9 +651,11 @@ def approve(c, run_id, approver, seen_hash, approve_it=True, reason=""):
         c.execute("COMMIT")
     except BaseException:
         rollback(c)
+        if approve_it:
+            _take(run_id, -1)
         raise
     if approve_it:
-        _pool.submit(_safe_execute, run_id)
+        _submit(run_id)
 
 
 def cancel(c, run_id, actor):
@@ -553,31 +672,39 @@ def cancel(c, run_id, actor):
 
 # ---- 실행기 -----------------------------------------------------------------
 def _finish(c, run, status, error=None):
+    """실행을 끝맺는다. 상태와 기록은 함께 남거나 함께 없다."""
     now = now_ms()
-    c.execute("UPDATE run_steps SET status=? WHERE run_id=? AND status IN ('pending','waiting_approval')",
-              ("cancelled" if status == "cancelled" else "skipped", run["id"]))
-    c.execute("UPDATE playbook_runs SET status=?, error=?, finished=? WHERE id=?", (status, error, now, run["id"]))
-    applied = c.execute("SELECT count(*) FROM run_steps WHERE run_id=? AND action='wazuh.ar.firewall_drop'"
-                        " AND status IN ('succeeded','verifying','failed','cancelled') AND response IS NOT NULL", (run["id"],)).fetchone()[0]
-    note = " — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음" if applied and status != "succeeded" else ""
-    incidents.tl(c, run["incident_id"], "response", "soar", f"플레이북 실행 #{run['id']} 종료: {status}"
-                 + (f" ({error})" if error else "") + note, "automation", ref=f"run:{run['id']}")
-    auth.audit(c, "soar", "soar.finish", f"run:{run['id']}", {"status": status, "error": error}, actor_type="automation")
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        c.execute("UPDATE run_steps SET status=? WHERE run_id=? AND status IN ('pending','waiting_approval')",
+                  ("cancelled" if status == "cancelled" else "skipped", run["id"]))
+        c.execute("UPDATE playbook_runs SET status=?, error=?, finished=? WHERE id=?", (status, error, now, run["id"]))
+        applied = any(s["run_id"] == run["id"] for s, _, _ in _blocks(c, run["created"]))
+        note = " — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음" if applied and status != "succeeded" else ""
+        incidents.tl(c, run["incident_id"], "response", "soar", f"플레이북 실행 #{run['id']} 종료: {status}"
+                     + (f" ({error})" if error else "") + note, "automation", ref=f"run:{run['id']}")
+        auth.audit(c, "soar", "soar.finish", f"run:{run['id']}", {"status": status, "error": error}, actor_type="automation")
+        c.execute("COMMIT")
+    except BaseException:
+        rollback(c)
+        raise
 
 
 def _safe_execute(run_id):
     from .webcore import get_db
-    c = get_db()
     try:
-        execute(c, _state["cfg"], run_id)
-    except Exception as e:  # 실행기 자체 오류도 이력에 남긴다
-        log.exception("run %s crashed", run_id)
-        run = c.execute("SELECT * FROM playbook_runs WHERE id=?", (run_id,)).fetchone()
-        if run and run["status"] in ACTIVE:
-            _unknown_block(c, run_id)
-            c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE run_id=? AND status IN ('running','verifying')",
-                      (f"실행기 오류: {type(e).__name__}: {e}"[:300], now_ms(), run_id))
-            _finish(c, run, "failed", f"실행기 오류: {type(e).__name__}: {e}")
+        c = get_db()
+        try:
+            execute(c, _state["cfg"], run_id)
+        except Exception as e:  # 실행기 자체 오류도 이력에 남긴다. 여기서도 못 적으면 close_orphans가 끝맺는다
+            log.exception("run %s crashed", run_id)
+            run = c.execute("SELECT * FROM playbook_runs WHERE id=?", (run_id,)).fetchone()
+            if run and run["status"] in ACTIVE:
+                c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE run_id=? AND status IN ('running','verifying')",
+                          (f"실행기 오류: {type(e).__name__}: {e}"[:300], now_ms(), run_id))
+                _finish(c, run, "failed", f"실행기 오류: {type(e).__name__}: {e}")
+    finally:
+        _take(run_id, -1)
 
 
 def execute(c, cfg, run_id, sleep=time.sleep):
@@ -622,8 +749,9 @@ def execute(c, cfg, run_id, sleep=time.sleep):
         except ActionError as e:
             c.execute("UPDATE run_steps SET status='failed', error=?, finished=? WHERE id=?", (str(e), now_ms(), st["id"]))
             return _finish(c, run, "failed", str(e))
-        c.execute("UPDATE run_steps SET status='running', request=?, started=? WHERE id=?",
-                  (json.dumps(params, ensure_ascii=False), now_ms(), st["id"]))
+        if not c.execute("UPDATE run_steps SET status='running', request=?, started=? WHERE id=? AND status='pending'",
+                         (json.dumps(params, ensure_ascii=False), now_ms(), st["id"])).rowcount:
+            return      # 다른 실행기가 이미 이 단계를 시작했다. 두 번 하지 않는다
         resp, err = None, None
         for attempt in range(1 + min(int(s.get("retries", 0)), 2)):  # 재시도 상한 2
             try:
@@ -631,10 +759,8 @@ def execute(c, cfg, run_id, sleep=time.sleep):
                 break
             except Exception as e:
                 err = f"{type(e).__name__}: {e}"
-                if getattr(e, "unknown", False):  # 보냈지만 답을 못 받음: 실행됐을 수 있으므로 다시 보내지 않고 그렇게 남긴다
-                    c.execute("UPDATE run_steps SET response=? WHERE id=?",
-                              (json.dumps({"requested_at": now_ms(), "result": "unknown"}), st["id"]))
-                    break
+                if getattr(e, "unknown", False) or act["permission"] == "approval" and not isinstance(e, (ActionError, WazuhError)):
+                    break       # 보냈지만 답을 못 받음(또는 뜻밖의 오류): 실행됐을 수 있으므로 다시 보내지 않는다. '결과를 모름'은 보내기 전에 적어 뒀다
                 if isinstance(e, ActionError) and "서버 측 차단" in str(e):
                     break
                 sleep(2)
@@ -669,21 +795,19 @@ def execute(c, cfg, run_id, sleep=time.sleep):
     _finish(c, run, "succeeded")
 
 
-def _unknown_block(c, run_id):
-    """차단 요청의 응답을 기록하기 전에 끊겼으면 대상에서 실행됐는지 모른다. 모름으로 적어 종료 문구가 남은 차단을 알리게 한다."""
-    c.execute("UPDATE run_steps SET response=? WHERE run_id=? AND status='running' AND response IS NULL AND action='wazuh.ar.firewall_drop'",
-              (json.dumps({"result": "unknown"}), run_id))
+def _interrupt(c, rows, why):
+    for run in rows:
+        # v1.3.1까지는 보내기 전에 적어 두지 않았다. 그 판이 차단하던 도중에 올렸으면 응답이 비어 있어도 보냈을 수 있다
+        c.execute("UPDATE run_steps SET response=? WHERE run_id=? AND status='running' AND response IS NULL AND action='wazuh.ar.firewall_drop'",
+                  (json.dumps({"result": "unknown"}), run["id"]))
+        c.execute("UPDATE run_steps SET status='failed', error=? WHERE run_id=? AND status IN ('running','verifying')", (why, run["id"]))
+        _finish(c, run, "interrupted", f"{why} — 대상의 실제 상태를 다시 확인해야 함")
+    return len(rows)
 
 
 def mark_interrupted(c):
     """서비스 시작 시: 실행 중이던 작업을 interrupted로. 자동 재실행하지 않는다(승인 대기는 그대로 둔다)."""
-    rows = c.execute("SELECT * FROM playbook_runs WHERE status IN ('pending','running','verifying')").fetchall()
-    for run in rows:
-        _unknown_block(c, run["id"])
-        c.execute("UPDATE run_steps SET status='failed', error='서비스 재시작으로 중단됨' WHERE run_id=? AND status IN ('running','verifying')",
-                  (run["id"],))
-        _finish(c, run, "interrupted", "서비스 재시작으로 중단됨 — 대상의 실제 상태를 다시 확인해야 함")
-    return len(rows)
+    return _interrupt(c, c.execute("SELECT * FROM playbook_runs WHERE status IN ('pending','running','verifying')").fetchall(), "서비스 재시작으로 중단됨")
 
 
 def on_incident_created(c, incident_id):
@@ -715,3 +839,13 @@ def start(state):
     n = mark_interrupted(get_db())
     if n:
         log.warning("%d run(s) marked interrupted", n)
+
+    def loop():
+        while True:
+            time.sleep(15)
+            try:
+                close_orphans(get_db())
+                watch_unblocks(get_db())
+            except Exception:
+                log.exception("response watch failed")
+    threading.Thread(target=loop, daemon=True, name="soar-watch").start()

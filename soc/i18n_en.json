@@ -1256,5 +1256,9 @@
 "새로 들어오는 로그가 없습니다": "No new logs are arriving",
 "아직 읽지 못한 로그가 쌓여 있습니다": "Logs are waiting to be read",
 "{} 로그가 끊겼습니다": "{0} stopped sending logs",
-"들어오던 로그가 최근 1시간 동안 하나도 없습니다.": "Logs that had been arriving stopped for the last hour."
+"들어오던 로그가 최근 1시간 동안 하나도 없습니다.": "Logs that had been arriving stopped for the last hour.",
+"풀렸는지 확인하지 못한 차단이 있습니다": "There is a block whose release was not confirmed",
+"대상에서 방화벽 상태를 직접 확인하세요.": "Check the firewall on the target directly.",
+"실행 #{}: {} 차단 해제를 확인했습니다 (규칙 {}, {})": "Run #{0}: release of the {1} block confirmed (rule {2}, {3})",
+"실행 #{}: {} 차단이 풀릴 시간이 지났지만 해제를 확인하지 못했습니다. 에이전트 {}에서 방화벽을 직접 확인하세요": "Run #{0}: the {1} block should have ended, but its release was not confirmed. Check the firewall on agent {2} directly"
 }
