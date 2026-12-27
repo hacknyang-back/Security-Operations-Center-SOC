@@ -44,7 +44,14 @@ def really_dirty(c):
 
 
 def found(c, q, **f):
-    return {r["id"] for r in store.search(c, {"q": q, "range": "24h", "masked_only": "1", **f}, 500)[0]}
+    """바로 찾은 것과, 화면처럼 번호를 먼저 모아 찾은 것이 늘 같아야 한다. 그래프와 건수도 같은 줄을 센다."""
+    f = {"q": q, "range": "24h", "masked_only": "1", **f}
+    one_by_one = {r["id"] for r in store.search(c, f, 500)[0]}
+    with store.matched(c, f) as g:
+        together = {r["id"] for r in store.search(c, g, 500)[0]}
+        drawn = sum(b["alert"] + b["event"] for b in store.histogram(c, g)["buckets"])
+    assert together == one_by_one and drawn == len(together), (q, together ^ one_by_one, drawn)
+    return together
 
 
 def slow_way(ev, q):
@@ -223,3 +230,53 @@ def test_schema_is_only_added_to(tmp_path):
     assert old.execute("SELECT count(*) FROM events").fetchone()[0] == old.execute("SELECT count(*) FROM mask_check").fetchone()[0] == 1
     old.execute("DELETE FROM events")
     assert old.execute("SELECT count(*) FROM mask_check").fetchone()[0] == 0
+
+
+# ---- v1.4.0: 가린 사본의 색인 ------------------------------------------------------
+def test_hidden_text_is_never_read_again_when_searching(dbs):
+    """가려진 줄을 검색할 때마다 원문을 다시 마스킹하면, 맞힌 추측이 틀린 추측보다 오래 걸린다. 사본이 있으면 원문을 보지 않는다."""
+    ev, c, _ = dbs
+    insert(ev, [line(i, f"password=hunter{i} sshd shown{i}") for i in range(200)])
+    maskcheck.new_rows(ev)
+    c.create_function("hn_visible", 3, lambda *a: 1 / 0)
+    for q, n in (("hunter7", 0), ("hunt*", 0), ("nothere", 0), ("shown7", 1), ("sshd", 200), ("password shown9", 1), ('"password shown9"', 0)):
+        with store.matched(c, {"q": q, "range": "24h", "masked_only": "1"}) as f:
+            assert len(store.search(c, f, 500)[0]) == n, q
+
+
+def test_copies_follow_the_rows_and_the_rules(dbs):
+    """로그가 지워지면 사본도 지워지고, 사본이 없던 DB는 한가할 때 채우고, 만드는 법이 바뀌면 처음부터 다시 만든다. 어느 때든 결과는 같다."""
+    ev, c, _ = dbs
+    copies = lambda: {r[0] for r in ev.execute("SELECT id FROM mask_shown")}
+    insert(ev, [line(i) for i in range(60)])
+    maskcheck.new_rows(ev)
+    assert copies() == dirty(ev)
+    ev.execute("DELETE FROM events WHERE id<=30")
+    assert copies() == dirty(ev) and min(copies()) > 30
+    ev.execute("INSERT INTO mask_fts(mask_fts) VALUES ('integrity-check')")
+    for sql in ("DROP TRIGGER events_ms", "DROP TABLE mask_fts", "DROP TABLE mask_shown"):       # v1.3.1이 만든 DB
+        ev.execute(sql)
+    ev.execute("DELETE FROM meta WHERE key LIKE 'shown_%'")
+    assert found(c, "sshd") == slow_way(ev, "sshd")
+    maskcheck.init(ev)
+    n = 0
+    while maskcheck.fill_shown(ev, 7):
+        n += 1
+        assert found(c, "sshd") == slow_way(ev, "sshd") and not found(c, "hunter33")
+    assert n >= 3 and copies() == dirty(ev) == really_dirty(ev)
+    ev.execute("UPDATE meta SET value='old' WHERE key='shown_rules'")
+    ev.execute("UPDATE mask_shown SET message=message")
+    assert found(c, "sshd") == slow_way(ev, "sshd")            # 옛 방법으로 만든 사본은 믿지 않는다
+    maskcheck.init(ev)
+    assert not copies()
+
+
+def test_reused_number_does_not_keep_the_old_copy(dbs):
+    ev, c, _ = dbs
+    insert(ev, [line(1, "password=hunter1 alpha")])
+    maskcheck.new_rows(ev)
+    ev.execute("DELETE FROM events")
+    maskcheck.after_retention(ev)
+    insert(ev, [line(2, "password=hunter2 beta")], 5)
+    maskcheck.new_rows(ev)
+    assert found(c, "beta") and not found(c, "alpha") and not found(c, "hunter2")

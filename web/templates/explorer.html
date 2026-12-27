@@ -33,7 +33,7 @@
   {% if can('triage') and not err %}<form method="post" action="/hunting/save" class="stack savesearch">{{ csrf_field }}{% for k, v in f.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<input name="name" required placeholder="{{ _('이 검색의 이름') }}"><button>{{ _('이 검색 저장') }}</button> <a href="/hunting">{{ _('저장된 검색') }}</a></form>{% endif %}
   </div>
   <section>
-    <p class="meta">{% if total is not none %}{{ _('이 조건의 레코드') }} <b>{{ total }}</b>{{ _('건') }} · {% endif %}{{ took }} ms{% if f.q %} · FTS5{% endif %}</p>
+    <p class="meta">{% if total is not none %}{{ _('이 조건의 레코드') }} <b>{{ total }}</b>{{ _('건') }} · {% endif %}{% if took is not none %}{{ took|int }} ms{% endif %}{% if f.q %} · FTS5{% endif %}</p>
     {% if rows %}
     <form method="post" action="/explorer/promote">{{ csrf_field }}
     {% if can('triage') %}<div class="actions"><span>{{ _('선택한 레코드를') }}</span><input name="incident_id" placeholder="{{ _('사건 # (비우면 새 사건)') }}" size="16" inputmode="numeric"><input name="title" placeholder="{{ _('새 사건 제목') }}" size="26"><button class="primary">{{ _('사건의 증거로 승격') }}</button></div>{% endif %}

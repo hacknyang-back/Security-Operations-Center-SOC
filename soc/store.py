@@ -1,6 +1,7 @@
 """이벤트 저장소 접근 경계. events.db를 읽는 SQL은 이 파일에만 둔다(웹은 `ev` 스키마로 읽기 전용 ATTACH).
 모든 값은 파라미터 바인딩. 페이지네이션은 (ts,id) 키셋."""
 import collections
+import contextlib
 import functools
 import ipaddress
 import json
@@ -11,6 +12,7 @@ import time
 import unicodedata
 
 from . import maskcheck
+from .db import rollback
 
 RANGES = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000}
 TOP_FIELDS = {"agent_name", "rule_id", "rule_level", "src_ip", "dst_ip", "user", "decoder", "program", "location"}
@@ -66,7 +68,6 @@ def _terms(q):
     return out
 
 
-_PLACE = re.compile(r"\[MASKED:\w+\]")
 VIEWER_TERMS = 12
 
 
@@ -86,11 +87,7 @@ def visible(message, rule_desc, q):
         return 1               # 가린 것이 없으면 색인이 찾은 그대로다
     # 가린 자리의 표시([MASKED:secret])는 로그의 글자가 아니므로 뺀다. 그대로 두면 'h* OR masked'처럼 늘 맞는 단어를 붙여 되물을 수 있다.
     # 그 자리에서 글을 나눈다: 앞뒤를 이어 붙이면 떨어져 있던 두 단어가 구문으로 맞아, 가려진 글자의 첫머리를 되물을 수 있다
-    # 표시에 바로 붙은 글자(-p[MASKED:secret]의 p)도 온전한 단어가 아니므로 뺀다.
-    shown = []
-    for t, _ in masked:
-        *parts, last = _PLACE.split(t)
-        shown += [_words(re.sub(r"[^\W_]+$", "", p)) for p in parts] + [_words(last)]
+    out = [_words(p) for t, _ in masked for p in maskcheck.shown(t).split(maskcheck.GAP)]
     raw = [_words(t) for t in (message, rule_desc) if t]
 
     def has(fields, words, star):
@@ -101,7 +98,7 @@ def visible(message, rule_desc, q):
                     return True
         return False
     # 한 묶음(AND)의 단어가 원문과 사본 양쪽에 모두 있어야 한다. 원문은 이 단어로, 사본은 저 단어로 맞는 것은 맞은 것이 아니다
-    return int(any(all(has(raw, *t) and has(shown, *t) for t in group) for group in _terms(q) if group))      # 글자가 없는 검색어(★, -)만 있는 묶음은 아무것도 보여 주지 않는다
+    return int(any(all(has(raw, *t) and has(out, *t) for t in group) for group in _terms(q) if group))      # 글자가 없는 검색어(★, -)만 있는 묶음은 아무것도 보여 주지 않는다
 
 
 def time_window(f, now=None):
@@ -178,7 +175,9 @@ def where(f, scan=False, by_level=False):
     if f.get("no_twins"):
         w.append(_NOT_TWIN)
     q = fts_query(f.get("q"))
-    if q:
+    if _collected(f):
+        w.append(("+" if f["_hits"] is _MANY else "") + "e.id IN (SELECT id FROM temp.hit)")
+    elif q:
         # scan: 단항 +로 rowid 조회를 막아 인덱스를 훑으며 일치 여부만 본다
         w.append(("+" if scan else "") + "e.id IN (SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ?)"); p.append(q)
         if f.get("masked_only"):      # 마스킹 사본만 보는 역할: 건수·그래프·상위 값까지 모두 이 조건을 지난다
@@ -234,6 +233,59 @@ def _common(c, q):
                 [q, COMMON_HITS + 1])[0][0] > COMMON_HITS
 
 
+_FEW, _MANY = object(), object()      # 모아 둔 번호가 적으면 그 줄들을 바로 읽고, 많으면 시간순으로 가며 들어 있는지 본다
+
+
+@contextlib.contextmanager
+def matched(c, f):
+    """한 화면이 같은 검색어로 목록·그래프·상위 값을 따로 물을 때, 맞는 줄의 번호를 한 번만 모아 셋이 함께 쓴다.
+    흔한 단어에서는 이 모으기가 가장 비싸다(100만 건 가운데 68만 건이 맞는 단어: 한 번에 약 0.2초). viewer는 가린 사본에서도 보이는지까지 여기서 한 번만 확인한다.
+    모으고 읽는 동안 한 스냅샷을 본다: 그사이 지워진 번호를 새 로그가 다시 써도 섞이지 않는다."""
+    q = fts_query(f.get("q"))
+    if not q or c.in_transaction or not (f.get("masked_only") or _common(c, q)):
+        yield f
+        return
+    _no_guessing(f)
+    lo, hi = time_window(f)
+    c.execute("CREATE TEMP TABLE IF NOT EXISTS hit(id INTEGER PRIMARY KEY)")
+    c.execute("BEGIN")
+    try:
+        c.execute("DELETE FROM temp.hit")
+        _run(c, "INSERT INTO temp.hit SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ?", [q])
+        if f.get("masked_only"):
+            # 가릴 것이 있는 줄은 가린 사본의 색인에 다시 묻고, 사본이 없는 줄만 한 줄씩 마스킹해 본다. 나머지는 색인이 찾은 그대로다
+            _viewer_query(q)
+            scope, unknown = _doubtful(c)
+            if unknown:
+                c.execute("DELETE FROM temp.hit WHERE id IN (SELECT id FROM ev.mask_shown) AND id NOT IN (SELECT rowid FROM ev.mask_fts WHERE mask_fts MATCH ?)", (q,))
+            _run(c, f"DELETE FROM temp.hit WHERE id IN (SELECT e.id FROM {scope} WHERE e.ts BETWEEN ? AND ? {unknown} AND NOT {_VISIBLE})", [lo, hi, q])
+        few = c.execute("SELECT count(*) FROM (SELECT 1 FROM temp.hit LIMIT ?)", (COMMON_HITS + 1,)).fetchone()[0] <= COMMON_HITS
+        yield {**f, "_hits": _FEW if few else _MANY}
+    finally:
+        rollback(c)      # 읽기만 했다. 모은 번호도 함께 버린다
+
+
+def _doubtful(c):
+    """맞은 줄 가운데 '가릴 것이 없다'고 확인되지 않은 것이 모두 들어 있는 가장 좁은 범위와, 가린 사본이 있는 줄을 빼는 조건(사본을 믿을 수 없으면 빈 글자).
+    무엇을 뺄지는 _VISIBLE이 다시 정한다."""
+    scope, unknown = "temp.hit h CROSS JOIN ev.events e ON e.id=h.id", ""
+    meta = dict(c.execute("SELECT key, value FROM ev.meta WHERE key LIKE 'mask_%' OR key='shown_rules'").fetchall())
+    if meta.get("mask_rules") == maskcheck.RULES_ID:
+        if int(meta.get("mask_from") or 2) <= 1:
+            scope = "ev.mask_check m CROSS JOIN temp.hit h ON h.id=m.id CROSS JOIN ev.events e ON e.id=m.id"
+        if meta.get("shown_rules") == maskcheck.SHOWN_ID:
+            unknown = "AND e.id NOT IN (SELECT id FROM ev.mask_shown)"
+    return scope, unknown
+
+
+def _collected(f):
+    return f.get("_hits") in (_FEW, _MANY)
+
+
+def _wide(c, f, q):
+    return bool(q) and not _collected(f) and _common(c, q)
+
+
 def _level_only(f):
     """레벨이 가장 좁은 조건인가. 자산·규칙·사용자·IP·검색어가 있으면 그쪽 색인이 낫다."""
     return bool(f.get("level")) and not any(f.get(k) for k in ("agent", "rule", "user", "ip", "q"))
@@ -259,7 +311,7 @@ def search(c, f, limit=100, cursor=None):
 
     q = fts_query(f.get("q"))
     # 흔한 단어에 기본 형태를 쓰면 일치 행을 전부 읽는다(실데이터: 일치 11.8만 건의 대부분이 다른 조건에서 빠질 때 6.5초 → scan 0.05초)
-    w, p = where(f, scan=bool(q) and _common(c, q), by_level=_rare_level(c, f))
+    w, p = where(f, scan=_wide(c, f, q), by_level=_rare_level(c, f))
     if after:
         w += " AND (e.ts, e.id) < (?, ?)"; p += after
     rows = _run(c, f"SELECT {COLS} FROM ev.events e WHERE {w} ORDER BY e.ts DESC, e.id DESC LIMIT ?", p + [limit + 1])
@@ -276,8 +328,8 @@ def histogram(c, f, buckets=48):
     out = [{"t": lo + i * step, "alert": 0, "event": 0} for i in range(buckets + 1)]
     q = fts_query(f.get("q"))
     # 흔한 단어는 일치 행을 하나씩 읽으면 느리다(실측 23만 건: 1.3초 → 0.08초). 드문 단어는 기존 형태가 빠르다(0.5 ms vs 55 ms)
-    w, p = where(f, scan=bool(q) and _common(c, q), by_level=_level_only(f))
-    if not q:
+    w, p = where(f, scan=_wide(c, f, q), by_level=_level_only(f))
+    if not q or f.get("_hits") is _MANY:
         # 칸마다 시간 범위로 센다: 한 번에 묶으면 모든 행을 임시로 정렬한다(실측 40만 건, 7일: 280 ms → 80 ms). where()의 앞 두 값이 시간 범위다
         for i, b in enumerate(out):
             r = _run(c, f"SELECT count(*) n, sum(e.kind='alert') a FROM ev.events e WHERE {w}", [b["t"], min(hi, b["t"] + step - 1)] + p[2:])[0]
@@ -307,7 +359,7 @@ def facets(c, f, fields, n=6):
     if any(x not in TOP_FIELDS for x in fields):
         raise QueryError("unknown field")
     q = fts_query(f.get("q"))
-    w, p = where(f, scan=bool(q) and _common(c, q), by_level=_rare_level(c, f))
+    w, p = where(f, scan=_wide(c, f, q), by_level=_rare_level(c, f))
     rows = _run(c, f"SELECT {', '.join('e.' + x for x in fields)} FROM ev.events e WHERE {w} ORDER BY e.ts DESC LIMIT ?",
                 p + [FACET_SAMPLE + 1])
     sampled, rows, out = len(rows) > FACET_SAMPLE, rows[:FACET_SAMPLE], {}

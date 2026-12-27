@@ -421,7 +421,7 @@ def run(cfg=None, once=False):
         left = 0
         if n == 0 and not once:   # 한가할 때만: 업데이트 전에 반입한 줄에 가릴 것이 있는지 조금씩 확인한다
             try:
-                left = maskcheck.backfill(c)
+                left = maskcheck.backfill(c) or maskcheck.fill_shown(c)
                 if maskcheck.pending(c):      # 예전 판으로 되돌렸다 온 동안 쌓인, 확인하지 않은 줄
                     c.execute("BEGIN IMMEDIATE")
                     try:

@@ -9,6 +9,7 @@ from .. import humanize, incidents, soar, store
 from ..db import now_ms
 from ..wazuh import WazuhError
 from ..masking import mask
+from .siem import masked_view
 from ..webcore import Ctx, ago, cfg, fmt_iso, need, render, sev_of_level, state, topbar_health, tz
 
 router = APIRouter()
@@ -119,7 +120,7 @@ def api_live(ctx: Ctx = Depends(need())):
         after = int(q.get("after") or 0)
         if after == 0:  # 첫 조회는 최근 50건만
             after = max(0, store.max_id(ctx.db) - 50)
-        rows, skipped = store.live(ctx.db, after, {**q, **({} if ctx.can("triage") else {"masked_only": "1"})})
+        rows, skipped = store.live(ctx.db, after, dict(q) if ctx.can("triage") else masked_view(ctx, dict(q)))
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     st = store.ingest_status(ctx.db)

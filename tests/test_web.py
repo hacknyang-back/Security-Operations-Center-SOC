@@ -1141,3 +1141,19 @@ def test_a_node_that_went_quiet_is_reported_even_if_it_never_was_steady():
            {"agent_id": "002", "agent_name": "db", "location": "sca", "n1h": 0, "n24": 90, "hours": 2},
            {"agent_id": "002", "agent_name": "db", "location": "journald", "n1h": 4, "n24": 90, "hours": 9}]
     assert [t for _, t, _, _ in collection_anomalies(W, src, [], None, "ok")] == ["web 로그가 끊겼습니다"]
+
+
+def test_viewer_search_takes_the_same_time_whether_the_guess_is_right(site):
+    """v1.3.1까지는 가려진 단어를 맞히면 틀렸을 때보다 두 배에서 서른 배 오래 걸렸고, 화면에 걸린 시간까지 적혀 있었다."""
+    v, a = site["viewer"], site["admin"]
+    for path in ("/explorer?q=zzz&range=24h", "/api/search?q=zzz", "/alerts?q=zzz", "/api/live?q=zzz"):
+        t0 = time.monotonic()
+        r = v.get(path)
+        spent = time.monotonic() - t0
+        assert r.status_code == 200 and spent >= .25, (path, spent)
+        assert spent % .25 < .12, (path, spent)
+    assert v.get("/api/search?q=zzz").json()["took_ms"] is None and a.get("/api/search?q=zzz").json()["took_ms"] >= 0
+    page = v.get("/explorer?q=zzz&range=24h").text
+    assert not re.search(r"\d ms", page) and re.search(r"\d ms", a.get("/explorer?q=zzz&range=24h").text)
+    t0 = time.monotonic()
+    assert v.get("/api/search").status_code == 200 and time.monotonic() - t0 < .25          # 검색어가 없으면 기다리지 않는다

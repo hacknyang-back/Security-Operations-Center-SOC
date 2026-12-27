@@ -16,7 +16,19 @@ FILTER_KEYS = ("q", "kind", "range", "from", "to", "agent", "agent_name", "rule"
 def filters(ctx):
     q = ctx.request.query_params
     f = {k: q[k].strip() for k in FILTER_KEYS if q.get(k, "").strip()}
-    return f if ctx.can("triage") else {**f, "masked_only": "1"}
+    return f if ctx.can("triage") else masked_view(ctx, f)
+
+
+def masked_view(ctx, f):
+    """가린 사본만 보는 역할의 검색 조건. 검색어가 있으면 답하는 시간도 고르게 한다(web.even_time)."""
+    if f.get("q"):
+        ctx.request.state.even_time = True
+    return {**f, "masked_only": "1"}
+
+
+def spent_ms(ctx, t0):
+    """조회에 걸린 시간. 시간을 고르게 맞춘 답(masked_view)에는 싣지 않는다: 맞춘 까닭이 없어진다."""
+    return None if getattr(ctx.request.state, "even_time", False) else round((time.perf_counter() - t0) * 1000, 1)
 
 
 def masked_columns(d):
@@ -34,15 +46,16 @@ def explorer(ctx: Ctx = Depends(need())):
     err, rows, nxt, hist, tops, total, sampled = None, [], None, None, {}, None, False
     t0 = time.perf_counter()
     try:
-        rows, nxt = store.search(ctx.db, f, 100, ctx.request.query_params.get("cursor"))
-        if not ctx.request.query_params.get("cursor"):
-            hist = store.histogram(ctx.db, f)
-            total = sum(b["alert"] + b["event"] for b in hist["buckets"])
-            tops, sampled = store.facets(ctx.db, f, ("agent_name", "rule_id", "src_ip", "user"))
+        with store.matched(ctx.db, f) as g:
+            rows, nxt = store.search(ctx.db, g, 100, ctx.request.query_params.get("cursor"))
+            if not ctx.request.query_params.get("cursor"):
+                hist = store.histogram(ctx.db, g)
+                total = sum(b["alert"] + b["event"] for b in hist["buckets"])
+                tops, sampled = store.facets(ctx.db, g, ("agent_name", "rule_id", "src_ip", "user"))
     except store.QueryError as e:
         err = str(e)
     return render(ctx, "explorer.html", f=f, rows=rows, nxt=nxt, hist=hist, tops=tops, total=total, err=err, sampled=sampled,
-                  took=int((time.perf_counter() - t0) * 1000), window=store.time_window(f) if not err else None)
+                  took=spent_ms(ctx, t0), window=store.time_window(f) if not err else None)
 
 
 @router.get("/api/search")
@@ -55,7 +68,7 @@ def api_search(ctx: Ctx = Depends(need())):
                                  ctx.request.query_params.get("cursor"))
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
-    return {"took_ms": round((time.perf_counter() - t0) * 1000, 1), "next": nxt,
+    return {"took_ms": spent_ms(ctx, t0), "next": nxt,
             "rows": [masked_columns(dict(r)) for r in rows]}  # 원본은 /api/events/{uid}?original=1
 
 
