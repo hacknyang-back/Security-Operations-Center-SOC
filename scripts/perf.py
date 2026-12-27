@@ -126,6 +126,27 @@ class Tree:
                 "[c.execute('SELECT 1 FROM users WHERE username=?', (u,)).fetchone() or auth.create_user(c, u, 'Perf-check-9!', r) for u, r in (('viewer', 'viewer'), ('analyst', 'analyst'))]")
         return float(out[-2]), int(out[-1])
 
+    def fresh(self):
+        """재기 전의 상태로 되돌린다. 재는 동안 로그를 덧붙이므로, 그대로 두면 뒤의 판일수록 큰 DB를 재게 된다."""
+        keep = f"{self.dir}/keep"
+        logs = [f"{self.logs}/{sub}/{sub}.json" for sub in ("alerts", "archives")]
+        if not os.path.exists(f"{keep}/sizes.json"):
+            os.makedirs(keep, exist_ok=True)
+            for name in ("events.db", "soc.db"):
+                c = sqlite3.connect(f"{self.dir}/{name}")
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                c.close()
+                shutil.copy(f"{self.dir}/{name}", keep)
+            with open(f"{keep}/sizes.json", "w") as f:
+                json.dump([os.path.getsize(p) for p in logs], f)
+        for name in ("events.db", "soc.db"):
+            for tail in ("-wal", "-shm"):
+                if os.path.exists(f"{self.dir}/{name}{tail}"):
+                    os.unlink(f"{self.dir}/{name}{tail}")
+            shutil.copy(f"{keep}/{name}", self.dir)
+        for p, size in zip(logs, json.load(open(f"{keep}/sizes.json"))):
+            os.truncate(p, size)
+
     def start(self, part):
         """프로세스를 띄우고 일할 준비가 될 때까지의 초."""
         import httpx
@@ -289,6 +310,7 @@ with tempfile.TemporaryDirectory(dir=cfg['data_dir']) as d:
 
 def measure(t, a, round_, big):
     m = {}
+    t.fresh()
     m["start_ingest_s"] = round(t.start("ingest"), 2)
     m["start_web_s"] = round(t.start("web"), 2)
     end = time.time() + 900        # 처음 뜬 뒤의 정리(가림 확인 등)가 끝나기를 기다린다

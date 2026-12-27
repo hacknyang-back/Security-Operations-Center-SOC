@@ -56,7 +56,9 @@ def site(tmp_path_factory):
 def test_correlation_created_incident(site):
     inc = site["db"].execute("SELECT * FROM incidents").fetchall()
     assert len(inc) == 1 and inc[0]["corr_rule"] == "auth_bruteforce"
-    assert site["db"].execute("SELECT count(*) FROM evidence WHERE incident_id=?", (inc[0]["id"],)).fetchone()[0] >= 5
+    assert site["db"].execute("SELECT count(*) FROM evidence WHERE incident_id=?", (inc[0]["id"],)).fetchone()[0] == 8
+    got = {r[0] for r in site["db"].execute("SELECT event_uid FROM evidence WHERE incident_id=?", (inc[0]["id"],))}      # 여덟 줄 모두, 그리고 그것만
+    assert got == {r[0] for r in site["db"].execute("SELECT uid FROM ev.events WHERE kind='alert' AND src_ip='203.0.113.7'")}
 
 
 def test_every_page_renders(site):
@@ -83,15 +85,17 @@ def test_anonymous_is_rejected(site):
 def test_viewer_cannot_change_anything(site):
     v = site["viewer"]
     h = {"x-csrf-token": v.csrf}
+    denied = lambda: site["db"].execute("SELECT count(*) FROM audit WHERE action='denied' AND actor='viewer1'").fetchone()[0]
+    before = denied()
     for path, data in [("/runs", {"playbook": "pb-block-ip", "incident_id": "1", "agent_id": "001", "src_ip": "203.0.113.7"}),
                        ("/alerts/bulk", {"op": "closed"}), ("/incidents", {"title": "x"}),
                        ("/incidents/1/update", {"op": "note", "body": "x"}), ("/incidents/1/analyze", {}),
                        ("/suppressions", {"name": "x", "rule_id": "5710", "reason": "x"}), ("/settings/retention", {"event_days": "1"}),
                        ("/playbooks/save", {"source": "id: x"}), ("/ai/provider", {"provider": "none"})]:
         assert v.post(path, data=data, headers=h).status_code == 403, path
+    assert denied() == before + 9
     assert v.get("/settings").status_code == 403 and v.get("/audit").status_code == 403
     assert v.get("/api/events/x?original=1").status_code in (403, 404)
-    assert site["db"].execute("SELECT count(*) FROM audit WHERE action='denied' AND actor='viewer1'").fetchone()[0] >= 9
     assert site["db"].execute("SELECT count(*) FROM playbook_runs WHERE requested_by='viewer1'").fetchone()[0] == 0
 
 
@@ -745,13 +749,13 @@ def test_current_password_cannot_be_guessed_without_limit(site, monkeypatch):
     assert r.status_code == 400 and "너무 많습니다" in r.text                     # 맞는 값도 잠긴 동안은 받지 않는다
     from concurrent.futures import ThreadPoolExecutor
     auth._fails.clear()
-    n = c.execute("SELECT count(*) FROM audit WHERE action='password.fail'").fetchone()[0]
+    n, last = c.execute("SELECT count(*), max(id) FROM audit WHERE action='password.fail'").fetchone()
     user = c.execute("SELECT * FROM users WHERE username='viewer1'").fetchone()
     from soc.webcore import get_db
     with ThreadPoolExecutor(8) as pool:                                        # 한꺼번에 보내도 다섯 번까지만 맞혀 볼 수 있다
         got = list(pool.map(lambda _: auth.check_current(get_db(), user, "wrong", None), range(40)))
     assert sum("올바르지" in x for x in got) == 5 and c.execute("SELECT count(*) FROM audit WHERE action='password.fail'").fetchone()[0] == n + 5
-    assert c.execute("SELECT count(*) FROM audit WHERE action='password.fail' AND actor='viewer1'").fetchone()[0] >= 5
+    assert c.execute("SELECT count(*) FROM audit WHERE action='password.fail' AND actor='viewer1' AND id>?", (last,)).fetchone()[0] == 5
 
 
 def test_password_with_spaces_or_too_long_does_not_lock_its_owner_out(site):
