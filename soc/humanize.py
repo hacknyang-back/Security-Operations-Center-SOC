@@ -6,6 +6,8 @@
 import re
 from urllib.parse import urlencode
 
+from .masking import mask
+
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}")
 
 # rule.id → 문장 틀. Linux 규칙은 실데이터에서, Windows 규칙(601xx·602xx)은 설치된 ruleset의 ID만 확인했다.
@@ -132,20 +134,21 @@ def risk_cards(items):
     return cards + [{"label": i[0], "pts": i[1], "why": [i[2]]} for i in items if i[0] not in known]
 
 
-def recommend(inc, host, agent_id, playbooks):
+def recommend(inc, host, agent_id, playbooks, hide=False):
     """사건 유형별 권장 대응(번호 순서). 플레이북은 실제로 등록된 것만 연결하고, 실행은 대응 탭에서 사람이 요청한다."""
     iid, rule = inc["id"], _g(inc, "corr_rule")
     kind, _, who = _g(inc, "corr_key").partition(":")
     ip = who if kind == "ip" else ""
     where = host or "대상 자산"
+    shown = lambda d: {k: mask(str(v))[0] if hide else v for k, v in d.items()}      # 주소로 바꾼 뒤에는 가릴 수 없다('@'가 %40이 된다)
 
     def pb(pid, **target):
         if pid not in playbooks:
             return None
-        return {"id": pid, "name": playbooks[pid], "href": f"/incidents/{iid}?" + urlencode({"tab": "response", "playbook": pid, **target})}
+        return {"id": pid, "name": playbooks[pid], "href": f"/incidents/{iid}?" + urlencode(shown({"tab": "response", "playbook": pid, **target}))}
 
     def look(label, **q):
-        return {"label": label, "href": "/explorer?" + urlencode(q)}
+        return {"label": label, "href": "/explorer?" + urlencode(shown(q))}
 
     steps = []
     if rule in ("auth_bruteforce", "auth_fail_then_success", "auth_slow", "auth_many_sources"):

@@ -266,6 +266,9 @@ def test_recommend_links_only_existing_playbooks_and_never_targets_manager():
     from soc import humanize
     inc = {"id": 7, "corr_rule": "auth_bruteforce", "corr_key": "ip:10.0.0.9"}
     steps = humanize.recommend(inc, "db-02", "001", {"pb-block-ip": "차단"})
+    leaky = {**dict(inc), "corr_key": "ip:kim@corp.example"}
+    links = [x["href"] for s in humanize.recommend(leaky, "db-02", "001", {"pb-block-ip": "차단"}, hide=True) for x in (s.get("playbook"), s.get("link")) if x]
+    assert links and not any("kim" in x for x in links)      # viewer의 링크. 문장은 화면이 가린다
     assert steps[0]["playbook"]["href"] == "/incidents/7?tab=response&playbook=pb-block-ip&agent_id=001&src_ip=10.0.0.9"
     assert not any(s.get("playbook", {}).get("id") == "pb-enrich-notify" for s in steps)  # 등록되지 않은 플레이북은 권하지 않는다
     assert not any(s.get("playbook") for s in humanize.recommend(inc, "mgr", "000", {"pb-block-ip": "차단"}))  # Manager는 차단 대상이 아니다
@@ -1311,6 +1314,7 @@ def test_a_log_with_impossible_values_does_not_break_its_screens(site):
     iid = incidents.create(c, "이상한 값", "manual", "analyst1")
     incidents.add_evidence(c, iid, [uid], "analyst1")
     eid = c.execute("SELECT id FROM evidence WHERE incident_id=?", (iid,)).fetchone()[0]
+    assert __import__("soc.normalize", fromlist=["loads"]).loads('{"x":' + "1" * 400 + '.0}') == {"x": None}      # 자릿수로 넘치는 것도
     for p in (f"/api/events/{uid}", f"/api/evidence/{eid}", f"/incidents/{iid}/evidence.json", f"/incidents/{iid}", f"/incidents/{iid}/report.html", "/mitre", "/alerts?view=list&status=all"):
         assert a.get(p).status_code == 200, p
     assert a.get(f"/api/events/{uid}").json()["raw"]["z"] == 1e300

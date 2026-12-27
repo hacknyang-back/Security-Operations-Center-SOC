@@ -80,3 +80,15 @@ def test_the_quote_that_closes_a_value_still_closes_it():
     assert mask(r'{"m":"password=abcdef","user":"bob"}')[0] == '{"m":"password=[MASKED:secret]","user":"bob"}'
     assert mask("token='abcdef', user='bob'")[0] == "token='[MASKED:secret]', user='bob'"
     assert mask("a {password=abcdef} keep")[0] == "a {password=[MASKED:secret]} keep"
+
+
+@pytest.mark.parametrize("text", [r'{"log":"{\"token\":null,\"password\":\"hunter2x\"}\n","stream":"stdout"}', r'{\"token_ttl\":3600,\"secret\":\"hunter2x\"}', r'{\"password_expired\":false,\"password\":\"hunter2x\"}',
+                                  "{token:abc}password: hunter2x", "token=abc'password': 'hunter2x'", r'Password="D:\share\" Token="hunter2x"'])
+def test_a_value_does_not_swallow_the_name_after_it(text):
+    """따옴표가 든 값을 끝까지 가리려고 식을 넓혔더니 다음 이름까지 삼켜 그 비밀이 드러났다(고친 곳을 다시 보다가 찾음)."""
+    assert "hunter2x" not in mask(text)[0]
+
+
+@pytest.mark.parametrize("text", ["kim@corp.example님이 로그인", "주민번호900101-1234567입니다", "카드1234-5678-9012-3456번"])
+def test_values_touching_hangul_are_masked(text):
+    assert "[MASKED:" in mask(text)[0]

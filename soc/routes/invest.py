@@ -182,7 +182,7 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
     books = {p["id"]: p.get("name") or p["id"] for p in soar.load_playbooks(cfg).values() if not p["_errors"]}
     risk = json.loads(inc["risk_detail"] or "[]")
     data = dict(inc=inc, tab=tab, ev=ev, risk=risk, cards=humanize.risk_cards(risk), host=host,
-                steps=humanize.recommend(inc, host, aid, books), pre=ctx.request.query_params,
+                steps=humanize.recommend(inc, host, aid, books, hide=not ctx.can("triage")), pre=ctx.request.query_params,
                 say=mask(ctx._(humanize.incident_say(inc, host)))[0],
                 ents=masked_entities(c, iid), users=[r["username"] for r in c.execute(
                     "SELECT username FROM users WHERE disabled=0 AND role!='viewer' ORDER BY username")],
