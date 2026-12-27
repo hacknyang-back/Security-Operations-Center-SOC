@@ -27,7 +27,7 @@ for d in backups playbooks measure; do (cd / && sudo -u hnsoc mkdir -p -m 0750 "
 
 echo "== 3/7 코드 배치 ($SRC → $APP)"
 if [ "$SRC" != "$APP" ]; then
-  tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=var --exclude=evidence --exclude=__pycache__ --exclude=.pytest_cache --exclude=node_modules -cf - . | tar -C "$APP" -xf -
+  tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=var --exclude=evidence --exclude=__pycache__ --exclude=.pytest_cache --exclude=node_modules --exclude=./memory --exclude=./CLAUDE.md -cf - . | tar -C "$APP" -xf -
 fi
 chown -R root:root "$APP"; chmod -R go-w "$APP"
 [ -x "$APP/.venv/bin/python" ] || python3 -I -m venv "$APP/.venv"
