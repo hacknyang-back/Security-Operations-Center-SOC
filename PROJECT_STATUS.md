@@ -21,6 +21,13 @@ STEP 01~13. **진행 순서: 05 → 03(UI/UX) → 02 보완 → 06 → 07 → 08
 | 12 | Red Team / Blue Team 통합 실증 | 예정 |
 | 13 | Final Security & Regression → v2.0 | 예정 |
 
+## 놓치지 않고, 잘못 울리지 않고, 모르면 모른다고 (2026-12-27, v1.4.0)
+
+사용자 지시: 새 기능 없이, 로그가 몰리고 끊기고 섞여도 공격을 놓치지 않고 정상을 공격이라 하지 않고 확인하지 못한 것을 "이상 없음"이라 하지 않게 한다. 바꾼 것이 전보다 낫다는 증거가 있을 때만 넣는다.
+
+- 규칙 `docs/RULES.md`, 숫자와 채점표 `docs/PERFORMANCE_v1.4.0.md`, 약점 `docs/SECURITY_LESSONS.md` 29~40번, 결정 `docs/DECISIONS.md` 35번, 과정 `docs/DEVELOPMENT_LOG.md`, 검사 `VERIFICATION.md` 맨 위.
+- 로드맵 진행도는 7/13 그대로다.
+
 ## 마스코트 교체 (2026-12-26, v1.3.1)
 
 Sentinel 그림을 핵냥 홈페이지의 고양이로 바꿨다. 기능 변화 없음. 설치본에서는 확인하지 않았고 보안 검사도 다시 돌리지 않았다(`VERIFICATION.md` 맨 위).

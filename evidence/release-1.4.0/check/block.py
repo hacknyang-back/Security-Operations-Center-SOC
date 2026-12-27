@@ -49,6 +49,17 @@ def approve(rid):
 agent = sh("/var/ossec/bin/agent_control", "-l").stdout
 agent = re.search(r"ID: (\d+), Name: web-01", agent).group(1)
 ok("에이전트가 붙음", agent != "000", agent)
+# 노드의 로그가 Manager를 지나 DB까지 오는지 먼저 본다: 막 켠 에이전트는 파일을 아직 열지 않았을 수 있다
+def arrives():
+    subprocess.run(["docker", "exec", "-i", "hnsoc-web", "sh", "-c", "cat >> /var/log/auth.log"], input=time.strftime("%b %e %H:%M:%S") + " web-01 hnsoc-app[9]: hnsoc-ready\n", text=True, check=True)
+    time.sleep(2)
+    return one("SELECT count(*) FROM events WHERE message LIKE '%hnsoc-ready%'", db="events")
+
+
+got = until(arrives, 180)
+ok("노드의 로그가 콘솔까지 옴", got is not None, f"{got and round(got, 1)}초")
+if got is None:
+    print(sh("docker", "exec", "hnsoc-web", "sh", "-c", "grep -iE 'logcollector|auth.log|error' /var/ossec/logs/ossec.log | tail -15; tail -3 /var/log/auth.log").stdout)
 # 공격은 로그로만 만든다: 노드의 auth.log에 실패 줄을 적는다
 for i in range(8):
     line = time.strftime("%b %e %H:%M:%S") + f" web-01 sshd[{4000 + i}]: Failed password for root from {ip} port {52000 + i} ssh2"

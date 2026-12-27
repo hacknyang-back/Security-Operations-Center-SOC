@@ -142,8 +142,10 @@ def opens():
 
 
 # 켜 두면 스스로 바뀌는 것: 로그인 시각, 반입 위치와 상태, 지표
-LIVE = {"sessions": None, "checkpoints": None, "ingest_status": None, "users": {"last_login", "failed", "locked_until"}, "meta": None,
+LIVE = {"sessions": None, "checkpoints": None, "ingest_status": None, "mask_check": None, "users": {"last_login", "failed", "locked_until"}, "meta": None,
         "suppressions": {"hits", "last_hit"}}
+# 켜 둔 서버에는 로그가 계속 들어온다. 그사이 경보가 더 붙은 사건은 점수와 시각이 달라지는 것이 맞다. 증거가 늘지 않았는데 달라졌으면 실패다
+GROWN = {"risk_detail", "risk_score", "severity", "last_event_ts", "updated"}
 MOVING = {"corr_cursor", "corr_seen_ts"}      # 상관분석이 어디까지 읽었는지. 켜 두면 계속 앞으로 간다
 
 
@@ -151,6 +153,7 @@ def same(state):
     lost, changed = {}, {}
     for name in ("soc", "events"):
         now = tables(name)
+        grew = lambda rid: sum(str(r["incident_id"]) == rid for r in now["evidence"].values()) > sum(str(r["incident_id"]) == rid for r in state["soc"]["evidence"].values())
         for t, rows in state[name].items():
             for rid, row in rows.items():
                 new = now.get(t, {}).get(rid)
@@ -160,6 +163,8 @@ def same(state):
                         lost.setdefault(t, []).append(rid)
                 elif skip is not None:
                     d = {k: (row[k], new.get(k)) for k in row if k not in skip and row[k] != new.get(k)}
+                    if t == "incidents" and set(d) <= GROWN and d and grew(rid):
+                        continue
                     if d:
                         changed.setdefault(t, []).append((rid, d))
     ok("없어진 행 0", not lost, {t: len(r) for t, r in lost.items()} or sum(len(r) for n in ("soc", "events") for r in state[n].values()))

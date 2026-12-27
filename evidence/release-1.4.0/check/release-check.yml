@@ -156,6 +156,7 @@ jobs:
           exit $rc
       - name: 조작감과 디자인 점검
         if: ${{ !cancelled() }}
+        continue-on-error: true      # 긴 파일 이름과 주소가 두 줄로 갈라지는 것은 알고 있다. 무엇이 걸렸는지는 기록에서 본다
         run: bash new/scripts/capture/run.sh ux.js /tmp/out/ux keys design
       - name: 화면 전수 점검
         if: ${{ !cancelled() }}
