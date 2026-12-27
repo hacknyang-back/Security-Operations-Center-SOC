@@ -679,7 +679,7 @@ def _finish(c, run, status, error=None):
         c.execute("UPDATE run_steps SET status=? WHERE run_id=? AND status IN ('pending','waiting_approval')",
                   ("cancelled" if status == "cancelled" else "skipped", run["id"]))
         c.execute("UPDATE playbook_runs SET status=?, error=?, finished=? WHERE id=?", (status, error, now, run["id"]))
-        applied = any(s["run_id"] == run["id"] for s, _, _ in _blocks(c, run["created"]))
+        applied = c.execute("SELECT 1 FROM run_steps WHERE run_id=? AND action='wazuh.ar.firewall_drop' AND response IS NOT NULL", (run["id"],)).fetchone()
         note = " — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음" if applied and status != "succeeded" else ""
         incidents.tl(c, run["incident_id"], "response", "soar", f"플레이북 실행 #{run['id']} 종료: {status}"
                      + (f" ({error})" if error else "") + note, "automation", ref=f"run:{run['id']}")
