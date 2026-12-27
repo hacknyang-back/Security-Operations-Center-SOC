@@ -1,4 +1,4 @@
-"""진짜로 가득 찬 디스크: 작은 tmpfs에 DB를 두고 수집기를 돌린다. root로(마운트), 일회용 컴퓨터에서만.
+"""진짜로 가득 찬 디스크: 작은 tmpfs에 DB를 두고 수집기를 돌린다. root로, 또는 root 없이 격리된 이름공간에서: unshare -rm python3 fulldisk.py <소스 폴더>
   fulldisk.py <소스 폴더>   가득 찰 때까지 넣고, 넓혀 주고, 줄마다 한 번씩 들어갔는지 센다"""
 import json
 import os
@@ -8,9 +8,11 @@ import subprocess
 import sys
 import time
 
-src, top = os.path.abspath(sys.argv[1]), "/tmp/hnsoc-full"
+src, top = os.path.abspath(sys.argv[1]), os.path.join(os.environ.get("TMPDIR", "/tmp"), "hnsoc-full")
 os.makedirs(f"{top}/data", exist_ok=True)
-subprocess.run(["mount", "-t", "tmpfs", "-o", "size=24m", "tmpfs", f"{top}/data"], check=True)
+subprocess.run(["mount", "-t", "tmpfs", "-o", "size=600m", "tmpfs", f"{top}/data"], check=True)
+with open(f"{top}/data/ballast", "wb") as f:      # 자리를 미리 차지해 24 MB만 남긴다. 지우면 넓어진다
+    f.write(bytes(576 << 20))
 for k in ("alerts", "archives"):
     os.makedirs(f"{top}/logs/{k}", exist_ok=True)
 with open(f"{top}/soc.yaml", "w") as f:
@@ -55,10 +57,10 @@ for _ in range(120):
 full = os.statvfs(f"{top}/data")
 ok("디스크가 정말 가득 차서 멈춤", isinstance(last, int) and 0 < last < N, f"{last}건, 남은 {full.f_bavail * full.f_bsize // 1024} KB, 수집기 {'켜져 있음' if p.poll() is None else '종료 ' + str(p.returncode)}")
 said = open(f"{top}/log").read().lower()
-ok("까닭을 로그에 남김", "full" in said, said.strip().splitlines()[-1][:200] if said.strip() else "")
+ok("까닭을 로그에 남김", "disk is full" in said, said.strip().splitlines()[-1][:200] if said.strip() else "")
 if p.poll() is None:      # 가득 찬 채로 강제로 끝낸다
     p.send_signal(signal.SIGKILL); p.wait()
-subprocess.run(["mount", "-o", "remount,size=1g", f"{top}/data"], check=True)
+os.unlink(f"{top}/data/ballast")
 p = run()
 for _ in range(240):
     time.sleep(1)

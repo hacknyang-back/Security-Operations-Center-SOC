@@ -96,7 +96,9 @@ PY
       find "$APP" -mindepth 1 -maxdepth 1 ! -name .venv -exec rm -rf {} +
     fi
     rm -f "$ETC/MANIFEST.sha256"
-    bash "$src/scripts/install.sh" --no-start
+    # 주소를 설정에서 읽어 넘긴다: v1.3.1까지의 install.sh는 바깥으로 가는 길이 없으면 주소를 찾다가 멈춘다(rollback이 그것을 부른다)
+    bind="$(awk '/^  host:/{gsub(/["\x27]/, "", $2); print $2; exit}' "$ETC/soc.yaml" 2>/dev/null || true)"
+    bash "$src/scripts/install.sh" --no-start ${bind:+--bind "$bind"}
     systemctl restart $UNITS; sleep 4; "$0" status
     ;;
   rollback)

@@ -10,7 +10,10 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 APP=/opt/hacknyang-soc ETC=/etc/hacknyang-soc DATA=/var/lib/hacknyang-soc
 BIND="" START=1
 while [ $# -gt 0 ]; do case "$1" in --bind) BIND="$2"; shift 2;; --no-start) START=0; shift;; *) echo "알 수 없는 옵션 $1" >&2; exit 1;; esac; done
-[ -n "$BIND" ] || BIND="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1)"
+# 이미 설치된 곳이면 설정의 주소를, 아니면 바깥으로 나가는 주소를 쓴다. 바깥으로 가는 길이 없는 망에서는 ip가 실패하는데, 여기서 멈추면
+# (set -e, pipefail) update가 옛 코드를 비운 뒤라 콘솔이 사라진다. 그래서 실패해도 다음 줄로 간다.
+[ -n "$BIND" ] || [ ! -f "$ETC/soc.yaml" ] || BIND="$(awk '/^  host:/{gsub(/["\x27]/, "", $2); print $2; exit}' "$ETC/soc.yaml")"
+[ -n "$BIND" ] || BIND="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1)" || true
 [ -n "$BIND" ] || BIND=127.0.0.1
 
 echo "== 1/7 패키지"

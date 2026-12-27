@@ -59,9 +59,13 @@ took = until(iid, 120)
 ok("노드의 실패 로그가 사건이 됨", took is not None, f"{took and round(took, 1)}초")
 inc = iid()
 n = one("SELECT count(*) FROM evidence WHERE incident_id=?", inc)
-ok("증거가 그 주소의 로그뿐", n >= 8 and one("SELECT count(*) FROM evidence e JOIN incidents i ON i.id=e.incident_id WHERE e.incident_id=? AND e.snapshot NOT LIKE ?", inc, f"%{ip}%") == 0, n)
+other = one("SELECT count(*) FROM evidence WHERE incident_id=? AND added_by='correlation' AND snapshot NOT LIKE ?", inc, f"%{ip}%")
+ok("상관분석이 넣은 증거는 그 주소의 로그뿐", n >= 8 and other == 0, (n, other))      # 나머지는 '같은 노드의 같은 계정'처럼 까닭을 달고 붙은 관련 로그다
+until(lambda: rules() == 0, 300)      # 앞서 돌린 시험의 차단이 남아 있으면 풀리기를 기다린다
 ok("막기 전에는 접속됨", reach() and rules() == 0)
 
+arlog = lambda: sh("docker", "exec", "hnsoc-web", "cat", "/var/ossec/logs/active-responses.log").stdout
+before_log = arlog()
 # 1. 같은 실행을 둘이 동시에 승인한다
 a = request(inc)
 go_, codes = approve(a), []
@@ -82,7 +86,7 @@ else:
     ok("풀리기 전에 같은 주소를 또 막지 않음", rules() == 1, b)
 took = until(lambda: status(a) in ("succeeded", "failed", "interrupted"), 300)
 ok("차단이 풀린 것을 확인하고 끝남", status(a) == "succeeded" and rules() == 0 and reach(), (status(a), rules(), took and round(took)))
-adds = sh("docker", "exec", "hnsoc-web", "cat", "/var/ossec/logs/active-responses.log").stdout
+adds = arlog()[len(before_log):]
 ok("명령은 한 번씩만 나감(add 1, delete 1)", (adds.count('"command":"add"'), adds.count('"command":"delete"')) == (1, 1), (adds.count('"command":"add"'), adds.count('"command":"delete"')))
 
 # 3. 막아 둔 채로 콘솔을 강제로 끝낸다
@@ -94,7 +98,7 @@ until(lambda: one("SELECT status FROM run_steps WHERE run_id=? AND action='wazuh
 subprocess.run(["systemctl", "kill", "-s", "KILL", "hnsoc-web"], check=True)
 ok("콘솔이 스스로 다시 뜸", until(lambda: sh("systemctl", "is-active", "hnsoc-web").stdout.strip() == "active" and status(c) == "interrupted", 60) is not None, status(c))
 ok("끊긴 실행을 성공이라고 하지 않음", status(c) == "interrupted")
-told = lambda: one("SELECT count(*) FROM timeline WHERE ref=? AND summary LIKE '%차단 해제를 확인했습니다%'", f"run:{c}")
+told = lambda: one("SELECT count(*) FROM timeline WHERE ref=? AND body LIKE '%차단 해제를 확인했습니다%'", f"run:{c}")
 took = until(told, 300)
 ok("이어받아 풀린 것을 한 번 알림", told() == 1 and rules() == 0, (told(), took and round(took)))
 
@@ -106,7 +110,7 @@ until(lambda: one("SELECT status FROM run_steps WHERE run_id=? AND action='wazuh
 sh("docker", "exec", "hnsoc-web", "/var/ossec/bin/wazuh-control", "stop")
 until(lambda: status(d) in ("succeeded", "failed", "interrupted"), 400)
 ok("해제를 못 봤으면 성공이라고 하지 않음", status(d) != "succeeded", status(d))
-missing = lambda: one("SELECT count(*) FROM timeline WHERE ref=? AND summary LIKE '%확인하지 못했습니다%'", f"run:{d}")
+missing = lambda: one("SELECT count(*) FROM timeline WHERE ref=? AND body LIKE '%확인하지 못했습니다%'", f"run:{d}")
 until(missing, 200)
 ok("못 풀었을 수 있다고 알림", missing() >= 1, (missing(), "방화벽에 남은 규칙", rules()))
 page = login("soc-verify").get("/").text
