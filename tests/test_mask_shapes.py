@@ -5,6 +5,7 @@ import time
 import pytest
 
 from soc import masking
+from soc.masking import mask
 
 COMMANDS = [
     'zip -r -P hunter2x a.zip b', 'unzip -P hunter2x a.zip', '7z a -phunter2x a.7z b',
@@ -65,3 +66,17 @@ def test_cost_stays_in_proportion_to_the_length(seed):
     t = time.perf_counter()
     masking.mask(text)
     assert time.perf_counter() - t < 2      # 지금은 0.1초 아래. 컴퓨터마다 달라 넉넉히 잡는다
+
+
+@pytest.mark.parametrize("text", [r"password=ab\cdTAIL12", 'password=ab"cdTAIL12', 'password=P@ss"w0rdTAIL12', "password=P@ss'w0rdTAIL12", r'{"password":"abc\"defTAIL12"}', "password=P@ss}wordTAIL12",
+                                  r'{"full_log":"password=ab\"cdTAIL12"}', "mysql --password ab\"cdTAIL12 shop"])
+def test_quotes_and_backslashes_do_not_end_a_password(text):
+    """v1.3.1까지 따옴표나 역슬래시가 든 비밀번호는 그 앞까지만 가려지거나 아예 가려지지 않았다."""
+    out, n = mask(text)
+    assert n and "TAIL" not in out and "ab" not in out.split("=", 1)[-1].replace("[MASKED:secret]", "")
+
+
+def test_the_quote_that_closes_a_value_still_closes_it():
+    assert mask(r'{"m":"password=abcdef","user":"bob"}')[0] == '{"m":"password=[MASKED:secret]","user":"bob"}'
+    assert mask("token='abcdef', user='bob'")[0] == "token='[MASKED:secret]', user='bob'"
+    assert mask("a {password=abcdef} keep")[0] == "a {password=[MASKED:secret]} keep"

@@ -250,10 +250,7 @@ def watch_unblocks(c, now=None):
 
 def close_orphans(c):
     """맡은 이가 없는데 '실행 중'인 실행을 중단으로 끝맺는다(실행기가 DB 오류로 끝맺지 못하고 죽은 경우)."""
-    with _live_lock:
-        live = set(_live)
-    return _interrupt(c, [r for r in c.execute("SELECT * FROM playbook_runs WHERE status IN ('pending','running','verifying')").fetchall() if r["id"] not in live],
-                      "실행기가 끝맺지 못하고 멈춤")
+    return _interrupt(c, "실행기가 끝맺지 못하고 멈춤", free_only=True)
 
 
 # 요청한 프로그램별로 받아들이는 관측 규칙. netsh.exe는 전용 규칙이 없어 657(add·delete 공용)로 온다.
@@ -675,21 +672,24 @@ def cancel(c, run_id, actor):
 # ---- 실행기 -----------------------------------------------------------------
 def _finish(c, run, status, error=None):
     """실행을 끝맺는다. 상태와 기록은 함께 남거나 함께 없다."""
-    now = now_ms()
     c.execute("BEGIN IMMEDIATE")
     try:
-        c.execute("UPDATE run_steps SET status=? WHERE run_id=? AND status IN ('pending','waiting_approval')",
-                  ("cancelled" if status == "cancelled" else "skipped", run["id"]))
-        c.execute("UPDATE playbook_runs SET status=?, error=?, finished=? WHERE id=?", (status, error, now, run["id"]))
-        applied = c.execute("SELECT 1 FROM run_steps WHERE run_id=? AND action='wazuh.ar.firewall_drop' AND response IS NOT NULL", (run["id"],)).fetchone()
-        note = " — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음" if applied and status != "succeeded" else ""
-        incidents.tl(c, run["incident_id"], "response", "soar", f"플레이북 실행 #{run['id']} 종료: {status}"
-                     + (f" ({error})" if error else "") + note, "automation", ref=f"run:{run['id']}")
-        auth.audit(c, "soar", "soar.finish", f"run:{run['id']}", {"status": status, "error": error}, actor_type="automation")
+        _write_end(c, run, status, error)
         c.execute("COMMIT")
     except BaseException:
         rollback(c)
         raise
+
+
+def _write_end(c, run, status, error=None):
+    c.execute("UPDATE run_steps SET status=? WHERE run_id=? AND status IN ('pending','waiting_approval')",
+              ("cancelled" if status == "cancelled" else "skipped", run["id"]))
+    c.execute("UPDATE playbook_runs SET status=?, error=?, finished=? WHERE id=?", (status, error, now_ms(), run["id"]))
+    applied = c.execute("SELECT 1 FROM run_steps WHERE run_id=? AND action='wazuh.ar.firewall_drop' AND response IS NOT NULL", (run["id"],)).fetchone()
+    note = " — 이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음" if applied and status != "succeeded" else ""
+    incidents.tl(c, run["incident_id"], "response", "soar", f"플레이북 실행 #{run['id']} 종료: {status}"
+                 + (f" ({error})" if error else "") + note, "automation", ref=f"run:{run['id']}")
+    auth.audit(c, "soar", "soar.finish", f"run:{run['id']}", {"status": status, "error": error}, actor_type="automation")
 
 
 def _safe_execute(run_id):
@@ -797,19 +797,32 @@ def execute(c, cfg, run_id, sleep=time.sleep):
     _finish(c, run, "succeeded")
 
 
-def _interrupt(c, rows, why):
-    for run in rows:
-        # v1.3.1까지는 보내기 전에 적어 두지 않았다. 그 판이 차단하던 도중에 올렸으면 응답이 비어 있어도 보냈을 수 있다
-        c.execute("UPDATE run_steps SET response=? WHERE run_id=? AND status='running' AND response IS NULL AND action='wazuh.ar.firewall_drop'",
-                  (json.dumps({"result": "unknown"}), run["id"]))
-        c.execute("UPDATE run_steps SET status='failed', error=? WHERE run_id=? AND status IN ('running','verifying')", (why, run["id"]))
-        _finish(c, run, "interrupted", f"{why} — 대상의 실제 상태를 다시 확인해야 함")
-    return len(rows)
+def _interrupt(c, why, free_only=False):
+    """돌고 있다고 적힌 실행을 중단으로 끝맺는다. free_only면 이 프로세스가 맡고 있는 것은 두는데, 목록을 읽은 뒤에 승인되어 막 맡은 것도 있으므로 쓰기 잠금 안에서 다시 본다."""
+    n, going = 0, "SELECT * FROM playbook_runs WHERE status IN ('pending','running','verifying')"
+    for (run_id,) in c.execute(going.replace("*", "id")).fetchall():
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            run = c.execute(going + " AND id=?", (run_id,)).fetchone()
+            with _live_lock:
+                held = free_only and run_id in _live
+            if run and not held:
+                # v1.3.1까지는 보내기 전에 적어 두지 않았다. 그 판이 차단하던 도중에 올렸으면 응답이 비어 있어도 보냈을 수 있다
+                c.execute("UPDATE run_steps SET response=? WHERE run_id=? AND status='running' AND response IS NULL AND action='wazuh.ar.firewall_drop'",
+                          (json.dumps({"result": "unknown"}), run_id))
+                c.execute("UPDATE run_steps SET status='failed', error=? WHERE run_id=? AND status IN ('running','verifying')", (why, run_id))
+                _write_end(c, run, "interrupted", f"{why} — 대상의 실제 상태를 다시 확인해야 함")
+                n += 1
+            c.execute("COMMIT")
+        except BaseException:
+            rollback(c)
+            raise
+    return n
 
 
 def mark_interrupted(c):
     """서비스 시작 시: 실행 중이던 작업을 interrupted로. 자동 재실행하지 않는다(승인 대기는 그대로 둔다)."""
-    return _interrupt(c, c.execute("SELECT * FROM playbook_runs WHERE status IN ('pending','running','verifying')").fetchall(), "서비스 재시작으로 중단됨")
+    return _interrupt(c, "서비스 재시작으로 중단됨")
 
 
 def on_incident_created(c, incident_id):

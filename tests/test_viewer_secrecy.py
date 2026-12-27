@@ -34,7 +34,6 @@ def world(tmp, name, words, now, checked):
 
 def answers(c, f):
     """화면이 이 조건으로 보여 줄 수 있는 모든 것. 거절도 답이다."""
-    from soc.routes.siem import masked_columns
     out = []
 
     def ask(fn):
@@ -42,7 +41,7 @@ def answers(c, f):
             out.append(fn())
         except store.QueryError as e:
             out.append(("거절", str(e)))
-    rows = lambda rs: [masked_columns({k: v for k, v in dict(r).items() if k != "uid"}) for r in rs]
+    rows = lambda rs: [store.masked_columns({k: v for k, v in {**dict(r), "uid": store.public_uid(r, False) if "id" in r.keys() else None}.items()}) for r in rs]
     with_hits = []
     ask(lambda: with_hits.append(1) or [store.search(c, f, 500)[1], rows(store.search(c, f, 500)[0])])
     ask(lambda: store.histogram(c, f))
@@ -80,3 +79,16 @@ def test_two_worlds_that_differ_only_in_hidden_values_answer_the_same(tmp_path, 
     assert asked == len(guesses) * 3
     # 시험이 무는지: 분석가의 눈으로 물으면 두 세상은 다르다
     assert store.count(one, {"q": a[0], **span}) != store.count(two, {"q": a[0], **span})
+
+
+def test_a_guess_is_not_masked_line_by_line(tmp_path, monkeypatch):
+    """맞힌 짐작에서만 줄마다 마스킹하면 걸린 시간이 답이 된다. 사본이 있으면 어떤 검색도 줄마다 마스킹하지 않는다."""
+    now = int(time.time() * 1000)
+    c = world(tmp_path, "one", ["hunter42x"] * 7, now, "all")
+    calls = []
+    monkeypatch.setattr(store, "visible", lambda *a: calls.append(a) or 0)
+    c.create_function("hn_visible", 3, lambda *a: calls.append(a) or 0)
+    f = {"q": "hunter42x", "from": str(now - 86400_000), "to": str(now), "masked_only": "1"}
+    with store.matched(c, f) as g:
+        assert store.search(c, g)[0] == [] == store.alerts(c, g)[0] == store.alert_groups(c, g)
+    assert store.live(c, 0, f)[0] == [] and calls == []

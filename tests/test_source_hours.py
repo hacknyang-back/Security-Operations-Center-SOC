@@ -130,7 +130,7 @@ def test_retention_trims_old_hours_and_keeps_the_numbers(env):
     now = int(time.time() * 1000)
     ev.executemany(INSERT_SQL, [row(f"old{d}", now - d * DAY - 1) for d in (1, 3, 9, 40)] + random_rows(random.Random(3), now, 1000))
     ingest.retention(ev, str(p / "soc.db"), {"retention": {"event_days": 1, "alert_days": 1}})
-    assert ev.execute("SELECT min(hour) FROM source_hours").fetchone()[0] >= (now - 2 * DAY) // HOUR
+    assert ev.execute("SELECT min(hour) FROM source_hours").fetchone()[0] >= now // HOUR - db.SOURCE_HOURS_DAYS * 24
     assert fast(c) and same(c, now)
 
 

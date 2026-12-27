@@ -40,8 +40,8 @@
     <table class="grid rows-click">
       <thead><tr><th></th><th>{{ _('시각') }} ({{ tzname }})</th><th>{{ _('유형') }}</th><th>Lv</th><th>{{ _('자산') }}</th><th>{{ _('규칙 / 메시지') }}</th></tr></thead>
       <tbody>{% for r in rows %}
-      <tr data-uid="{{ r.uid }}" tabindex="0">
-        <td><input type="checkbox" name="uid" value="{{ r.uid }}" aria-label="{{ _('선택') }}"></td>
+      <tr data-uid="{{ event_ref(r) }}" tabindex="0">
+        <td><input type="checkbox" name="uid" value="{{ event_ref(r) }}" aria-label="{{ _('선택') }}"></td>
         <td class="num" title="{{ r.ts|ts }}">{{ r.ts|ts('%m-%d %H:%M:%S') }}</td>
         <td><span class="kind {{ r.kind }}">{{ _('경보') if r.kind == 'alert' else _('이벤트') }}</span>{% if r.test %} <span class="lab test">{{ _('부하') }}</span>{% endif %}</td>
         <td>{{ m.sevlabel(r.rule_level) if r.rule_id else '' }}</td>

@@ -41,7 +41,7 @@ def dashboard(ctx: Ctx = Depends(need())):
                      " sum(status!='closed' AND assignee IS NULL) unassigned,"
                      " sum(severity='critical' AND status='investigating') critical FROM incidents WHERE is_test=0").fetchone()
     return render(ctx, "dashboard.html", hist=hist, tot=tot, inc=inc, runs=runs, agents=agents, todo=todo, n_sources=len(sources),
-                  anomalies=collection_anomalies(w, sources, ingest, delay, (h := topbar_health(c))["ingest"], h, soar.unreleased(c, now)),
+                  anomalies=collection_anomalies(w, sources, ingest, delay, (h := topbar_health(c))["ingest"], h, soar.unreleased(c, now), store.silent_nodes(c, now)),
                   open_inc=c.execute(f"SELECT i.*, {incidents.HOST_SQL} FROM incidents i WHERE is_test=0 AND status!='closed'"
                                      " ORDER BY risk_score DESC, id DESC LIMIT 6").fetchall(),
                   sev=top["sev"], f=f, top_rules=top["rules"], rule_names=top["names"], top_agents=top["agents"],
@@ -52,10 +52,7 @@ def dashboard(ctx: Ctx = Depends(need())):
 DELAY_LIMIT_MS = 10_000  # 반입 지연 기준(제품 목표 p95 10초)
 
 
-NODE_HOURS = 6      # 24시간 가운데 이만큼 들어오던 노드가 한 시간 동안 아무것도 보내지 않으면 끊긴 것으로 본다
-
-
-def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None, stuck=()):
+def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None, stuck=(), silent=()):
     """수집 이상: 끊긴 에이전트, 0건 소스, 반입 지연. 전부 Manager 상태와 실제 수신 기록에서 나온 사실만 싣는다.
     반환: [(등급 bad|warn, 제목, 설명, 링크)]"""
     out, agents = [], (w.agents if w else [])
@@ -96,13 +93,12 @@ def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None, s
         if s["agent_id"] in active and s["n1h"] == 0 and s["hours"] >= 18:
             out.append(("warn", f"{s['agent_name']} {s['location']} 로그 0건",
                         f"지난 24시간 중 {s['hours']}시간 동안 들어오던 소스가 최근 1시간 동안 조용합니다.", "/sources"))
-    told, nodes = {o[1].split(" ", 1)[0] for o in out if o[1].endswith("로그 0건")}, {}
-    for s in sources:
-        if s["agent_id"] in active:
-            nodes.setdefault((s["agent_id"], s["agent_name"]), []).append(s)
-    for (aid, name), mine in nodes.items():
-        if name not in told and not any(s["n1h"] for s in mine) and max(s["hours"] for s in mine) >= NODE_HOURS:
-            out.append(("warn", f"{name} 로그가 끊겼습니다", "들어오던 로그가 최근 1시간 동안 하나도 없습니다.", "/sources"))
+    told = {o[1].split(" ", 1)[0] for o in out if o[1].endswith("로그 0건")}
+    for aid, name, last in silent:
+        if aid in active and name not in told:
+            out.append(("warn", f"{name} 로그가 끊겼습니다", f"마지막 반입 {ago(last)}", "/sources"))
+    if (health or {}).get("unread"):
+        out.append(("warn", "읽지 못한 줄이 있습니다", f"최근 24시간에 {health['unread']}줄. 원문은 엔진 상태 화면에 있습니다.", "/health"))
     if delay and delay["p95"] > DELAY_LIMIT_MS:
         out.append(("warn", f"반입 지연 {delay['p95'] / 1000:.1f}초", f"최근 15분 p95, 기준 {DELAY_LIMIT_MS // 1000}초", "/health"))
     return out
@@ -129,7 +125,7 @@ def api_live(ctx: Ctx = Depends(need())):
     dead = topbar_health(ctx.db)["ingest"] == "down"      # 반입기가 멈췄으면 마지막에 적힌 값으로 '지연 0초'라고 하지 않는다
     return {"last": rows[-1]["id"] if rows else after, "skipped": skipped, "lag_bytes": lagb,
             "lag_s": None if dead else round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
-            "rows": [dict(uid=r["uid"], ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
+            "rows": [dict(uid=store.public_uid(r, ctx.can("triage")), ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
                           rule_desc=mask(r["rule_desc"] or "")[0], agent_name=r["agent_name"], message=mask(r["message"] or "")[0][:300],
                           sev=sev_of_level(r["rule_level"]),
                           # 규칙이 붙은 행은 사람 말 한 줄(영어 화면은 Wazuh 규칙 설명)

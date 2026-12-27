@@ -378,6 +378,25 @@ def get(c, uid):
     return c.execute("SELECT * FROM ev.events WHERE uid=?", (uid,)).fetchone()
 
 
+def public_uid(r, full):
+    """화면과 API에 내보내는 이벤트 번호. uid에는 원문 줄의 해시가 들어 있어, 가린 사본만 보는 사람이 가려진 값을 짐작해 넣고
+    해시를 맞춰 보면 몇 번이든 조용히 확인할 수 있다. 그런 사람에게는 행 번호만 준다."""
+    return r["uid"] if full else f"n:{r['id']}"
+
+
+def masked_columns(d):
+    """로그의 값이 들어가는 칸을 가린다. 본문만 가리면 같은 값이 계정·규칙 설명 칸으로 새어 나간다."""
+    from .masking import mask
+    for k in ("message", "rule_desc", "src_ip", "dst_ip", "user", "location", "program", "orig_ts"):
+        if isinstance(d.get(k), str):
+            d[k] = mask(d[k])[0]
+    return d
+
+
+def by_id(c, i):
+    return c.execute("SELECT * FROM ev.events WHERE id=?", (i,)).fetchone()
+
+
 def get_many(c, uids):
     return c.execute(f"SELECT * FROM ev.events WHERE uid IN ({','.join('?' * len(uids))})", list(uids)).fetchall() if uids else []
 
@@ -401,7 +420,7 @@ def max_id(c):
 def related_event(c, alert):
     """경보 → archives 원본 이벤트 연결(실험적): 같은 agent·location·message, 시각 ±2초. 없으면 None(연결 불확실)."""
     return c.execute(
-        "SELECT uid FROM ev.events WHERE kind='event' AND agent_id IS ? AND ts BETWEEN ? AND ? AND location IS ?"
+        "SELECT id, uid FROM ev.events WHERE kind='event' AND agent_id IS ? AND ts BETWEEN ? AND ? AND location IS ?"
         " AND message IS ? ORDER BY abs(ts-?) LIMIT 1",
         (alert["agent_id"], alert["ts"] - 2000, alert["ts"] + 2000, alert["location"], alert["message"], alert["ts"])
     ).fetchone()
@@ -578,9 +597,33 @@ def ingest_errors(c, limit=50):
 
 
 def ingest_gaps(c, since):
-    """로그가 빠졌을 수 있는 구간(원문이 없는 기록)과 읽지 못한 줄(원문이 있는 기록)의 수. 최근 2,000건 안에서 센다."""
-    r = c.execute("SELECT sum(line='') gaps, sum(line!='') bad FROM (SELECT ts, line FROM ev.ingest_errors ORDER BY id DESC LIMIT 2000) WHERE ts>=?", (since,)).fetchone()
-    return r["gaps"] or 0, r["bad"] or 0
+    """로그가 빠졌을 수 있는 구간(원문이 없는 기록)과 읽지 못한 줄(원문이 있는 기록)의 수. 모든 화면이 부르므로 색인만 읽는다(db.EVENTS_SCHEMA의 ie_gap, ie_bad)."""
+    return tuple(c.execute(f"SELECT count(*) FROM ev.ingest_errors WHERE ts>=? AND line{op}''", (since,)).fetchone()[0] for op in ("=", "!="))
+
+
+SILENT_DAYS, SILENT_HOURS = 7, 6
+
+
+def silent_nodes(c, now=None):
+    """들어오던 로그가 한 시간 넘게 끊긴 노드: [(에이전트 번호, 이름, 마지막 로그의 시각)]. '들어오던'은 마지막 로그 앞의 24시간 가운데 SILENT_HOURS시간 넘게 로그가 있었다는 뜻이다.
+    지금부터 24시간을 되돌아보면 안 된다: 끊긴 지 오래될수록 그 안에 든 시간이 줄어, 하루쯤 지나면 끊긴 노드가 조용히 목록에서 사라진다.
+    에이전트 없는 장비는 번호가 모두 000이라 이름으로 가른다. SILENT_DAYS가 지나면 치운 장비로 보고 더 말하지 않는다."""
+    now, nodes = now or int(time.time() * 1000), {}
+    try:
+        got = c.execute("SELECT agent_id, agent_name, hour, max(last_ts) last FROM ev.source_hours WHERE hour>=? GROUP BY agent_id, agent_name, hour ORDER BY hour",
+                        ((now - SILENT_DAYS * 86400_000) // 3600_000,)).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return []      # 예전 판의 DB: 반입기가 새로 떠서 표를 만들 때까지. 그동안은 반입기가 멈췄다고 화면에 나온다
+    for r in got:
+        nodes.setdefault((r["agent_id"], r["agent_name"] if r["agent_id"] == "000" else None), []).append(r)
+    out = []
+    for (aid, _), rows in nodes.items():
+        last = max(r["last"] for r in rows)
+        if last < now - 3600_000 and len({r["hour"] for r in rows if r["hour"] > last // 3600_000 - 24}) >= SILENT_HOURS:
+            out.append((aid, rows[-1]["agent_name"], last))
+    return out
 
 
 DELAY_SAMPLE = 20000
@@ -699,6 +742,9 @@ def mitre_counts(c, since, owner=None):
     for r in c.execute("SELECT mitre, rule_id, max(rule_desc) d, count(*) n, max(ts) last FROM ev.events WHERE kind='alert'"
                        " AND test=0 AND mitre IS NOT NULL AND ts>=? GROUP BY mitre, rule_id", (since,)):
         m = json.loads(r["mitre"])
+        if not isinstance(m, dict) or not all(isinstance(m.get(k) or [], list) for k in ("id", "technique", "tactic")):
+            continue
+        m = {k: [str(x) for x in m.get(k) or [] if x is not None] for k in ("id", "technique", "tactic")}      # 이상한 값 하나로 화면 전체가 멈추지 않게
         for i, tid in enumerate(m.get("id") or []):
             tech = (m.get("technique") or [])[i] if i < len(m.get("technique") or []) else ""
             tacs = m.get("tactic") or ["(전술 미지정)"]
@@ -731,7 +777,12 @@ def live(c, after_id, f, limit=100):
     if q:
         w.append("e.id IN (SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ? AND rowid>?)"); p += [q, after_id]
         if f.get("masked_only"):
-            w.append(_VISIBLE); p.append(_viewer_query(q))
+            _, unknown = _doubtful(c)
+            if unknown:      # 사본이 있는 줄은 사본의 색인에만 묻는다(matched와 같은 까닭). 나머지만 한 줄씩 본다
+                w.append("(e.id NOT IN (SELECT id FROM ev.mask_shown) OR e.id IN (SELECT rowid FROM ev.mask_fts WHERE mask_fts MATCH ? AND rowid>?))"); p += [q, after_id]
+                w.append(f"(e.id IN (SELECT id FROM ev.mask_shown) OR {_VISIBLE})"); p.append(_viewer_query(q))
+            else:
+                w.append(_VISIBLE); p.append(_viewer_query(q))
     w = " AND ".join(w)
     rows = _run(c, f"SELECT {COLS} FROM ev.events e WHERE {w} ORDER BY e.id DESC LIMIT ?", p + [limit])
     # 목록의 가장 새 행까지만 센다: 그 뒤에 들어온 행은 건너뛴 것이 아니라 다음 조회에 나온다

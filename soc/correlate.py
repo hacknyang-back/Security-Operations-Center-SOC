@@ -107,7 +107,7 @@ def evaluate(c, a, stale=None, seen=None):
     for r in RULES:
         if r["match"](a):
             key, cond, params = r["key"](a)
-            if not key:
+            if not key or r.get("fresh") and _taken(c, a, r):
                 continue
             got = _judge(c, r, a, a, key, cond, params, stale)
             for b in _later(c, r, a, cond, params, r["members"]) if got is None and seen is not None and a["ts"] < seen else ():
@@ -124,14 +124,19 @@ def evaluate(c, a, stale=None, seen=None):
     return hit
 
 
+def _taken(c, a, r):
+    """앞의 다른 규칙이 이미 사건에 넣은 경보인가. 창이 하루인 규칙이 그런 경보마다 하루치를 읽지 않게 먼저 본다."""
+    return c.execute("SELECT 1 FROM alert_state s JOIN incidents i ON i.id=s.incident_id WHERE s.uid=? AND i.corr_rule IS NOT ?", (a["uid"], r["id"])).fetchone()
+
+
 def _later(c, r, a, cond, params, members, limit=None):
     """a보다 뒤의 시각이지만 먼저 처리한 같은 묶음의 경보. a가 든 창은 이 가운데 하나에서 끝난다: 기준이 N이면 바로 뒤 N-1건까지만 보면 된다."""
     kind = r.get("distinct")
     n = limit or min(r["threshold"] - 1, 10)
     if not n:
         return []
-    return c.execute(f"SELECT *, min(ts) FROM ev.events e WHERE kind='alert' AND test=0 AND ts>? AND ts<=? AND id<? AND {cond} AND {members}"
-                     f" GROUP BY {kind or 'id'} ORDER BY ts LIMIT ?", [a["ts"], a["ts"] + r["window"] * 1000, a["id"], *params, n]).fetchall()
+    return c.execute(f"SELECT *{', min(ts)' if kind else ''} FROM ev.events e WHERE kind='alert' AND test=0 AND ts>? AND ts<=? AND id<? AND {cond} AND {members}"
+                     f"{' GROUP BY ' + kind if kind else ''} ORDER BY ts LIMIT ?", [a["ts"], a["ts"] + r["window"] * 1000, a["id"], *params, n]).fetchall()
 
 
 def _judge(c, r, a, end, key, cond, params, stale):
@@ -140,8 +145,10 @@ def _judge(c, r, a, end, key, cond, params, stale):
     auth_rule = r["id"] in AUTH
     # 같은 묶음의 사건을 사람이 닫았으면 그 시각까지의 경보는 이미 판단한 것이다. 창에 남은 옛 경보로 닫자마자
     # 같은 사건이 다시 열리던 것(실데이터, STEP 04)을 막는다. 닫은 뒤의 경보는 기준을 처음부터 다시 채워야 한다.
-    closed = c.execute(f"SELECT max(closed_at) FROM incidents WHERE {_AUTH_IN if auth_rule else 'corr_rule=?'} AND corr_key=? AND status='closed'",
-                       ([] if auth_rule else [r["id"]]) + [key]).fetchone()[0]
+    # '실패 뒤 성공'은 두드리기만 하던 사건을 닫은 것과 상관없이 본다: 닫은 사람은 아직 들어온 것을 보지 못했다
+    family = auth_rule and not r.get("trigger")
+    closed = c.execute(f"SELECT max(closed_at) FROM incidents WHERE {_AUTH_IN if family else 'corr_rule=?'} AND corr_key=? AND status='closed'",
+                       ([] if family else [r["id"]]) + [key]).fetchone()[0]
     lo = max(lo, (closed or 0) + 1)
     # 억제된 경보는 근거에서 뺀다. 200건을 고른 뒤에 빼면 억제된 것이 쏟아질 때 진짜 근거가 밀려난다. 아직 처리하지 않은 뒤쪽 줄(id)도 세지 않는다: 억제할 것인지 아직 모른다
     own = c.execute("SELECT id FROM incidents WHERE corr_rule=? AND corr_key=? AND status!='closed' AND ifnull(last_event_ts,created)>=?"

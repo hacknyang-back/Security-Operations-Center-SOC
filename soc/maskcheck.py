@@ -81,10 +81,12 @@ def init(c):
         _set(c, shown_rules=SHOWN_ID, shown_from=c.execute("SELECT ifnull(max(id),0)+1 FROM events").fetchone()[0])
     if _get(c, "shown_rules") != SHOWN_ID or not c.execute("SELECT 1 FROM sqlite_master WHERE name='events_ms'").fetchone():
         _write(c, reset_shown)
+    if _get(c, "shown_seen") != _get(c, "mask_seen"):      # 예전 판으로 되돌린 동안 들어온 줄은 확인만 되고 사본이 없다. 사본이 없는 줄을 처음부터 다시 찾는다
+        _write(c, lambda: _set(c, shown_seen=_get(c, "mask_seen") or 0, shown_from=c.execute("SELECT ifnull(max(id),0)+1 FROM events").fetchone()[0]))
 
 
 _PLACE = re.compile(r"\[MASKED:\w+\]")
-_GLUED = re.compile("(?:[^\\W_]|[\u0300-\u036f])+$"), re.compile("^(?:[^\\W_]|[\u0300-\u036f])+")
+_GLUED = re.compile("^(?:[^\\W_]|[\u0300-\u036f])+")
 GAP = " \ue000 "      # 가린 자리. 색인에서 한 단어로 세는 글자라서, 떨어져 있던 앞뒤 단어가 구문으로 이어지지 않는다
 
 
@@ -93,9 +95,12 @@ def shown(masked):
     parts = _PLACE.split(masked)
     for i in range(len(parts)):
         if i:
-            parts[i] = _GLUED[1].sub("", parts[i])
-        if i < len(parts) - 1:
-            parts[i] = _GLUED[0].sub("", parts[i])
+            parts[i] = _GLUED.sub("", parts[i])
+        if i < len(parts) - 1:      # 뒤에서부터 한 글자씩. 식으로 끝($)을 찾게 하면 글자마다 새로 시작해 긴 단어 하나에 길이의 제곱이 든다
+            p, n = parts[i], len(parts[i])
+            while n and (p[n - 1].isalnum() or "\u0300" <= p[n - 1] <= "\u036f"):
+                n -= 1
+            parts[i] = p[:n]
     return GAP.join(parts)
 
 
@@ -142,7 +147,7 @@ def new_rows(c, limit=5000):
         return 0
     c.execute("DELETE FROM mask_check WHERE id IN (SELECT value FROM json_each(?))", (json.dumps([i for i, hides, _ in rows if not hides]),))
     _keep_shown(c, rows)
-    _set(c, mask_seen=rows[-1][0])
+    _set(c, mask_seen=rows[-1][0], shown_seen=rows[-1][0])
     return len(rows)
 
 
@@ -173,7 +178,7 @@ def fill_shown(c, limit=1000):
     top = int(_get(c, "shown_from") or 0)
     if top <= 0:
         return 0
-    rows, done = _scan(c, f"SELECT {_COLS} FROM mask_check m JOIN events e ON e.id=m.id WHERE m.id<? ORDER BY m.id DESC LIMIT ?", (top, limit))
+    rows, done = _scan(c, f"SELECT {_COLS} FROM mask_check m JOIN events e ON e.id=m.id WHERE m.id<? AND m.id NOT IN (SELECT id FROM mask_shown) ORDER BY m.id DESC LIMIT ?", (top, limit))
 
     def save():
         _keep_shown(c, rows)
@@ -186,4 +191,4 @@ def after_retention(c):
     """가장 새 줄까지 지웠으면 SQLite가 그 번호를 다시 쓴다. 다시 쓴 번호를 '이미 확인함'으로 보지 않게 한다."""
     top = c.execute("SELECT ifnull(max(id),0) FROM events").fetchone()[0]
     if int(_get(c, "mask_seen") or 0) > top:
-        _set(c, mask_seen=top)
+        _set(c, mask_seen=top, shown_seen=top)

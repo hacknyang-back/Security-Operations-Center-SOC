@@ -105,6 +105,11 @@ async def login_post(request: Request):
     origin = request.headers.get("origin")
     if origin and origin.split("//", 1)[-1] != request.headers.get("host"):
         raise HTTPException(403, "cross-origin login rejected")
+    # 아직 누군지 모르는 상대다. 글자표를 고를 수 있는 multipart와 큰 본문은 해석하지 않는다: 1 MB 하나가 콘솔 전체를 1분 가까이 세웠다
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "form only")
+    if len(await request.body()) > 8192:
+        raise HTTPException(413, "too large")
     form = await request.form()
     ip = request.client.host if request.client else "?"
     token, err = auth.login(get_db(), str(form.get("username", ""))[:64], str(form.get("password", ""))[:auth.MAX_PASSWORD + 1], ip)

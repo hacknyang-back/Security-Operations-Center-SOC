@@ -280,3 +280,23 @@ def test_reused_number_does_not_keep_the_old_copy(dbs):
     insert(ev, [line(2, "password=hunter2 beta")], 5)
     maskcheck.new_rows(ev)
     assert found(c, "beta") and not found(c, "alpha") and not found(c, "hunter2")
+
+
+def test_a_long_word_before_a_masked_place_costs_its_length():
+    """긴 단어 하나와 비밀번호가 든 줄에서 사본을 만드는 데 길이의 제곱이 들었다: 수집이 한 줄에 2초씩 멈췄다(검토에서 찾음)."""
+    text = "GET /?q=" + "A" * 200_000 + "&" + "B" * 200_000 + "[MASKED:secret]" + "C" * 200_000 + " end"
+    t0 = time.monotonic()
+    assert maskcheck.shown(text) == "GET /?q=" + "A" * 200_000 + "&" + maskcheck.GAP + " end" and time.monotonic() - t0 < 1
+
+
+def test_lines_taken_in_by_the_old_version_get_their_copy(dbs):
+    """새 판 → 예전 판 → 새 판. 예전 판은 '확인함'이라고만 적고 사본을 남기지 않는다."""
+    ev = dbs[0]
+    insert(ev, [line(1, "password=firstone done"), line(2, "password=secondone done")])
+    maskcheck.new_rows(ev)
+    ev.execute("DELETE FROM mask_shown WHERE id=(SELECT max(id) FROM events)")
+    ev.execute("UPDATE meta SET value=value-1 WHERE key='shown_seen'")      # 예전 판은 mask_seen만 옮긴다
+    maskcheck.init(ev)
+    while maskcheck.fill_shown(ev):
+        pass
+    assert ev.execute("SELECT count(*) FROM mask_shown").fetchone()[0] == ev.execute("SELECT count(*) FROM mask_check").fetchone()[0] == 2

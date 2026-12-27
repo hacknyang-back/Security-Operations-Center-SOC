@@ -1,6 +1,7 @@
 """SIEM: 로그 탐색, 이벤트 상세 API."""
 import contextlib
 import json
+import re
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -31,14 +32,6 @@ def spent_ms(ctx, t0):
     return None if getattr(ctx.request.state, "even_time", False) else round((time.perf_counter() - t0) * 1000, 1)
 
 
-def masked_columns(d):
-    """로그의 값이 들어가는 칸을 가린다. 본문만 가리면 같은 값이 계정·규칙 설명 칸으로 새어 나간다."""
-    for k in ("message", "rule_desc", "src_ip", "dst_ip", "user", "location", "program", "orig_ts"):
-        if isinstance(d.get(k), str):
-            d[k] = mask(d[k])[0]
-    return d
-
-
 @router.get("/explorer")
 def explorer(ctx: Ctx = Depends(need())):
     f = filters(ctx)
@@ -64,31 +57,33 @@ def api_search(ctx: Ctx = Depends(need())):
     f = filters(ctx)
     t0 = time.perf_counter()
     try:
-        rows, nxt = store.search(ctx.db, f, int(ctx.request.query_params.get("limit", 100)),
-                                 ctx.request.query_params.get("cursor"))
+        with store.matched(ctx.db, f) as g:
+            rows, nxt = store.search(ctx.db, g, int(ctx.request.query_params.get("limit", 100)), ctx.request.query_params.get("cursor"))
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {"took_ms": spent_ms(ctx, t0), "next": nxt,
-            "rows": [masked_columns(dict(r)) for r in rows]}  # 원본은 /api/events/{uid}?original=1
+            "rows": [{**store.masked_columns(dict(r)), "uid": store.public_uid(r, ctx.can("triage"))} for r in rows]}  # 원본은 /api/events/{uid}?original=1
 
 
 @router.get("/api/events/{uid}")
 def api_event(uid: str, ctx: Ctx = Depends(need())):
-    r = store.get(ctx.db, uid)
+    full = ctx.can("triage")
+    if ctx.request.query_params.get("original") == "1" and not full:
+        ctx.denied(uid, {"need": "triage", "what": "original"})
+        raise HTTPException(403, "원본 보기는 분석가 이상만 가능합니다")
+    # 가린 사본만 보는 사람에게는 있다 없다도 답이다: 원문의 해시가 든 uid로는 찾아 주지 않는다
+    r = store.get(ctx.db, uid) if full else store.by_id(ctx.db, int(uid[2:])) if re.fullmatch(r"n:[0-9]{1,18}", uid) else None
     if not r:
         raise HTTPException(404, "이벤트가 없습니다(보존 기간이 지나 삭제되었을 수 있음)")
-    d = dict(r)
+    d = {**dict(r), "uid": store.public_uid(r, full)}
     original = ctx.request.query_params.get("original") == "1"
     if original:
-        if not ctx.can("triage"):
-            ctx.denied(uid, {"need": "triage", "what": "original"})
-            raise HTTPException(403, "원본 보기는 분석가 이상만 가능합니다")
         ctx.audit("event.view_original", uid)
         d["masked"] = 0
     else:
         d["raw"], n1 = mask_obj(loads(d["raw"]))
         d["message"], n2 = mask(d["message"])
-        masked_columns(d)
+        store.masked_columns(d)
         d["masked"] = n1 + n2
     if isinstance(d["raw"], str):
         d["raw"] = loads(d["raw"])
@@ -96,7 +91,7 @@ def api_event(uid: str, ctx: Ctx = Depends(need())):
     d["say"] = "" if ctx.lang == "en" else mask(humanize.say(r))[0]
     if r["kind"] == "alert":
         rel = store.related_event(ctx.db, r)
-        d["related_event"] = rel["uid"] if rel else None
+        d["related_event"] = store.public_uid(rel, full) if rel else None
     return d
 
 

@@ -29,7 +29,11 @@ def site(tmp_path_factory):
     from fastapi.testclient import TestClient
     from soc import auth, correlate, db, soar, web
     from soc.ingest import Tail
+    from soc import config
     from soc.webcore import cfg, get_db
+    fresh = config.load()
+    cfg.clear()
+    cfg.update(fresh)      # 다른 시험이 먼저 웹을 불러왔어도 이 폴더를 쓴다
 
     ev = db.init_events(cfg["events_db"])
     with TestClient(web.app, base_url="https://testserver") as admin:  # startup: 초기 관리자 생성
@@ -134,8 +138,8 @@ def test_block_needs_responder_and_protects_manager(site):
 
 def test_secrets_are_masked(site):
     c = site["db"]
-    uid = c.execute("SELECT uid FROM ev.events WHERE message LIKE '%hunter2%'").fetchone()[0]
-    r = site["viewer"].get(f"/api/events/{uid}")
+    uid, i = c.execute("SELECT uid, id FROM ev.events WHERE message LIKE '%hunter2%'").fetchone()
+    r = site["viewer"].get(f"/api/events/n:{i}")      # viewer는 행 번호로 연다(uid에는 원문의 해시가 있다)
     assert r.status_code == 200 and "hunter2" not in r.text and "REDACTME" not in r.text
     assert site["viewer"].get(f"/api/events/{uid}?original=1").status_code == 403
     r = site["analyst"].get(f"/api/events/{uid}?original=1")
@@ -806,11 +810,11 @@ def test_secret_typed_as_a_user_name_is_masked_in_every_column(site):
     c, v = site["db"], site["viewer"]
     raw = line(777, srcuser="password=Leaky-9x").replace('"name": "sshd"', '"name": "web-app"').replace("sshd: attempt to login using a non-existent user", "login token=Leaky-9x")
     db.init_events(cfg["events_db"]).execute(INSERT_SQL, normalize(raw, "alert", 9, 777, db.now_ms()))
-    uid = c.execute("SELECT uid FROM ev.events ORDER BY id DESC LIMIT 1").fetchone()[0]
+    uid, i = c.execute("SELECT uid, id FROM ev.events ORDER BY id DESC LIMIT 1").fetchone()
     iid = incidents.create(c, "login token=Leaky-9x", "manual", "analyst1")
     incidents.add_evidence(c, iid, [uid], "analyst1")
     for path in ("/", "/explorer", "/alerts?view=list&status=all", "/alerts?status=all", "/incidents", f"/incidents/{iid}", f"/incidents/{iid}?tab=evidence", "/entities", "/reports", "/mitre",
-                 f"/entities?incident={iid}", f"/incidents/{iid}/report.html", f"/incidents/{iid}/report.md", "/api/search", "/api/live", f"/api/events/{uid}"):
+                 f"/entities?incident={iid}", f"/incidents/{iid}/report.html", f"/incidents/{iid}/report.md", "/api/search", "/api/live", f"/api/events/n:{i}"):
         for lang in ("ko", "en"):      # 영어 화면은 규칙 설명을 다른 길로 만든다
             r = v.get(path, headers={"cookie": "; ".join(f"{k}={x}" for k, x in v.cookies.items()) + f"; lang={lang}"})
             assert r.status_code == 200 and "Leaky" not in r.text, (path, lang)
@@ -1134,17 +1138,33 @@ def test_live_view_does_not_claim_zero_delay_when_ingest_is_dead(calm):
     assert s["admin"].get("/api/live").json()["lag_s"] is None
 
 
-def test_a_node_that_went_quiet_is_reported_even_if_it_never_was_steady():
-    """v1.3.1까지는 하루 18시간 넘게 들어오던 소스만 봤다. 여섯 시간 일하고 끊긴 노드는 아무 말 없이 사라졌다."""
+@pytest.mark.parametrize("silent", [2, 8, 17, 21, 23, 25, 40, 100, 160])
+def test_a_node_that_went_quiet_is_reported_however_long_ago(tmp_path, silent):
+    """v1.3.1까지는 하루 18시간 넘게 들어오던 소스만 봤다. 여섯 시간 일하고 끊긴 노드는 아무 말 없이 사라졌다.
+    지금부터 24시간을 되돌아보면 끊긴 지 스무 시간쯤 뒤에 다시 '이상 없음'이 된다(검토에서 찾음): 마지막 로그부터 되돌아본다."""
+    from soc import db, store
+    from soc.normalize import INSERT_SQL, normalize
     from soc.routes.ops import collection_anomalies
+    ev, now, n = db.init_events(str(tmp_path / "e.db")), db.now_ms(), 0
+
+    def put(agent, name, hours_ago, location="journald"):
+        nonlocal n
+        n += 1
+        ts = datetime.fromtimestamp(now / 1000 - hours_ago * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+        ev.execute(INSERT_SQL, normalize(json.dumps({"timestamp": ts, "agent": {"id": agent, "name": name}, "location": location, "full_log": f"x{n}"}), "event", "f", n, now))
+    for h in range(7):
+        put("001", "web", silent + h)
+        put("000", "10.0.0.9", silent + h, "10.0.0.9")       # 에이전트 없는 장비
+    for h in range(9):
+        put("002", "db", h + .1)
+    put("003", "rare", silent)                               # 어쩌다 한 줄 보내던 노드
+    c = db.open_soc(str(tmp_path / "s.db"), str(tmp_path / "e.db"))
 
     class W:
-        status, agents = "ok", [{"id": "001", "name": "web", "status": "active"}, {"id": "002", "name": "db", "status": "active"}]
-    src = [{"agent_id": "001", "agent_name": "web", "location": "journald", "n1h": 0, "n24": 900, "hours": 7},
-           {"agent_id": "001", "agent_name": "web", "location": "sca", "n1h": 0, "n24": 90, "hours": 1},
-           {"agent_id": "002", "agent_name": "db", "location": "sca", "n1h": 0, "n24": 90, "hours": 2},
-           {"agent_id": "002", "agent_name": "db", "location": "journald", "n1h": 4, "n24": 90, "hours": 9}]
-    assert [t for _, t, _, _ in collection_anomalies(W, src, [], None, "ok")] == ["web 로그가 끊겼습니다"]
+        status, agents = "ok", [{"id": i, "name": n, "status": "active"} for i, n in (("000", "soc"), ("001", "web"), ("002", "db"), ("003", "rare"))]
+    got = {t for _, t, _, _ in collection_anomalies(W, store.sources(c, now), [], None, "ok", silent=store.silent_nodes(c, now))}
+    want = {"10.0.0.9 로그가 끊겼습니다", "web 로그 0건" if silent >= 24 else "web 로그가 끊겼습니다"} | ({"rare 로그 0건"} if silent >= 24 else set())
+    assert got - {"soc 로그 0건"} == want      # soc(Manager 자신)는 이 시험에서 로그를 보내지 않는다
 
 
 def test_viewer_search_takes_the_same_time_whether_the_guess_is_right(site):
@@ -1211,3 +1231,103 @@ def test_log_content_never_becomes_markup_on_any_screen(site):
     ev = db.init_events(cfg["events_db"])
     ev.execute("DELETE FROM events WHERE agent_id='777'")
     ev.close()
+
+
+def test_hashes_of_the_original_do_not_reach_a_viewer(site):
+    """v1.3.1까지 이벤트 번호(uid)와 증거의 SHA-256은 가리기 전의 줄로 계산한 값이었다. 가려진 자리에 짐작한 값을 넣어 해시를 맞춰 보면 서버에 묻지 않고도 맞혔는지 알 수 있었다."""
+    import hashlib
+
+    from soc import db, incidents
+    from soc.normalize import INSERT_SQL, normalize
+    from soc.webcore import cfg
+    c, v, a = site["db"], site["viewer"], site["analyst"]
+    raw = line(8181, log="login password=hunter42 done").strip()
+    ev = db.init_events(cfg["events_db"])
+    ev.execute(INSERT_SQL, normalize(raw, "event", "f", 8181, db.now_ms()))
+    ev.close()
+    row = c.execute("SELECT id, uid FROM ev.events ORDER BY id DESC LIMIT 1").fetchone()
+    iid = incidents.create(c, "해시", "manual", "analyst1")
+    incidents.add_evidence(c, iid, [row["uid"]], "analyst1")
+    eid = c.execute("SELECT id FROM evidence WHERE incident_id=?", (iid,)).fetchone()[0]
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    pages = ["/api/search?q=login&range=24h", "/explorer?q=login&range=24h", "/api/live", f"/api/events/n:{row['id']}", f"/api/evidence/{eid}", f"/incidents/{iid}?tab=evidence",
+             f"/incidents/{iid}?tab=timeline", f"/incidents/{iid}/report.html", f"/incidents/{iid}/report.md", "/alerts?view=list&status=all"]
+    for p in pages:
+        r = v.get(p)
+        assert r.status_code == 200 and digest[:12] not in r.text and "hunter42" not in r.text, p
+    assert f"n:{row['id']}" in v.get(pages[0]).text and v.get(f"/api/events/{row['uid']}").status_code == 404      # 맞힌 uid로 물어도 있다고 답하지 않는다
+    assert a.get(f"/api/events/{row['uid']}").json()["uid"] == row["uid"] and a.get(f"/api/evidence/{eid}").json()["sha256"] == digest
+
+
+def test_whatever_people_typed_is_masked_for_a_viewer_too(site):
+    """제목은 가렸지만 메모, IOC, 억제 사유, 저장된 검색, 위험 점수의 까닭은 화면마다 따로여서 빠뜨린 곳으로 샜다."""
+    from soc import incidents
+    c, a, v = site["db"], site["analyst"], site["viewer"]
+    secret, mail = "password=Leak-9931", "kim.leak@corp.example"
+    iid = incidents.create(c, "글", "manual", "analyst1")
+    post = lambda path, **d: a.post(path, data={**d, "_csrf": a.csrf})
+    for d in ({"op": "note", "body": f"{secret} {mail}"}, {"op": "title", "title": f"글 {secret}"}, {"op": "ioc", "type": "user", "value": mail, "note": secret}):
+        assert post(f"/incidents/{iid}/update", **d).status_code == 303
+    assert post("/hunting/save", name=f"n {secret}", q=secret, user=mail).status_code == 303
+    assert post("/suppressions", name=f"s {secret}", user=mail, reason=f"r {secret}").status_code == 303
+    assert post("/watchlist", type="user", value=mail, label=secret, weight="5").status_code == 303
+    c.execute("UPDATE incidents SET risk_detail=? WHERE id=?", (json.dumps([["워치리스트", 5, f"워치리스트 일치: {mail}"]]), iid))
+    post(f"/incidents/{iid}/update", op="status", status="closed", classification="true_positive", reason=f"{secret} {mail}")
+    pages = [f"/incidents/{iid}{t}" for t in ("", "?tab=timeline", "?tab=evidence", "?tab=response", "/report.html", "/report.md")] + ["/hunting", "/suppressions", "/watchlist", "/incidents?status=all", "/runs", "/"]
+    for p in pages:
+        r = v.get(p)
+        assert r.status_code == 200, p
+        for bad in ("Leak-9931", "kim.leak@", "kim.leak%40"):
+            assert bad not in r.text, (p, bad)
+    assert mail in a.get("/watchlist").text and secret in a.get("/suppressions").text      # 분석가는 적은 그대로 본다
+
+
+def test_login_does_not_interpret_what_a_stranger_sends(site):
+    """로그인 전의 multipart 본문은 보내는 쪽이 글자표를 고른다. punycode를 고르면 1 MB 하나가 콘솔 전체를 1분 가까이 세웠다."""
+    body = b'--b\r\nContent-Disposition: form-data; name="username"\r\n\r\n' + b"a" * 200_000 + b"-b\r\n--b--\r\n"
+    t0 = time.monotonic()
+    r = site["anon"].post("/login", content=body, headers={"content-type": "multipart/form-data; boundary=b; charset=punycode"})
+    assert r.status_code == 415 and time.monotonic() - t0 < 1
+    assert site["anon"].post("/login", data={"username": "x" * 9000, "password": "y"}).status_code == 413
+    a = site["analyst"]
+    r = a.post("/watchlist", content=b"--b--\r\n", headers={"content-type": 'multipart/form-data; boundary=b; charset="idna"', "x-csrf-token": a.csrf})
+    assert r.status_code == 400
+    assert a.post("/incidents", json={"title": ["x"]}, headers={"x-csrf-token": a.csrf}).status_code == 400
+
+
+def test_a_log_with_impossible_values_does_not_break_its_screens(site):
+    from soc import db, incidents
+    from soc.normalize import INSERT_SQL, normalize
+    from soc.webcore import cfg
+    c, a = site["db"], site["analyst"]
+    j = json.loads(line(8300))
+    j["data"].update(half="\ud800", srcuser="u\udfff")
+    j["rule"].update(mitre={"id": ["T1110", None], "tactic": [None, 7], "technique": [None]}, description={"a": 1})
+    raw = json.dumps(j).replace('"port"', '"port"')[:-1] + ', "x": NaN, "y": 1e999, "z": 1e300}'
+    ev = db.init_events(cfg["events_db"])
+    ev.execute(INSERT_SQL, normalize(raw, "alert", "f", 8300, db.now_ms()))
+    ev.close()
+    uid = c.execute("SELECT uid FROM ev.events ORDER BY id DESC LIMIT 1").fetchone()[0]
+    iid = incidents.create(c, "이상한 값", "manual", "analyst1")
+    incidents.add_evidence(c, iid, [uid], "analyst1")
+    eid = c.execute("SELECT id FROM evidence WHERE incident_id=?", (iid,)).fetchone()[0]
+    for p in (f"/api/events/{uid}", f"/api/evidence/{eid}", f"/incidents/{iid}/evidence.json", f"/incidents/{iid}", f"/incidents/{iid}/report.html", "/mitre", "/alerts?view=list&status=all"):
+        assert a.get(p).status_code == 200, p
+    assert a.get(f"/api/events/{uid}").json()["raw"]["z"] == 1e300
+
+
+def test_unreadable_lines_neither_hide_a_gap_nor_go_unmentioned(calm):
+    s, w, ev, status = calm
+    from soc import db, store
+    from soc.webcore import get_db
+    now = db.now_ms()
+    ev.execute("INSERT INTO ingest_errors(ts,path,offset,error,line) VALUES (?,?,?,?,?)", (now, "alerts.json", 1, "file truncated", ""))
+    ev.executemany("INSERT INTO ingest_errors(ts,path,offset,error,line) VALUES (?,?,?,?,?)", [(now, "alerts.json", i, "bad", "{") for i in range(2500)])
+    try:
+        assert store.ingest_gaps(get_db(), now - 1000) == (1, 2500)
+        text = s["admin"].get("/").text
+        assert "읽지 못한 줄이 있습니다" in text and "로그가 빠졌을 수 있는 구간이 있습니다" in text
+        plan = " ".join(r[3] for r in get_db().execute("EXPLAIN QUERY PLAN SELECT count(*) FROM ev.ingest_errors WHERE ts>=? AND line=''", (now,)))
+        assert "ie_gap" in plan      # 모든 화면이 부른다
+    finally:
+        ev.execute("DELETE FROM ingest_errors")

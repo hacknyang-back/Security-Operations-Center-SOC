@@ -344,3 +344,17 @@ def test_the_correlation_cursor_keeps_up_when_only_events_arrive(tmp_path):
     correlate.run_once(c)
     assert auth.setting(c, "corr_cursor") == 6000
     assert store.waiting_for_correlation(c, 6000) is None
+
+
+def test_closing_the_knocking_does_not_hide_the_entry(env):
+    """두드리기만 하던 사건을 오탐으로 닫은 직후 같은 출발지가 들어왔다. 닫은 사람은 그것을 보지 못했다(검토에서 찾음)."""
+    c, alert = env
+    for i in range(20):
+        alert(["authentication_failed"], sec=i)
+    correlate.run_once(c)
+    (iid,), = c.execute("SELECT id FROM incidents").fetchall()
+    last = c.execute("SELECT max(ts) FROM ev.events").fetchone()[0]
+    c.execute("UPDATE incidents SET status='closed', closed_at=? WHERE id=?", (last + 5000, iid))
+    alert(["authentication_success"], rule="5715", level=3, sec=30)
+    correlate.run_once(c)
+    assert [r[0] for r in c.execute("SELECT corr_rule FROM incidents WHERE id>?", (iid,))] == ["auth_fail_then_success"]

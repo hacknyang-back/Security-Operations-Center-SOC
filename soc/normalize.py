@@ -36,7 +36,17 @@ def loads(text):
             raise ValueError("unbalanced brackets")
         if out:
             text = "".join(out) + text[at:]
-    return json.loads(text)
+    # NaN·무한대와 짝 없는 서로게이트는 JSON으로 다시 내보낼 수 없다. 그런 로그 한 줄이 상세 화면과 사건 내보내기를 멈춘다
+    o = json.loads(text, parse_constant=lambda _: None, **({"parse_float": _finite} if _BIG.search(text) else {}))
+    return json.loads(json.dumps(o, ensure_ascii=False).encode("utf-8", "replace")) if _HALF.search(text) else o
+
+
+_BIG, _HALF = re.compile(r"\d[eE]\+?\d{3}"), re.compile(r"\\u[dD][89a-fA-F]|[\ud800-\udfff]")
+
+
+def _finite(s):
+    v = float(s)
+    return v if abs(v) != float("inf") else None
 
 
 def same_ip(v):
