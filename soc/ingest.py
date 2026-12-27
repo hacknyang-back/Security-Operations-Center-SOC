@@ -72,6 +72,7 @@ class Tail:
         self.last_ingest_at = None
         self.state = "waiting"
         self.missed = []             # 지금 파일보다 먼저 읽을 회전된 파일들 [(경로, 시작 위치)]
+        self.again = {}              # 그 가운데 이미 읽었을지도 모르는 파일 {경로(.gz 없이): 깨진 줄의 기록을 찾아볼 시각}
         self.old, self.old_buf = None, b""  # 읽고 있는 회전된 파일과, 아직 줄이 끝나지 않은 꼬리
         self.finished = False        # 실행 중 회전에서 이전 파일을 끝까지 읽었다
         r = self.c.execute("SELECT total, errors, last_ingest_at, last_event_ts FROM ingest_status WHERE path=?", (path,)).fetchone()
@@ -140,7 +141,10 @@ class Tail:
             if not self.finished and (ck["offset"] > 0 or ck["head_hash"]):
                 self._error(ck["offset"], "rotated file not found; events after checkpoint may be lost"
                             + (f" (unreadable: {', '.join(unreadable[-3:])})" if unreadable else ""), "")
-            return [(p, 0) for p, mtime in files if mtime * 1000 >= (ck["updated"] or 0) // 1000 * 1000]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
+            files = [(p, mtime) for p, mtime in files if mtime * 1000 >= (ck["updated"] or 0) // 1000 * 1000]  # 찾지 못해도 그 뒤에 쓰인 파일은 읽는다
+            # 체크포인트와 같은 1초에 끝난 파일은 이미 읽은 것일 수도 있다. 로그는 번호로 걸러지지만 깨진 줄에는 번호가 없다. 파일 하나에는 하루 치가 들어 있다
+            self.again = {p.removesuffix(".gz"): int(mtime * 1000) - 86400_000 for p, mtime in files if mtime * 1000 <= (ck["updated"] or 0) // 1000 * 1000 + 999}
+            return [(p, 0) for p, _ in files]
         return [(p, start if i == 0 else 0) for i, (p, _) in enumerate(files)]
 
     @staticmethod
@@ -184,7 +188,8 @@ class Tail:
             endless = len(self.old_buf) >= MAX_LINE and b"\n" not in self.old_buf
             if endless:
                 self._error(offset, f"line longer than {MAX_LINE >> 20} MiB skipped ({len(self.old_buf)} bytes)", "")
-            new = offset + len(self.old_buf) if endless else self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0])
+            new = offset + len(self.old_buf) if endless else self._ingest_chunk(self.old_buf, offset, self.old_id[1], final=end and not bad, inode=self.old_id[0],
+                                                                               again=self.again.get(path.removesuffix(".gz")))
             self.old_buf = self.old_buf[new - offset:]
             offset = new
             self.missed[0] = (path, offset)
@@ -256,8 +261,9 @@ class Tail:
         self.f.close()
         self.f, self.finished = None, True  # 체크포인트는 다 읽은 이전 파일을 가리킨다: 다시 열 때 그 뒤로 지나간 파일이 있으면 그것부터 읽는다
 
-    def _ingest_chunk(self, data, base, file_id, final=False, inode=None):
-        """data의 완성된 줄을 batch 단위 트랜잭션으로 반입하고 새 offset을 돌려준다. inode를 주면 회전된 파일이다(지금 파일의 위치는 그대로)."""
+    def _ingest_chunk(self, data, base, file_id, final=False, inode=None, again=None):
+        """data의 완성된 줄을 batch 단위 트랜잭션으로 반입하고 새 offset을 돌려준다. inode를 주면 회전된 파일이다(지금 파일의 위치는 그대로).
+        again을 주면 이미 읽었을지도 모르는 파일이다: 그 시각 뒤에 같은 자리의 같은 깨진 줄을 적었으면 또 적지 않는다."""
         end = len(data) if final else data.rfind(b"\n") + 1  # 개행 없는 꼬리는 다음 주기에
         pos = 0
         while pos < end:
@@ -275,6 +281,10 @@ class Tail:
                         errs.append((now, self.path, base + pos, str(e)[:300], raw.decode("utf-8", "replace")[:20000]))
                     n += 1
                 pos = nxt
+            if errs and again is not None:
+                said = {(r[0], r[1]) for r in self.c.execute("SELECT offset, line FROM ingest_errors WHERE line!='' AND ts>=? AND path=? AND offset BETWEEN ? AND ?",
+                                                             (again, self.path, errs[0][2], errs[-1][2]))}
+                errs = [e for e in errs if (e[2], e[4]) not in said]
             self.c.execute("BEGIN IMMEDIATE")
             try:
                 inserted = self.c.executemany(INSERT_SQL, rows).rowcount if rows else 0

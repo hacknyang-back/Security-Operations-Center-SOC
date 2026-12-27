@@ -410,3 +410,29 @@ def test_file_cut_and_rotated_while_the_ingestor_was_down(env):
     write(path, 3)
     drain(Tail(c, path, "alert", ICFG))
     assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)] and len(losses(c)) == 1
+
+
+def test_file_read_again_in_the_same_second_keeps_each_broken_line_once(env):
+    """체크포인트가 가리키던 파일이 사라져, 같은 1초에 끝난 파일을 모두 다시 읽는다. 로그는 번호로 걸러지지만 깨진 줄에는 번호가 없다.
+    이미 적은 깨진 줄은 또 적지 않고, 아직 읽지 않은 파일의 깨진 줄은 빠뜨리지 않는다."""
+    c, path, _ = env
+    write(path, 1)
+    with open(path, "a") as f:
+        f.write("{broken one\n")
+    drain(Tail(c, path, "alert", ICFG), 3)
+    read = rotate(path, "01", gz=True)
+    write(path, 2)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 5)
+    os.remove(path)                      # 체크포인트가 가리키는 파일은 이제 어디에도 없다
+    write(path, 3)
+    with open(path, "a") as f:
+        f.write("{broken two\n")
+    unread = rotate(path, "02")
+    write(path, 4)
+    second = c.execute("SELECT updated FROM checkpoints").fetchone()[0] // 1000
+    for p in (read, unread):
+        os.utime(p, (second, second))
+    drain(Tail(c, path, "alert", ICFG), 8)
+    assert uids(c) == [f"a:1765346828.{i}" for i in range(1, 5)]
+    assert [r[0] for r in c.execute("SELECT line FROM ingest_errors WHERE line!='' ORDER BY id")] == ["{broken one", "{broken two"]

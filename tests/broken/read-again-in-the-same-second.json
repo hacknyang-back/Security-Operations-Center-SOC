@@ -1,0 +1,30 @@
+{
+ "broke": "R1 깨진 줄이 2번 적힘",
+ "story": [
+  [
+   "log",
+   "002",
+   "junk"
+  ],
+  [
+   "rotate",
+   true
+  ],
+  [
+   "log",
+   "002",
+   "normal"
+  ],
+  [
+   "ingest",
+   null
+  ],
+  [
+   "stop-ingest"
+  ],
+  [
+   "cut",
+   true
+  ]
+ ]
+}
