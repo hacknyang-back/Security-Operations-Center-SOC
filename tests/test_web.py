@@ -1161,3 +1161,53 @@ def test_viewer_search_takes_the_same_time_whether_the_guess_is_right(site):
     assert not re.search(r"\d ms", page) and re.search(r"\d ms", a.get("/explorer?q=zzz&range=24h").text)
     t0 = time.monotonic()
     assert v.get("/api/search").status_code == 200 and time.monotonic() - t0 < .25          # 검색어가 없으면 기다리지 않는다
+
+
+def test_log_content_never_becomes_markup_on_any_screen(site):
+    """로그의 모든 칸에 화면을 바꾸려는 글을 넣고, 모든 화면을 열어 그것이 태그나 속성이나 링크가 된 곳이 있는지 센다."""
+    from html.parser import HTMLParser
+
+    from soc import correlate, db, incidents
+    from soc.normalize import INSERT_SQL, normalize
+    from soc.webcore import ROUTES, cfg
+    c, bad = site["db"], '"><img src=hn7 onerror=hn7()><script>hn7()</script>\' onfocus=hn7() x=\''
+    ev, now = db.init_events(cfg["events_db"]), db.now_ms()
+    for i in range(7):
+        j = json.loads(line(7000 + i, level=12, log=f"Failed password {bad} {i}", srcuser=bad))
+        j["rule"].update(description=bad, groups=["authentication_failed", bad], mitre={"id": [bad], "tactic": [bad], "technique": [bad]})
+        j["agent"], j["decoder"], j["location"] = {"id": "777", "name": bad}, {"name": bad}, "javascript:hn7()"
+        j["data"].update(srcip="203.0.113.77", url="javascript:hn7()", process={"name": bad})
+        ev.execute(INSERT_SQL, normalize(json.dumps(j), "alert", 9, 7000 + i, now))
+    ev.close()
+    correlate.run_once(c)
+    uids = [r[0] for r in c.execute("SELECT uid FROM ev.events WHERE agent_id='777'")]
+    iid = incidents.create(c, bad, "manual", "analyst1")
+    incidents.add_evidence(c, iid, uids, "analyst1")
+    incidents.tl(c, iid, "note", "analyst1", bad)
+    assert len(uids) == 7 and c.execute("SELECT count(*) FROM evidence WHERE incident_id=?", (iid,)).fetchone()[0] == 7
+
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            for k, v in attrs:
+                if k.startswith("on") or (v or "").strip().lower().startswith("javascript:") or (k, v) == ("src", "hn7"):
+                    found.append((path, tag, k, v))
+
+        def handle_data(self, data):
+            if self.lasttag == "script" and "hn7" in data and self.cdata_elem:
+                found.append((path, "script", data[:80]))
+    paths = sorted(p for p in ROUTES if "{" not in p) + ["/alerts?view=list&status=all", "/explorer?q=hn7", "/explorer?q=Failed&kind=alert", "/rules?view=all", f"/entities?incident={iid}"]
+    paths += [f"/incidents/{iid}{x}" for x in ("", "?tab=timeline", "?tab=evidence", "?tab=ai", "?tab=response", "/report.html")]
+    found, seen, path = [], 0, "시험"
+    Page().feed(f'<p title="{bad}">{bad}</p><a href="javascript:hn7()">x</a>')
+    assert len(found) >= 6                                    # 가리지 않고 내보냈다면 잡는가
+    found = []
+    for who in ("admin", "viewer"):
+        for path in paths:
+            r = site[who].get(path)
+            if r.status_code == 200 and "html" in r.headers["content-type"]:
+                seen += "hn7" in r.text
+                Page().feed(r.text)
+    assert found == [] and seen >= 20, (found[:5], seen)      # 글이 정말 그 화면들까지 갔는지도 센다
+    ev = db.init_events(cfg["events_db"])
+    ev.execute("DELETE FROM events WHERE agent_id='777'")
+    ev.close()
