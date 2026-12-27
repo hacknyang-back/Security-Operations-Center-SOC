@@ -69,9 +69,12 @@ iid = lambda: one("SELECT id FROM incidents WHERE corr_key=? AND status!='closed
 took = until(iid, 120)
 ok("노드의 실패 로그가 사건이 됨", took is not None, f"{took and round(took, 1)}초")
 inc = iid()
-n = one("SELECT count(*) FROM evidence WHERE incident_id=?", inc)
+# 사건은 다섯 번째 줄에서 생긴다. 뒤의 세 줄이 오기를 기다렸다 센다: 바로 세면 아직 오지 않은 것과 빠진 것을 가를 수 없다
+count = lambda: one("SELECT count(*) FROM evidence WHERE incident_id=?", inc)
+all8 = until(lambda: count() >= 8, 60)
+n = count()
 other = one("SELECT count(*) FROM evidence WHERE incident_id=? AND added_by='correlation' AND snapshot NOT LIKE ?", inc, f"%{ip}%")
-ok("상관분석이 넣은 증거는 그 주소의 로그뿐", n >= 8 and other == 0, (n, other))      # 나머지는 '같은 노드의 같은 계정'처럼 까닭을 달고 붙은 관련 로그다
+ok("상관분석이 넣은 증거는 그 주소의 로그뿐", n >= 8 and other == 0, (n, other, f"{all8 and round(all8, 1)}초 뒤 다 모임"))      # 나머지는 '같은 노드의 같은 계정'처럼 까닭을 달고 붙은 관련 로그다
 until(lambda: rules() == 0, 300)      # 앞서 돌린 시험의 차단이 남아 있으면 풀리기를 기다린다
 ok("막기 전에는 접속됨", reach() and rules() == 0)
 
