@@ -312,9 +312,10 @@ templates.env.filters.update(nice=_nice, comma=lambda n: f"{n:,}" if isinstance(
 LAG_LIMIT, QUIET_MS, CORR_LATE_MS = 1_000_000, 3600_000, 60_000      # 반입 밀림(바이트), 새 로그 없음(소스별 기준과 같은 1시간), 경보를 보지 못한 시간
 
 
-def topbar_health(c):
+def topbar_health(c, rows=None):
     """모든 화면이 쓰는 상태. trouble은 지금 '아무것도 없음'을 '공격 없음'으로 읽으면 안 되는 까닭들이다: 비어 있는 화면마다 함께 보인다."""
-    rows = store.ingest_status(c)
+    if rows is None:
+        rows = store.ingest_status(c)
     now, trouble = db.now_ms(), []
     ingest = "down"
     if rows:
@@ -352,7 +353,7 @@ def look_of(request):
 
 def render(ctx, name, status_code=200, **kw):
     c = ctx.db
-    health = topbar_health(c)
+    health = kw.get("health") or topbar_health(c)
     # 메뉴 옆 상태 라벨: 화면은 열리지만 그 뒤의 기능이 지금 동작하지 않는 것을 사실대로 적는다
     tags = {}
     if health["ai"] == "none":

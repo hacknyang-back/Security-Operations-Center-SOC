@@ -1,4 +1,7 @@
 {
+"연결 실패": "Connection failed",
+"응답 시간 초과": "Response timed out",
+"{} 연결 상태 확인 불가": "Connection status unknown for {0}",
 "단원": "units",
 "강사 시연": "Instructor demo",
 "\"반복 인증 실패\" 사건의 타임라인에서 어떤 기준(같은 출발지, 10분 안에 인증 실패 경보 5건)이 충족됐는지 확인합니다.": "Check in the timeline of the \"Repeated authentication failures\" incident which criteria (same source, 5 authentication failure alerts within 10 minutes) were met.",

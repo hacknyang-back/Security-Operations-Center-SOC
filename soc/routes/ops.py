@@ -41,12 +41,12 @@ def dashboard(ctx: Ctx = Depends(need())):
                      " sum(status!='closed' AND assignee IS NULL) unassigned,"
                      " sum(severity='critical' AND status='investigating') critical FROM incidents WHERE is_test=0").fetchone()
     return render(ctx, "dashboard.html", hist=hist, tot=tot, inc=inc, runs=runs, agents=agents, todo=todo, n_sources=len(sources),
-                  anomalies=collection_anomalies(w, sources, ingest, delay, (h := topbar_health(c))["ingest"], h, soar.unreleased(c, now), store.silent_nodes(c, now)),
+                  anomalies=collection_anomalies(w, sources, ingest, delay, (h := topbar_health(c, ingest))["ingest"], h, soar.unreleased(c, now), store.silent_nodes(c, now)),
                   open_inc=c.execute(f"SELECT i.*, {incidents.HOST_SQL} FROM incidents i WHERE is_test=0 AND status!='closed'"
                                      " ORDER BY risk_score DESC, id DESC LIMIT 6").fetchall(),
                   sev=top["sev"], f=f, top_rules=top["rules"], rule_names=top["names"], top_agents=top["agents"],
                   recent=c.execute("SELECT * FROM incidents WHERE is_test=0 ORDER BY id DESC LIMIT 8").fetchall(),
-                  ingest=ingest, delay=delay)
+                  ingest=ingest, delay=delay, health=h)
 
 
 DELAY_LIMIT_MS = 10_000  # 반입 지연 기준(제품 목표 p95 10초)
@@ -81,6 +81,8 @@ def collection_anomalies(w, sources, ingest, delay, ingest_state, health=None, s
     for a in agents:
         if a["status"] == "active":
             active.add(a["id"])
+        elif a["status"] == "unknown" and w.status != "down":
+            out.append(("warn", f"{a['name']} 연결 상태 확인 불가", "에이전트 연결 상태를 확인할 수 없습니다.", f"/agents/{a['id']}"))
         elif a["id"] != "000" and a["status"] != "unknown":  # 모르는 이유(API 응답 없음)는 위에서 한 번만 알린다
             seen = fmt_iso(a.get("lastKeepAlive"))
             out.append(("bad", f"{a['name']} 에이전트 응답 없음",
@@ -122,9 +124,9 @@ def api_live(ctx: Ctx = Depends(need())):
     st = store.ingest_status(ctx.db)
     newest = max((r["last_event_ts"] or 0 for r in st), default=0)
     lagb = sum(r["lag_bytes"] or 0 for r in st)
-    dead = topbar_health(ctx.db)["ingest"] == "down"      # 반입기가 멈췄으면 마지막에 적힌 값으로 '지연 0초'라고 하지 않는다
+    dead = not st or any(r["state"] != "ok" or not 0 <= now_ms() - (r["updated"] or 0) < 15000 for r in st)      # 반입기가 멈췄으면 마지막에 적힌 값으로 '지연 0초'라고 하지 않는다
     return {"last": rows[-1]["id"] if rows else after, "skipped": skipped, "lag_bytes": lagb,
-            "lag_s": None if dead else round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
+            "lag_s": None if dead or (lagb and not newest) else round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
             "rows": [dict(uid=store.public_uid(r, ctx.can("triage")), ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
                           rule_desc=mask(r["rule_desc"] or "")[0], agent_name=r["agent_name"], message=mask(r["message"] or "")[0][:300],
                           sev=sev_of_level(r["rule_level"]),

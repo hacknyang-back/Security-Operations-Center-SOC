@@ -199,11 +199,13 @@ def lab_checks(c):
     """실습 전제 조건을 실제 상태로 확인한다."""
     w = state["wazuh"]
     st = store.ingest_status(c)
-    active = [a for a in (w.agents if w else []) if a["status"] == "active"]
+    active = [a for a in (w.agents if w and w.status != "down" else []) if a["status"] == "active"]
     remote = [a for a in active if a["id"] != "000"]
     return {
         "manager": (bool(w and w.status == "ok"), "Wazuh Manager 데몬이 실행 중이고 SOC가 API로 조회할 수 있음"),
-        "ingest": (bool(st) and all(r["state"] == "ok" for r in st) and now_ms() - max(r["updated"] or 0 for r in st) < 15000,
+        "ingest": ({r["kind"] for r in st} >= {"alert", "event"} and
+                   all(r["state"] == "ok" and 0 <= now_ms() - (r["updated"] or 0) < 15000 for r in st)
+                   and any(r["last_ingest_at"] for r in st),
                    "hnsoc-ingest가 alerts.json·archives.json을 반입 중"),
         "agent": (bool(remote), f"별도 에이전트 연결됨 ({len(remote)}대 active)" if remote else "별도 에이전트 없음 — agent 000(Manager 로컬 로그)으로 01A만 가능"),
         "ar": (bool(w and w.configured("ar")), "대응 전용 Wazuh API 계정이 설정됨"),
