@@ -222,3 +222,50 @@ def test_every_feed_rechecks_product_type(tmp_path):
     worker.cycle()
     assert totals(c)==(1,0)
     c.close()
+
+
+def test_csv_after_partial_write_and_cross_format_replay(tmp_path):
+    import csv
+    import io
+    from .test_products import KSC
+    c,cfg,d=setup(tmp_path,'ksc')
+    out=io.StringIO()
+    writer=csv.DictWriter(out,products.COLUMNS)
+    writer.writeheader()
+    writer.writerow(dict(KSC,title='한글, English',evidence='private-canary\nsecond line'))
+    data=out.getvalue().encode('utf-8-sig')
+    p=d/'report.csv'
+    p.write_bytes(data[:-2])
+    worker=inbox.Collector(c,cfg)
+    worker.cycle(NOW)
+    worker.cycle(NOW+4000)
+    assert totals(c)==(0,0)
+    p.write_bytes(data)
+    worker.cycle(NOW+8000)
+    worker.cycle(NOW+12000)
+    assert totals(c)==(1,0)
+    (d/'report.json').write_bytes(raw(REPORT))
+    worker.cycle(NOW+16000)
+    worker.cycle(NOW+20000)
+    assert totals(c)==(1,1)
+    item=list(products.activity(c,NOW+20000))[0]
+    assert item['success']==NOW+20000 and item['fresh']==NOW+12000
+    assert item['delayed'] and item['status']=='duplicates'
+    assert p.read_bytes()==data and 'private-canary' not in '\n'.join(c.iterdump())
+    c.close()
+
+
+def test_oversize_and_empty_file_recover(tmp_path):
+    c,cfg,d=setup(tmp_path,'lac')
+    worker=inbox.Collector(c,cfg)
+    p=d/'audit.json'
+    for i,(data,reason) in enumerate([(b'','format'),(b'x'*(products.MAX_FILE+1),'limit'),
+                                      (raw(dict(items=[LAC]*1001)),'limit'),
+                                      (raw(dict(items=[LAC])),'watching')]):
+        p.write_bytes(data)
+        worker.cycle(NOW+i*60000)
+        worker.cycle(NOW+i*60000+4000)
+        assert c.execute('SELECT state FROM product_feeds').fetchone()[0]==reason
+        assert p.read_bytes()==data
+    assert totals(c)==(1,0)
+    c.close()

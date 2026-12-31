@@ -1528,3 +1528,43 @@ def test_mismatched_installation_product(site):
     a=site['admin']
     assert a.post('/integrations/events/preview',data=dict(kind='lac',connector=key,_csrf=a.csrf),
                   files={'file':('audit.json',raw({'items':[LAC]}),'application/json')}).status_code==400
+
+
+def test_preview_restart_owner_and_permission(site):
+    """새 Python 프로세스의 실제 앱에서 같은 계정만 미리보기를 한 번 소비한다."""
+    import subprocess
+    import sys
+    from soc import auth,web,webcore
+    from fastapi.testclient import TestClient
+    c=site['db']
+    path='/integrations/events/import'
+    source=_install_source(site,'restart-source')
+    auth.create_user(c,'previewer',PW,'admin')
+    b=TestClient(web.app,base_url='https://testserver',follow_redirects=False)
+    assert b.post('/login',data=dict(username='previewer',password=PW)).status_code==303
+    b.csrf=c.execute("SELECT csrf FROM sessions WHERE user_id=(SELECT id FROM users WHERE username='previewer')").fetchone()[0]
+    token=_lac_preview({'admin':b},source['source_key'],'restart-target')
+    assert _confirm(site,token).status_code==409
+    c.execute("UPDATE users SET role='viewer' WHERE username='previewer'")
+    assert b.post(path,data=dict(_csrf=b.csrf,token=token)).status_code==403
+    c.execute("UPDATE users SET role='admin' WHERE username='previewer'")
+    edit=dict(source_key=source['source_key'],revision=source['revision'],name='restart-source',type='LAC',collect='1')
+    a=site['admin']
+    assert a.post('/integrations/connectors',data=dict(edit,_csrf=a.csrf)).status_code==303
+    assert b.post(path,data=dict(_csrf=b.csrf,token=token)).status_code==409
+    token=_lac_preview({'admin':b},source['source_key'],'restart-target')
+    code="""
+import re,sys
+from fastapi.testclient import TestClient
+from soc import web
+from tests.test_web import PW
+with TestClient(web.app,base_url='https://testserver',follow_redirects=False) as client:
+    assert client.post('/login',data=dict(username='previewer',password=PW)).status_code==303
+    csrf=re.search('<meta name="csrf" content="([^"]+)"',client.get('/integrations/events').text)[1]
+    assert client.post('/integrations/events/import',data=dict(_csrf=csrf,token=sys.argv[1])).status_code==200
+"""
+    subprocess.run([sys.executable,'-c',code,token],check=True,
+                   env=dict(os.environ,HNSOC_CONFIG=webcore.cfg['config_path']))
+    assert b.post(path,data=dict(_csrf=b.csrf,token=token)).status_code==409
+    assert c.execute("SELECT count(*) FROM product_events WHERE node='restart-target'").fetchone()[0]==1
+    b.close()
