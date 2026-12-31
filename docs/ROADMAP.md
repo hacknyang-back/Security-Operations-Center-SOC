@@ -12,7 +12,7 @@ STEP	단계	상태
 05	Security Assurance & Trust Center	✅ 완료 (당시 176항목: PASS 153, 수정함 15, FAIL 0, 미확인 8, 커밋 9c2b2dc·d963c40. v1.1.0 재실행: PASS 152, 수정함 17, FAIL 0, 미확인 7)
 06	Stable Baseline Release	✅ 완료 (2026-12-15, docs/STEP06_REPORT.md. 게시할 기준선은 v1.1.0이고 v1.0.0은 게시하지 않음)
 07	GitHub 공개 & README 꾸미기	✅ 완료 (2026-12-14, 06보다 먼저 수행)
-08	HackNyang 제품군 연동	진행 중 (개발 브랜치에서 FAC·LAC·KSC 파일 반입, 실연동 미검증)
+08	HackNyang 제품군 연동	진행 중 (개발 브랜치에서 FAC·LAC·KSC 수동·자동 파일 반입과 사건 비교 구현, 실제 장비 미검증)
 09	Detection Engineering	예정
 10	AI Agent Boarding (+10-A AI 보안 회귀)	예정
 11	Soak & Scale (운영 내구성)	예정
@@ -54,6 +54,8 @@ Trust Center: 기존 /trust 화면에 결과·증거 추가
 FAC·LAC 형식: 공식 마스코트·브랜드, 화면 갤러리(실제 화면), 무엇이 다른가, 아키텍처, 검증 기록, Security & Trust, 개발 여정, 로드맵, 빠른 시작, NOTICE(Wazuh GPLv2 등 서드파티 라이선스, 상표 고지).
 
 08 · HackNyang 제품군 연동
+
+현재 개발 브랜치는 [파일 계약](CONNECTOR_CONTRACT.md)에 따라 전용 폴더 또는 수동 업로드로 읽는다. 설치본별 수집 지연·오류와 발생·반입 순서를 확인한다. 외부 API 수집과 제품군 대응은 구현하지 않았다. 아래는 전체 목표다.
 개발 브랜치에서는 파일 미리보기와 선택 반입, 수집 현황, 조사자가 직접 기록한 사건 연관 가능성까지 구현했다. 상세 형식과 남은 범위는 CONNECTOR_CONTRACT.md 2.5절에 있다. 아래는 전체 목표다.
 FAC Aegis: Suricata EVE·nftables 차단 로그 수집, SOC → FAC 차단 요청 SOAR Action
 LAC: 감사 이력 수집
