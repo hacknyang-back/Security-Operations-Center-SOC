@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% import "_macros.html" as m with context %}
 {% block title %}{{ _('데이터 소스') }}{% endblock %}
 {% block main %}
+<p><a class="btn" href="/integrations/events">{{ _("제품군 이벤트") }} · FAC / LAC / KSC</a></p>
 <h1>{{ _('데이터 소스') }}</h1>
 {{ m.chain([(_('원본'), _('auth.log · journald · Windows 이벤트 · syslog · JSON')), ('Wazuh Agent / remoted', _('수집·전달')), ('archives.json', 'location · decoder'), ('events.db', _('자산 × location별 마지막 수신·유입량'))],
    _('"조용함"은 에이전트는 연결돼 있지만 24시간 동안 이벤트가 없는 상태, "수집 장애"는 에이전트 연결이 끊긴 상태입니다. 근거는 Manager의 연결 상태와 실제 수신 시각입니다.')) }}

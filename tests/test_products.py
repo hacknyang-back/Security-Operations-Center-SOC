@@ -1,0 +1,63 @@
+"""제품 저장소의 내보내기 계약으로 만든 합성 자료. 실제 API를 호출하지 않는다."""
+import csv
+import io
+import json
+
+import pytest
+
+from soc import db, products
+
+EVE = dict(timestamp="2026-12-05T08:00:00.123456+0900",event_type='alert',flow_id=42,
+           src_ip='192.0.2.2',dest_ip='192.0.2.4',http={'url':'?key=private-canary'},
+           alert=dict(signature_id=1000123,severity=2,action='allowed',signature='private-canary'))
+NFT = '2026-12-05T08:00:00+0900 gw kernel: FAC:P90:D LAB IN=ens1 OUT=ens2 SRC=192.0.2.2 DST=192.0.2.4 PROTO=TCP DPT=22'
+LAC = dict(id=4,ts=1796500000.1,actor='private-canary',target='local',action='service.status',status='success',args={'password':'private-canary'})
+KSC = dict(id=6,last_seen=1796500000.1,severity='medium',status='needs_review',target='192.0.2.4',
+           source_tool='lynis',evidence='private-canary')
+REPORT = dict(generator='Kali Security Center 1.7.2',findings=[KSC])
+
+
+def raw(obj):
+    return json.dumps(obj).encode()
+
+
+@pytest.mark.parametrize('kind,data', [('eve',raw(EVE)),('nft',NFT.encode()),('nft',raw({'entries':[{'raw':NFT}]})),
+                                        ('lac',raw({'items':[LAC]})),('ksc',raw(REPORT))])
+def test_contract_and_replay(kind,data,tmp_path):
+    batch=products.preview(kind,data)
+    assert not batch['issues'] and len(batch['rows'])==1
+    assert 'private-canary' not in json.dumps(batch)
+    c=db.open_soc(str(tmp_path/'soc'))
+    assert products.save(c,batch,100)==1
+    assert products.save(c,batch,200)==0
+    c.close()
+    c=db.open_soc(str(tmp_path/'soc'))
+    assert c.execute("SELECT collected FROM product_events").fetchone()[0]==100
+    assert products.save(c,products.preview(kind,data,'other'),200)==1
+    assert sum(s['n'] for s in products.stats(c,300))==2
+    c.close()
+
+
+def test_alternative_forms_and_time():
+    batch=products.preview('eve',b'\n'.join([raw(EVE),raw({'event_type':'flow'}),b'{bad',raw(dict(EVE,timestamp='2020'))]))
+    assert batch['ignored']==1 and batch['issues']=={'time':1,'format':1}
+    assert batch['rows'][0]['occurred']==products.preview('nft',NFT.encode())['rows'][0]['occurred']+123
+    assert not products.preview('nft',NFT.replace(':D ',':A ').encode())['rows']
+    assert products.preview('nft',NFT.replace(':D ',':R ').encode())['rows'][0]['result']=='reject'
+    out=io.StringIO()
+    w=csv.DictWriter(out,products.COLUMNS)
+    w.writeheader()
+    w.writerow(KSC)
+    csv_rows=products.preview('ksc',out.getvalue().encode('utf-8-sig'))['rows']
+    assert products.preview('ksc',raw(REPORT))['rows']==csv_rows
+    changed=products.preview('ksc',raw(dict(REPORT,findings=[dict(KSC,status='resolved')])))
+    assert changed['rows'][0]['fingerprint']!=csv_rows[0]['fingerprint']
+
+
+@pytest.mark.parametrize('fmt,data', [('eve',raw(dict(EVE,timestamp='invalid'))),('eve',b'{"event_type":"alert","event_type":"flow"}'),
+                                       ('lac',raw({'items':[{},dict(LAC,id=True)]})),('ksc',raw(dict(REPORT,generator='Kali Security Center 99'))),
+                                       ('nft',b'FAC:D'),('eve',b'\xff'),('lac',b'['*5000),('ksc',b'a'*1048577),
+                                       ('lac',raw({'version':99,'items':[LAC]})),('eve',b'\n'.join([raw(EVE)]*1001))])
+def test_malformed(fmt,data):
+    batch=products.preview(fmt,data)
+    assert batch['issues'] and not batch['rows']

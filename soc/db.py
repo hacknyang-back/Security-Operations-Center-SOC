@@ -153,6 +153,18 @@ CREATE TABLE IF NOT EXISTS ai_evaluations(
   id INTEGER PRIMARY KEY, analysis_id INTEGER NOT NULL, analyst TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK(verdict IN ('adopt','modify','reject')),
   human_classification TEXT, evidence_fit INTEGER, notes TEXT, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS product_events(
+  id INTEGER PRIMARY KEY, product TEXT NOT NULL, origin TEXT NOT NULL, kind TEXT NOT NULL,
+  external_id TEXT, occurred INTEGER NOT NULL, collected INTEGER NOT NULL,
+  node TEXT NOT NULL, severity TEXT NOT NULL, result TEXT NOT NULL, detail TEXT NOT NULL,
+  src TEXT, dst TEXT, fingerprint TEXT UNIQUE NOT NULL, incident_id INTEGER REFERENCES incidents(id));
+CREATE INDEX IF NOT EXISTS product_time ON product_events(product,occurred DESC,id DESC);
+CREATE INDEX IF NOT EXISTS product_recent ON product_events(occurred DESC,id DESC);
+CREATE INDEX IF NOT EXISTS product_link ON product_events(incident_id,occurred) WHERE incident_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS product_received ON product_events(product,collected);
+CREATE TABLE IF NOT EXISTS product_preview(
+  owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token TEXT NOT NULL, expires INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS connectors(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, type TEXT NOT NULL, base_url TEXT,
   collect INTEGER NOT NULL DEFAULT 0, respond INTEGER NOT NULL DEFAULT 0,

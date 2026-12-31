@@ -39,13 +39,15 @@
 {% elif tab == 'timeline' %}
 <p class="tl-key"><span class="observed"><i></i>{{ _('관측 사실(엔진이 기록한 이벤트)') }}</span><span class="analysis"><i></i>{{ _('분석 의견(사람·AI·상관분석)') }}</span><span class="response"><i></i>{{ _('대응') }}</span></p>
 {{ pager() }}{% if timeline %}<ol class="tl">{% for t in timeline %}<li class="{{ t.type }}">
-<time>{{ t.ts|ts }}</time>{% if t.type == 'observed' %}<span class="kind {{ t.actor }}">{{ _('경보') if t.actor == 'alert' else _('이벤트') }}</span> <button type="button" class="cite" data-evidence="{{ t.evidence_id }}">E{{ t.evidence_id }}</button> <span data-raw>{{ t.body|masked }}</span>
+<time>{{ t.ts|ts }}</time>{% if t.type == 'external' %}<a href="/integrations/events?id={{ t.eid }}">{{ t.actor }} #{{ t.eid }} · {{ _("연관 가능성") }}</a> {{ t.body }}
+{% elif t.type == 'observed' %}<span class="kind {{ t.actor }}">{{ _('경보') if t.actor == 'alert' else _('이벤트') }}</span> <button type="button" class="cite" data-evidence="{{ t.evidence_id }}">E{{ t.evidence_id }}</button> <span data-raw>{{ t.body|masked }}</span>
 {% else %}<span class="who">{{ t.actor }} ({{ t.actor_type }}){% if t.type == 'analysis' %} · {{ _('의견') }}{% endif %}</span><br><span data-raw>{{ t.body }}</span>{% if t.ref and t.ref.startswith('run:') %} <a href="/runs/{{ t.ref[4:] }}">{{ _('실행 보기') }}</a>{% endif %}{% endif %}</li>{% endfor %}</ol>{{ pager() }}{% endif %}
 {% if can('triage') %}<form method="post" action="/incidents/{{ inc.id }}/update" class="stack">{{ csrf_field }}<input type="hidden" name="op" value="note">
 <label>{{ _('메모 추가') }} <textarea name="body" required maxlength="4000"></textarea></label>
 <div class="row"><label class="chk"><input type="checkbox" name="opinion" value="1"> {{ _('분석 의견으로 기록(관측 사실과 구분)') }}</label><button class="primary">{{ _('메모 추가') }}</button></div></form>{% endif %}
 
 {% elif tab == 'evidence' %}
+{% if products %}<p>{{ _("제품군 이벤트") }} · {{ _("연관 가능성") }} {% for r in products %}<a href="/integrations/events?id={{ r.id }}">{{ r.product }} #{{ r.id }}</a> {% endfor %}</p>{% endif %}
 {{ m.chain([('events.db', _('보존 기간 후 삭제될 수 있음')), ('soc.db evidence', _('원본 JSON 스냅샷 + SHA-256')), (_('마스킹 사본'), _('화면·보고서·AI 전송용'))], _('증거는 사건에 연결하는 순간 원본을 복사해 둡니다. 이벤트 보존 삭제가 증거를 지우지 않습니다. 해시는 저장 후 바뀌지 않았는지 확인하는 수단이며 원본의 진위를 보증하지는 않습니다.')) }}
 {% if ev %}{{ pager() }}<table class="grid rows-click"><thead><tr><th>ID</th><th>{{ _('시각') }}</th><th>{{ _('유형') }}</th><th>{{ _('요약') }}</th><th>{{ _('연결한 주체') }}</th>{% if can('triage') %}<th>SHA-256</th>{% endif %}</tr></thead>
 {% for e in ev_rows %}<tr data-evidence="{{ e.id }}" tabindex="0"><td class="num">E{{ e.id }}</td><td class="num">{{ e.event_ts|ts }}</td><td><span class="kind {{ e.kind }}">{{ _('경보') if e.kind == 'alert' else _('이벤트') }}</span></td><td class="msg">{{ e.summary|masked }}{% if e.note %}<span class="ident wrap">{{ _(e.note) }}</span>{% endif %}</td><td class="keep">{{ e.added_by }} <span class="hint">{{ e.actor_type }}</span></td>{% if can('triage') %}<td class="num" title="{{ e.sha256 }}">{{ e.sha256[:12] }}…</td>{% endif %}</tr>{% endfor %}</table>{{ pager() }}

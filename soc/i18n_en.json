@@ -1,4 +1,6 @@
 {
+"제품군 이벤트": "Product events",
+"연관 가능성": "Possible association",
 "연결 실패": "Connection failed",
 "응답 시간 초과": "Response timed out",
 "{} 연결 상태 확인 불가": "Connection status unknown for {0}",

@@ -1,0 +1,199 @@
+"""파일로 받은 제품별 관측 자료. 허용한 필드만 옮기고 원문과 인증 정보는 보관하지 않는다."""
+import csv
+import hashlib
+import io
+import ipaddress
+import json
+import re
+from collections import Counter
+
+from .masking import mask
+from .normalize import parse_ts
+
+FORMATS = {'eve':('FAC','Suricata eve.json'), 'nft':('FAC','nftables · short-iso / GET /api/logs/firewall'),
+           'lac':('LAC','GET /api/audit · JSON'), 'ksc':('KSC','Scout 1.7.2 · JSON / CSV')}
+COLUMNS = 'id severity status title target port source_tool confidence cve cwe cvss first_seen last_seen evidence'.split()
+MAX_FILE, MAX_ROWS = 1 << 20, 1000
+NFT = re.compile(r'^(\S+)\s+(?:\S+\s+)?kernel:\s+(?:\[[^]]{1,32}\]\s+)?FAC:([A-Z0-9]{1,24}):([ADR])\s+(LAB\s+)?(.*)$')
+ISSUES = {
+    'format': ('형식 오류 · 원래 내보내기 형식과 UTF-8을 확인하세요.', 'Check the original export format and UTF-8 encoding.'),
+    'version': ('미지원 버전 · 지원 형식으로 다시 내보내세요.', 'Unsupported version. Use the listed export format.'),
+    'time': ('시각 오류 · 시간대 또는 epoch 초를 확인하세요.', 'Check the UTC offset or epoch seconds.'),
+    'field': ('필수 값 누락 또는 오류 · 출처와 필드 형식을 확인하세요.', 'Check missing or invalid required fields and source.'),
+    'limit': ('파일을 1 MiB, 1,000건 이하로 나누세요.', 'Split into files of at most 1 MiB and 1,000 records.'),
+    'empty': ('대상 없음 · 경보, 차단 또는 검사 자료를 확인하세요.', 'No matching records. Check the selected source.'),
+}
+
+
+class Invalid(ValueError):
+    pass
+
+
+def require(ok, code='field'):
+    if not ok:
+        raise Invalid(code)
+
+
+def token(v):
+    require(isinstance(v,str) and re.fullmatch(r'[\w.,:\[\] -]{1,100}',v) and v.strip() and not mask(v)[1])
+    return v
+
+
+def integer(v):
+    require(type(v) is int and 0 < v < 2**64)
+    return str(v)
+
+
+def address(v):
+    require(isinstance(v,str) and '%' not in v)
+    return str(ipaddress.ip_address(v))
+
+
+def timestamp(v, iso=False):
+    try:
+        if iso:
+            require(isinstance(v,str) and len(v)<=48, 'time')
+            ms = parse_ts(v)
+        else:
+            require(type(v) in (float,int),'time')
+            ms = int(v*1000)
+        require(0 < ms < 4102444800000, 'time')
+        return ms
+    except (OverflowError, ValueError):
+        raise Invalid('time')
+
+
+def unique(pairs):
+    d = dict(pairs)
+    require(len(pairs)==len(d), 'format')
+    return d
+
+
+def decode(s):
+    try:
+        return json.loads(s, object_pairs_hook=unique, parse_constant=lambda x: require(False,'format'))
+    except (RecursionError,ValueError):
+        raise Invalid('format')
+
+
+def records(fmt, text):
+    if fmt=='eve' or fmt=='nft' and not text.lstrip().startswith('{'):
+        return (line for line in io.StringIO(text) if line.strip())
+    if fmt=='ksc' and text.startswith('id,'):
+        reader=csv.DictReader(io.StringIO(text,newline=''),strict=True)
+        require(reader.fieldnames==COLUMNS,'format')
+        return reader
+    d=decode(text)
+    require(isinstance(d,dict),'format')
+    require('version' not in d and 'schema_version' not in d,'version')
+    if fmt=='ksc':
+        require(d.get('generator')=='Kali Security Center 1.7.2','version')
+        rows=d.get('findings')
+    else:
+        rows=d.get('items' if fmt=='lac' else 'entries')
+    require(isinstance(rows,list),'format')
+    return rows
+
+
+def parse_one(fmt, row, csv_row):
+    if fmt=='nft':
+        raw=row if isinstance(row,str) else row['raw']
+        require(isinstance(raw,str))
+        m=NFT.fullmatch(raw.strip())
+        require(m,'format')
+        stamp,tag,act,lab,body=m.groups()
+        if act=='A':
+            return
+        fields=unique(re.findall(r'\b(SRC|DST|PROTO|SPT|DPT)=(\S+)',body))
+        src, dst=address(fields['SRC']),address(fields['DST'])
+        # short-iso는 초 단위다. 같은 초의 다른 패킷은 원문 지문으로 구별한다.
+        return timestamp(stamp, True), 'lab' if lab else 'host', 'unknown', {'D':'drop','R':'reject'}[act], None, tag, src, dst, raw.strip()
+    if fmt=='eve':
+        row=decode(row)
+    require(isinstance(row,dict))
+    require('schema_version' not in row and 'version' not in row,'version')
+    if fmt=='eve':
+        require(isinstance(row.get('event_type'),str))
+        if row['event_type']!='alert':
+            return
+        a=row['alert']
+        require(isinstance(a,dict))
+        sid=integer(a['signature_id'])
+        flow=integer(row['flow_id']) if row.get('flow_id') is not None else None
+        priority=a.get('severity')
+        require(priority is None or type(priority) is int and 0<=priority<=255)
+        result=a.get('action','unknown')
+        require(result in ('allowed','blocked','unknown'))
+        src,dst=address(row['src_ip']),address(row['dest_ip'])
+        ident=[row['timestamp'],flow,sid,src,dst,row.get('src_port'),row.get('dest_port'),row.get('pcap_cnt'),row.get('proto')]
+        return timestamp(row['timestamp'],True), dst, 'unknown' if priority is None else str(priority), result, None, 'SID '+sid, src,dst,ident
+    if fmt=='lac':
+        uid=integer(row['id'])
+        status=row['status']
+        require(status in ('success','no_change','failed','invalid','confirmation_required','permission_required'))
+        return timestamp(row['ts']),token(row['target']),'unknown',status,uid,token(row['action']),None,None,[uid,row['ts']]
+    if csv_row:
+        require(None not in row and all(v is not None for v in row.values()))
+        require(re.fullmatch('[0-9]{1,18}',row['id']))
+        row['id']=int(row['id'])
+        try:
+            row['last_seen']=float(row['last_seen'])
+        except ValueError:
+            raise Invalid('time')
+    uid,sev,result=integer(row['id']),row['severity'],row['status']
+    require(sev in ('critical','high','medium','low','info'))
+    require(result in ('discovered','suspected','needs_review','confirmed','false_positive','resolved','reverified'))
+    ts=timestamp(row['last_seen'])
+    return ts,token(row['target']),sev,result,uid,token(row['source_tool']),None,None,[uid,ts,result,sev]
+
+
+def preview(fmt, data, origin=''):
+    issues, good, ignored = Counter(), [], 0
+    try:
+        require(fmt in FORMATS,'format')
+        require(len(data)<=MAX_FILE,'limit')
+        text=data.decode('utf-8-sig')
+        rows=records(fmt,text)
+        for num,row in enumerate(rows,1):
+            require(num<=MAX_ROWS,'limit')
+            try:
+                item=parse_one(fmt,row,isinstance(rows,csv.DictReader))
+                if item is None:
+                    ignored+=1
+                    continue
+                ts,node,sev,result,uid,detail,src,dst,identity=item
+                fingerprint=hashlib.sha256(json.dumps([fmt,origin,identity],separators=(',',':')).encode()).hexdigest()
+                good.append(dict(product=FORMATS[fmt][0],origin=origin,kind=fmt,external_id=uid,occurred=ts,node=node,
+                                 severity=sev,result=result,detail=detail,src=src,dst=dst,fingerprint=fingerprint))
+            except Invalid as exc:
+                issues[str(exc)]+=1
+            except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
+                issues['field']+=1
+        if not good and not issues:
+            issues['empty']+=1
+    except Invalid as exc:
+        issues[str(exc)]+=1
+        good=[]
+    except (UnicodeError,csv.Error):
+        issues['format']+=1
+        good=[]
+    return dict(rows=good, issues=dict(issues), ignored=ignored)
+
+
+def save(c, batch, now):
+    """감사·미리보기 소비와 같은 트랜잭션 안에서 실행한다."""
+    return c.executemany("""INSERT INTO product_events(product,origin,kind,external_id,occurred,collected,
+        node,severity,result,detail,src,dst,fingerprint)
+        VALUES(:product,:origin,:kind,:external_id,:occurred,:collected,:node,:severity,:result,:detail,:src,:dst,:fingerprint)
+        ON CONFLICT(fingerprint) DO NOTHING""", ({**r,'collected':now} for r in batch['rows'])).rowcount
+
+
+def stats(c, now):
+    day=86400_000
+    for name in ('FAC','LAC','KSC'):
+        n,last=c.execute("SELECT count(*),max(collected) FROM product_events WHERE product=?", (name,)).fetchone()
+        newest=c.execute("SELECT max(occurred) FROM product_events WHERE product=?", (name,)).fetchone()[0]
+        recent,prev=c.execute("""SELECT sum(collected>?),sum(collected<=?) FROM product_events
+                            WHERE product=? AND collected>? AND collected<=?""",(now-day,now-day,name,now-2*day,now)).fetchone()
+        yield dict(name=name,n=n,last=last,newest=newest,recent=recent or 0,change=(recent or 0)-(prev or 0),
+                   stale=last and min(last,newest)<now-day)

@@ -1335,3 +1335,35 @@ def test_unreadable_lines_neither_hide_a_gap_nor_go_unmentioned(calm):
         assert "ie_gap" in plan      # 모든 화면이 부른다
     finally:
         ev.execute("DELETE FROM ingest_errors")
+
+
+def test_readonly_import_and_manual_link(site):
+    from tests.test_products import LAC, raw
+    from soc import incidents
+    c = site['db']
+    a, v, analyst = (site[k] for k in ('admin','viewer','analyst'))
+    path = '/integrations/events'
+    files = {'file':('audit.json',raw({'items':[LAC]}),'application/json')}
+    values = lambda cl: {'kind':'lac','_csrf':cl.csrf}
+    assert v.post(path+'/preview',data=values(v),files=files).status_code==403
+    assert a.post(path+'/preview',data={'kind':'lac'},files=files).status_code==403
+    preview = a.post(path+'/preview',data=values(a),files=files)
+    assert preview.status_code == 200, preview.text[-1100:]
+    assert 'private-canary' not in preview.text
+    assert "name=\"token\"" in preview.text, preview.text[preview.text.index("<main"):][:1700]
+    token = re.search('name="token" type="hidden" value="([^"]+)"',preview.text)[1]
+    assert not c.execute('SELECT 1 FROM product_events').fetchone()
+    assert a.post(path+'/import',data=dict(values(a),token=token)).status_code==200
+    assert a.post(path+'/import',data=dict(values(a),token=token)).status_code==409
+    row = c.execute("SELECT * FROM product_events").fetchone()
+    assert not row['incident_id']
+    assert 'service.status' in v.get(path+'?product=LAC').text
+    assert 'service.status' not in v.get(path+'?product=FAC').text
+    assert row['fingerprint'] not in v.get(path).text
+    iid=incidents.create(c,'Example','manual','analyst1',is_test=1)
+    link=f"{path}/{row['id']}/link"
+    assert v.post(link,data=dict(values(v),incident=iid)).status_code==403
+    assert analyst.post(link,data=dict(values(analyst),incident=iid)).status_code==303
+    for tab in ('timeline','evidence'):
+        assert '연관 가능성' in v.get(f'/incidents/{iid}?tab={tab}').text
+    assert not c.execute('SELECT 1 FROM evidence WHERE incident_id=?',(iid,)).fetchone()

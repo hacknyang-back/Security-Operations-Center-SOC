@@ -192,8 +192,14 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
         data["last_ai"] = dict(r, res=json.loads(r["result"]) if r["result"] else None) if r else None
         data["ai"] = ai.settings(c)
     elif tab == "timeline":
-        data["timeline"], data["page"], data["pages"] = _page(incidents.timeline(c, iid), ctx.request.query_params.get("page"), last=True)
+        timeline = incidents.timeline(c, iid)
+        timeline.extend(dict(ts=r["occurred"], type="external", actor=r["product"], eid=r["id"],
+                             body=f"{r['detail']} · {r['result']}") for r in c.execute(
+            "SELECT occurred,product,id,detail,result FROM product_events WHERE incident_id=?", (iid,)))
+        data["timeline"], data["page"], data["pages"] = _page(sorted(timeline, key=lambda t:t["ts"]),
+                                                                ctx.request.query_params.get("page"), last=True)
     elif tab == "evidence":
+        data["products"] = c.execute("SELECT id,product FROM product_events WHERE incident_id=? ORDER BY occurred", (iid,)).fetchall()
         data["ev_rows"], data["page"], data["pages"] = _page(ev, ctx.request.query_params.get("page"))
         data["iocs"] = c.execute("SELECT * FROM iocs WHERE incident_id=? ORDER BY id", (iid,)).fetchall()
     elif tab == "ai":
