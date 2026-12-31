@@ -72,7 +72,7 @@ def commit_preview(ctx: Ctx = Depends(need('admin'))):
         row=c.execute("SELECT data FROM product_preview WHERE owner=? AND token=? AND expires>?",
                       (ctx.user['id'],ctx.f('token'),now)).fetchone()
         if not row:
-            raise HTTPException(409, "Preview expired / 미리보기를 다시 여세요.")
+            raise HTTPException(409, "미리보기를 다시 여세요.")
         batch=json.loads(row['data'])
         added=products.save(c,batch,now)
         c.execute("DELETE FROM product_preview WHERE owner=?",(ctx.user['id'],))
@@ -80,7 +80,7 @@ def commit_preview(ctx: Ctx = Depends(need('admin'))):
         ctx.audit('connector.import',batch['rows'][0]['kind'],counts)
         c.execute('COMMIT')
     except sqlite3.OperationalError:
-        raise HTTPException(503,'Retry / 저장하지 못했습니다. 다시 시도하세요.')
+        raise HTTPException(503, "저장하지 못했습니다. 다시 시도하세요.")
     finally:
         db.rollback(c)
     return render(ctx,'products.html',summary=counts,en=ctx.lang=='en')

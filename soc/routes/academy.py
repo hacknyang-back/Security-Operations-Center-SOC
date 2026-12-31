@@ -15,7 +15,7 @@ def submission(ctx, code):
         raise HTTPException(403)
     row = ctx.db.execute('SELECT * FROM academy_work WHERE code=?', (code,)).fetchone()
     if not row or row['owner']==ctx.user['id']:
-        raise HTTPException(404, 'No independent submission / 다른 학습자의 제출 코드를 확인하세요.')
+        raise HTTPException(404, "다른 학습자의 제출 코드를 확인하세요.")
     return row
 
 
@@ -37,7 +37,9 @@ def academy(ctx: Ctx = Depends(need())):
     elif n := ctx.qint('unit',0,0,24):
         r = state['units'].get(str(n), records.EMPTY)
         scene, questions = exam(n,r['attempt'],en)
-        data.update(unit=course(en)[n-1], record=r, scene=scene, questions=questions, variant='AB'[r['attempt']%2])
+        draft = records.sign(ctx.db, ['draft',ctx.user['csrf'],demo,n,r['attempt']])[:24]
+        data.update(unit=course(en)[n-1], record=r, scene=scene, questions=questions,
+                    draft=draft if r['phase']=='exam' else '', variant='AB'[r['attempt']%2])
     return render(ctx,'academy.html',**data)
 
 

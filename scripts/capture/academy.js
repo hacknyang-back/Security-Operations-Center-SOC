@@ -52,6 +52,11 @@ for(let n=1;n<=24;n++){
    await target.locator('input').check();
   }
   await p.fill('[name=q4]',String(fail?-1:count));
+  if(fail) {
+   await p.reload();
+   assert.equal(await p.locator('#exam input:checked').count(),4);
+   assert.equal(await p.inputValue('[name=q4]'),'-1');
+  }
   let start=Date.now();await click('grade');times.push(Date.now()-start);
  }
  await answer(1,true);

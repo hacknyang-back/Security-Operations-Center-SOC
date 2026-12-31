@@ -3,6 +3,26 @@
   const en = document.documentElement.lang === 'en';
   const error = document.getElementById('ac-error');
   let timer, saving = false;
+  // 같은 탭·세션·시도의 선택 번호와 계산값만 보관한다. 관찰지 원문은 제외한다.
+  const exam = document.getElementById('exam');
+  const draft = exam?.dataset.draft;
+  if (draft) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(draft));
+      if (Array.isArray(saved)) saved.slice(0, 5).forEach((v, i) => {
+        if (typeof v === 'string' && /^-?[0-9.]{1,12}$/.test(v)) exam.elements['q'+i].value = v;
+      });
+    } catch { /* 브라우저 저장소가 차단되어도 평가 가능 */ }
+    exam.addEventListener('input', () => {
+      const data = new FormData(exam);
+      const values = Array.from({length:5}, (_,i) => data.get('q'+i));
+      try { sessionStorage.setItem(draft, JSON.stringify(values)); }
+      catch {
+        error.hidden = false;
+        error.textContent = en ? 'Draft unavailable. Submit before leaving.' : '임시 저장 실패. 이동하기 전에 제출하세요.';
+      }
+    });
+  }
   function press(key, note, value) {
     root.querySelectorAll('[data-' + key + ']').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[key] === value)));
     root.querySelectorAll('[data-' + note + ']').forEach(p => { p.hidden = p.dataset[note] !== value; });
@@ -57,6 +77,9 @@
           : r.status === 400 ? (en ? 'Check the file, answers and sensitive values.' : '파일, 미작성 문항, 민감한 값 포함 여부를 확인하세요.') : 'HTTP ' + r.status);
       }
       const saved = await r.json();
+      if (draft) {
+        try { sessionStorage.removeItem(draft); } catch { /* already saved on server */ }
+      }
       const url = new URL(location.href);
       url.searchParams.set('saved', saved.rev ?? 'grade');
       location.replace(url);

@@ -60,7 +60,7 @@
 <div class="row">{% for case in unit.cases %}<button type="button" data-condition="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ t("조건","Condition") }} {{ 'AB'[loop.index0] }}</button>{% endfor %}</div>
 {% for case in unit.cases %}<p class="ac-fact" data-case="{{ loop.index0 }}" {{ 'hidden' if not loop.first }}>{{ case[0] }} → <b>{{ unit.field }}</b></p>{% endfor %}
 <p>{{ t("두 조건에서 결론이 달라질 단서를 찾으세요. 해설을 열면 이번 시도는 복습입니다.","Find the clue that changes the verdict. Revealing answers makes this a review attempt.") }}</p></section>
-<form class="panel" id="exam">
+<form class="panel" id="exam" data-draft="{{ draft }}">
 <h2>{{ t("독립 평가","Independent assessment") }} · {{ variant }}{{ record.attempt+1 }} · {{ t("통과 기준","Pass mark") }} 5/5</h2>
 <p class="ac-fact">{{ scene }}</p>
 {% for q in questions %}{% set i=loop.index0 %}
@@ -81,7 +81,7 @@
 <h3 role="status">{{ steps[3] if record.phase=='passed' else steps[2] }} · {{ t("오답","Missed") }} {{ record.wrong|length }}</h3>
 <p>{{ t("오해","Misconception") }} · {{ unit.trap }} → {{ unit.harm }}</p>
 <details><summary>{{ t("강사용 해설과 꼬리 질문","Instructor notes and follow-up") }}</summary>
-{% for case in unit.cases %}<p>{{ case|join(' → ') }}</p>{% endfor %}<b>{{ unit.probe }}</b></details>
+<p>{{ unit.cases[record.attempt % 2]|join(' → ') }}</p><b>{{ unit.probe }}</b></details>
 <p>{{ t("30초 동안 자기 말로 설명하세요. 자동 채점하지 않습니다.","Explain in your own words for 30 seconds. No automated grading.") }} {{ unit.probe }}</p>
 <div class="row"><button type="button" data-timer="30">30 s</button><output></output>
 <button data-op="retry">{{ t("다른 조건으로 재시도","Try another condition") }}</button>
@@ -100,7 +100,7 @@
 <section class="panel"><h2>PART {{ loop.index }} · {{ part }} {{ '✓' if result.parts[loop.index0] }}</h2>
 {% for u in units[start:start+4] %}{% set r=progress.units.get(u.id|string) %}
 <a class="ac-link" href="{{ home }}&unit={{ u.id }}"><span>{{ '%02d'|format(u.id) }}　{{ u.title }}</span>
-<small>{{ '✓' if r and r.passed }} {% if r and r.phase=='review' %}{{ steps[2] }} {{ r.wrong|map('int')|list|length }} · {{ u.field }}{% elif r and r.phase=='exam' %}{{ steps[1] }}{% endif %}</small></a>
+<small>{{ '✓' if r and r.passed }} {% if r and r.phase=='review' %}{{ steps[2] }} {{ r.wrong|length }}{% for idx in r.wrong %} · {{ _('판단|다음 확인|근거|원리|계산').split('|')[idx] }}{% endfor %} · {{ u.field }}{% elif r and r.phase=='exam' %}{{ steps[1] }}{% endif %}</small></a>
 {% endfor %}</section>{% endfor %}</div>
 <p><a class="btn" href="{{ home }}&project=1">{{ t("6개 사례 · 관찰지와 발표","Six cases · Worksheet and briefing") }} {{ '✓' if progress.project }}</a> <a href="/lab">{{ _("실습 랩") }}</a> <a href="/trust">{{ t("기존 검증 기록","Recorded verification") }}</a></p>
 {% if not demo %}

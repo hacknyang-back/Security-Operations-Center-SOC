@@ -77,3 +77,23 @@ def test_project_and_damaged_file(student):
     with pytest.raises(HTTPException):
         records.update(student,False,dict(op='predict',rev=0))
     assert auth.setting(student.db,records.key(student,False))=={'broken':1}
+
+
+def test_invalid_null_is_not_a_new_student(student):
+    auth.set_setting(student.db, records.key(student, False), None)
+    with pytest.raises(HTTPException) as conflict:
+        records.read(student, False)
+    assert conflict.value.status_code == 409
+
+
+def test_reused_account_id_has_no_credit_or_worksheet(student):
+    c = student.db
+    for demo in (True, False):
+        records.update(student, demo, dict(unit=2, rev=0, op='predict', prediction='?'))
+    records.update(student, False, dict(op='work', rev=1, fields=['E2']*60))
+    c.execute('DELETE FROM users WHERE id=1')
+    auth.create_user(c, 'replacement', 'only-a-fixture-2', 'viewer')
+    assert c.execute('SELECT id FROM users').fetchone()[0] == 1
+    assert not records.work(c, 1)
+    for demo in (True, False):
+        assert not records.read(student, demo)['units']

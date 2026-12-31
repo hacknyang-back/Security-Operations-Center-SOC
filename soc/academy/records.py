@@ -17,6 +17,10 @@ def init(c):
     c.execute("""CREATE TABLE IF NOT EXISTS academy_work(
         owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         code TEXT UNIQUE NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL, scores TEXT)""")
+    # SQLite는 삭제된 마지막 계정 번호를 다시 쓸 수 있다.
+    c.execute("""CREATE TRIGGER IF NOT EXISTS academy_forget AFTER DELETE ON users
+                 BEGIN DELETE FROM settings WHERE key IN
+                 ('academy.student.'||OLD.id, 'academy.demo.'||OLD.id); END""")
     if not auth.setting(c, 'academy.key'):
         c.execute("INSERT OR IGNORE INTO settings VALUES('academy.key',?)", (json.dumps(secrets.token_hex(32)),))
 
@@ -44,10 +48,11 @@ def key(ctx, demo):
 
 def read(ctx, demo):
     try:
-        row = auth.setting(ctx.db, key(ctx, demo))
-        return verified(ctx.db, row) if row is not None else dict(rev=0, units={}, project=False, last=0)
+        missing = object()
+        row = auth.setting(ctx.db, key(ctx, demo), missing)
+        return verified(ctx.db, row) if row is not missing else dict(rev=0, units={}, project=False, last=0)
     except (ValueError, TypeError, RecursionError):
-        raise HTTPException(409, 'Damaged course record / 학습 기록 손상 · 원본 보존')
+        raise HTTPException(409, "학습 기록 손상 · 원본 보존")
 
 
 def work(c, owner):
@@ -61,7 +66,7 @@ def update(ctx, demo, form):
         c.execute('BEGIN IMMEDIATE')
         state = read(ctx, demo)
         if form.get('rev') != state['rev']:
-            raise HTTPException(409, 'Reload / 다른 탭에서 저장했습니다. 새로고침하세요.')
+            raise HTTPException(409, "다른 탭에서 저장했습니다. 새로고침하세요.")
         op = form['op']
         owner = ctx.user['id']
         if op == 'restore' and not demo:
@@ -83,7 +88,7 @@ def update(ctx, demo, form):
                 raise ValueError
             from ..masking import mask
             if any(mask(v)[1] for v in fields):
-                raise HTTPException(400, 'Remove sensitive values / 민감한 값을 제외하세요.')
+                raise HTTPException(400, "민감한 값을 제외하세요.")
             c.execute("""INSERT INTO academy_work VALUES(?,?,1,?,NULL) ON CONFLICT(owner) DO UPDATE SET
                          revision=revision+1,body=excluded.body,scores=NULL""",
                       (owner, secrets.token_hex(8), json.dumps(fields)))
@@ -109,9 +114,9 @@ def update(ctx, demo, form):
         c.execute('COMMIT')
         return {'rev':state['rev']}
     except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
-        raise HTTPException(400, 'Invalid record / 형식 또는 검사값 오류')
+        raise HTTPException(400, "형식 또는 검사값 오류")
     except sqlite3.OperationalError:
-        raise HTTPException(503, 'Retry / 저장하지 못했습니다. 다시 시도하세요.')
+        raise HTTPException(503, "저장하지 못했습니다. 다시 시도하세요.")
     finally:
         db.rollback(c)
 
@@ -122,13 +127,15 @@ def mark(ctx, row, form):
     if not isinstance(scores,list) or len(scores)!=10 or any(type(s) is not int or not 0<=s<=10 for s in scores):
         raise HTTPException(400, '0–10 × 10')
     if not all(s.strip() for s in json.loads(row['body'])):
-        raise HTTPException(400, 'Incomplete / 미작성 항목')
+        raise HTTPException(400, "미작성 항목")
+    if type(form.get('revision')) is not int or not 0 < form['revision'] < 2**63:
+        raise HTTPException(400)
     c = ctx.db
-    c.execute('BEGIN IMMEDIATE')
     try:
+        c.execute('BEGIN IMMEDIATE')
         if not c.execute("UPDATE academy_work SET scores=? WHERE code=? AND revision=? AND scores IS NULL",
                          (json.dumps(scores), row['code'], form.get('revision'))).rowcount:
-            raise HTTPException(409, 'Reload / 제출본을 다시 확인하세요.')
+            raise HTTPException(409, "제출본을 다시 확인하세요.")
         k = f"academy.student.{row['owner']}"
         data = verified(c, auth.setting(c,k))
         data['project'] |= sum(scores)>=80
@@ -137,5 +144,9 @@ def mark(ctx, row, form):
         ctx.audit('academy.mark', detail={'total':sum(scores)})
         c.execute('COMMIT')
         return {'total':sum(scores)}
+    except (ValueError, TypeError, RecursionError):
+        raise HTTPException(409, "학습 기록 손상 · 원본 보존")
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "저장하지 못했습니다. 다시 시도하세요.")
     finally:
         db.rollback(c)

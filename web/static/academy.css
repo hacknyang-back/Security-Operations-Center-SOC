@@ -24,7 +24,7 @@
 @page{size:A4;margin:12mm}
 @media print{
  body.hn,.hn-shell,.hn-frame,main,#academy,.ac-present #academy{display:block!important;position:static!important;overflow:visible!important;height:auto!important;margin:0!important;padding:0!important}
- .hn-side,.hn-top,.hn-statusbar,.ac-tools,#academy button,#academy textarea,#academy output,#academy input{display:none!important}
+ .hn-skip,.hn-side,.hn-top,.hn-statusbar,.ac-tools,#academy button,#academy textarea,#academy output,#academy input{display:none!important}
  #academy .ac-paper{display:block;white-space:pre-wrap;min-height:26mm;border-bottom:1px solid;overflow-wrap:anywhere}
  #academy .ac-case{break-before:page;padding:0;box-shadow:none}
  #academy .ac-pairs{grid-template-columns:repeat(2,minmax(0,1fr))}
