@@ -17,7 +17,7 @@ import sqlite3
 import time
 import zlib
 
-from . import config, db, maskcheck
+from . import alert_hours, config, db, maskcheck
 from .normalize import INSERT_SQL, normalize
 
 log = logging.getLogger("hnsoc.ingest")
@@ -453,6 +453,7 @@ def run(cfg=None, once=False):
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
     signal.signal(signal.SIGINT, lambda *_: stop.append(1))
     last_status = last_ret = time.monotonic()
+    next_hours = 0
     counts = [0] * len(tails)
     log.info("ingest started: %s", [t.path for t in tails])
     while not stop:
@@ -497,6 +498,17 @@ def run(cfg=None, once=False):
                         raise
             except sqlite3.OperationalError as e:
                 log.error("mask check: %s", e)
+        if now >= next_hours and (n == 0 or now - last_status < 0.1):
+            try:
+                if once and n == 0:
+                    while alert_hours.fill(c, db.now_ms()):
+                        pass
+                elif not once and not left:
+                    left = alert_hours.fill(c, db.now_ms(), 1 if n else 12)
+                    if not left:
+                        next_hours = now + 30
+            except sqlite3.OperationalError as e:
+                log.error("alert hours: %s", e)
         if once:
             if n == 0:
                 break

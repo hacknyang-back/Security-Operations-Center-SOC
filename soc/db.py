@@ -192,6 +192,9 @@ def init_events(path, tokenizer="unicode61"):
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(EVENTS_SCHEMA.replace("{tokenizer}", tokenizer))
     c.execute("INSERT OR IGNORE INTO meta VALUES('fts_tokenizer', ?)", (tokenizer,))
+    from . import alert_hours
+    c.executescript(alert_hours.SCHEMA)
+    alert_hours.verify(c)
     _init_source_hours(c)
     from . import maskcheck
     maskcheck.init(c)

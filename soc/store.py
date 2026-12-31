@@ -10,8 +10,9 @@ import sqlite3
 import threading
 import time
 import unicodedata
+import zlib
 
-from . import maskcheck
+from . import alert_hours as ah, maskcheck
 from .db import rollback
 
 RANGES = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000}
@@ -686,6 +687,58 @@ def alerts(c, f, limit=100, cursor=None):
 
 
 def alert_groups(c, f, limit=200):
+    # 알지 못하는 조건도 원본 경로로 보낸다. viewer 검색, 노드·분류 필터를 우회하지 않는다.
+    if set(f) <= {"range", "from", "to", "masked_only", "status"} and f.get("status", "open") in ("open", "new", "all"):
+        w, p = _alert_where(f)
+        lo, hi = p[:2]
+        if lo >= 0 and 2 * ah.HOUR <= hi-lo <= ah.KEEP * ah.HOUR:
+            own = not c.in_transaction
+            if own:
+                c.execute("BEGIN")
+            try:
+                rows = _hour_groups(c, w, p, limit)
+                if rows is not None:
+                    return rows
+            finally:
+                if own:
+                    rollback(c)
+    return alert_groups_scan(c, f, limit)
+
+
+def _hour_groups(c, w, p, limit):
+    lo, hi = p[:2]
+    start, end = lo // ah.HOUR, hi // ah.HOUR
+    if not c.execute("SELECT 1 FROM ev.sqlite_master WHERE name='alert_hours'").fetchone():
+        return None
+    # 분류 상태는 별도 DB에 있다. 한 건이라도 분류한 시간은 현재 상태와 원본을 함께 읽는다.
+    if c.execute("SELECT 1 FROM alert_state LIMIT 1 OFFSET 5000").fetchone():
+        return None
+    dirty = {r[0] for r in c.execute(
+        "SELECT DISTINCT e.ts/3600000 FROM alert_state s CROSS JOIN ev.events e ON e.uid=s.uid WHERE e.ts BETWEEN ? AND ?", (lo, hi))}
+    cached = {}
+    size = 0
+    for h, data, check in c.execute("SELECT hour,payload,digest FROM ev.alert_hours WHERE hour>? AND hour<?", (start,end)):
+        if h in dirty or not isinstance(data, bytes) or check != ah.digest(h, data):
+            continue
+        size += len(data)
+        if size > 8 << 20:
+            return None
+        cached[h] = data
+    if end-start+1-len(cached) > 12 or not cached:
+        return None
+    raw = ah.GROUP.format(source="ev.events e INDEXED BY ev_kind_ts LEFT JOIN alert_state s ON s.uid=e.uid",
+                          linked="sum(s.incident_id IS NOT NULL)", condition=w)
+
+    def chunks():
+        for h in range(start, end+1):
+            if h in cached:
+                yield json.loads(zlib.decompress(cached[h]))
+            else:
+                yield ah.parts(c, raw, [max(lo,h*ah.HOUR), min(hi,(h+1)*ah.HOUR-1), *p[2:]])
+    return ah.combine(chunks(), limit)
+
+
+def alert_groups_scan(c, f, limit=200):
     """중복 묶음: 같은 규칙·자산의 경보를 한 줄로. 에이전트 없는 Syslog 장비는 번호가 모두 000이라 이름으로도 가른다."""
     w, p = _alert_where(f)
     return _run(c, f"SELECT e.rule_id, e.rule_level, e.rule_desc, e.agent_id, e.agent_name, count(*) n, max(e.ts) last_ts,"
