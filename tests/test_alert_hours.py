@@ -26,9 +26,9 @@ def pair(tmp_path):
 
 
 def add(ev, i, ts):
-    ev.execute("""INSERT OR IGNORE INTO events(uid,kind,ts,ingested_at,agent_id,agent_name,
-                  rule_id,rule_level,rule_desc,src_ip,test,raw) VALUES (?,'alert',?,?,?,?,?,?,?,?,?,'{}')""",
-               (str(i),ts,END,['000','001',None][i%3],str(i%5),str(i%7),i%11,str(i),
+    ev.execute("""INSERT OR IGNORE INTO events(id,uid,kind,ts,ingested_at,agent_id,agent_name,
+                  rule_id,rule_level,rule_desc,src_ip,test,raw) VALUES (?,?,'alert',?,?,?,?,?,?,?,?,?,'{}')""",
+               (20000+i,str(i),ts,END,['000','001',None][i%3],str(i%5),str(i%7),i%11,str(i),
                 str(i%23) if i%4 else None, int(i%17==0)))
 
 
@@ -88,3 +88,25 @@ def test_page_uses_same_order_and_disjoint_fts_ranges(pair):
             expected = store.search(c,f,100,cursor)
             assert store.search_page(c,f,100,cursor) == expected
             cursor=expected[1]
+
+
+def test_ip_appearing_in_more_than_64_groups():
+    chunks = [[(str(i), 3, 'rule', '001', 'A', 2, ts, ts, ['10.0.0.1', str(ts)], 0)
+               for i in range(140)] for ts in (1, 2, 3)]
+    rows = alert_hours.combine(chunks, 200)
+    assert len(rows) == 140
+    assert all(row['ips'] == 4 and row['n'] == 6 for row in rows)
+
+
+def test_small_database_skips_decompression(tmp_path):
+    ev = db.init_events(str(tmp_path/'events'))
+    ev.execute("""INSERT INTO events(uid,kind,ts,ingested_at,raw)
+        VALUES ('unit','alert',?,?, '{}')""", (END-2*H,END))
+    alert_hours.rebuild(ev, END)
+    ev.close()
+    c = db.open_soc(str(tmp_path/'soc'), str(tmp_path/'events'))
+    trace = []
+    c.set_trace_callback(trace.append)
+    compare(c)
+    assert not any('ev.alert_hours' in q for q in trace)
+    c.close()

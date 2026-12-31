@@ -741,6 +741,9 @@ def alert_groups(c, f, limit=200):
 def _hour_groups(c, w, p, limit):
     lo, hi = p[:2]
     start, end = lo // ah.HOUR, hi // ah.HOUR
+    # 작은 DB는 압축 해제 비용보다 원본 조회가 싸다. 행을 세지 않고 기본키 상한으로 가른다.
+    if not c.execute("SELECT 1 FROM ev.events WHERE id>=20000 LIMIT 1").fetchone():
+        return None
     if not c.execute("SELECT 1 FROM ev.sqlite_master WHERE name='alert_hours'").fetchone():
         return None
     # 분류 상태는 별도 DB에 있다. 한 건이라도 분류한 시간은 현재 상태와 원본을 함께 읽는다.
@@ -751,6 +754,8 @@ def _hour_groups(c, w, p, limit):
     cached = {}
     size = 0
     for h, data, check in c.execute("SELECT hour,payload,digest FROM ev.alert_hours WHERE hour>? AND hour<?", (start,end)):
+        if data is None:  # 집계 한도를 넘긴 시간
+            return None
         if h in dirty or not isinstance(data, bytes) or check != ah.digest(h, data):
             continue
         size += len(data)

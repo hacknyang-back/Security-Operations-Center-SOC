@@ -85,6 +85,9 @@ def rebuild(c, now):
 
 def combine(chunks, limit):
     groups = {}
+    # 한 IP가 여러 묶음에 반복되는 경우 문자열을 한 번만 보관한다.
+    # 64개 묶음마다 사전을 나눠 드문 IP도 큰 정수를 만들지 않는다.
+    seen = []
     entries = 0
     for rows in chunks:
         for rule, level, desc, agent, name, n, last, first, ips, linked in rows:
@@ -93,17 +96,28 @@ def combine(chunks, limit):
                 return None
             key = rule, agent, name if agent == '000' else None
             if key not in groups:
-                groups[key] = dict(rule_id=rule, rule_level=level, rule_desc=desc, agent_id=agent,
-                                   agent_name=name, n=0, last_ts=last, first_ts=first, ips=set(), linked=0)
+                shard, bit = divmod(len(groups), 64)
+                if bit == 0:
+                    seen.append({})
+                groups[key] = dict(slot=(shard, 1 << bit), rule_id=rule, rule_level=level, rule_desc=desc, agent_id=agent,
+                                   agent_name=name, n=0, last_ts=last, first_ts=first, ips=0, linked=0)
             g = groups[key]
             g['n'] += n
             g['last_ts'] = max(last, g['last_ts'])
             g['linked'] += linked
-            g['ips'].update(ips)
+            shard, bit = g['slot']
+            members = seen[shard]
+            distinct = 0
+            for ip in ips:
+                mask = members.get(ip, 0)
+                if not mask & bit:
+                    members[ip] = mask | bit
+                    distinct += 1
+            g['ips'] += distinct
     # 같은 레벨·시각이면 GROUP BY의 순서(NULL, 그 다음 문자열)를 유지한다.
     ordered = [groups[k] for k in sorted(groups, key=lambda k: tuple((v is not None, v) for v in k))]
     for g in ordered:
-        g['ips'] = len(g['ips'])
+        del g['slot']
     return sorted(ordered, key=lambda g: (g['rule_level'] if g['rule_level'] is not None else -1,
                                           g['last_ts']), reverse=True)[:limit]
 
