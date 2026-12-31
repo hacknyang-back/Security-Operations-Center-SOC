@@ -515,3 +515,55 @@ def test_a_plain_day_between_two_that_start_alike_is_read(env):
     nul()
     drain(Tail(c, path, "alert", ICFG), 12)
     assert uids(c) == [f"a:1765346828.{i}" for i in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("at", ["mask", "status"])
+def test_failed_batch_restores_reader_snapshot(env, monkeypatch, at):
+    c, path, _ = env
+    write(path, 1)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 2)
+
+    def snapshot():
+        return t.total, t.errors, t.offset, t.last_event_ts, t.last_ingest_at
+
+    before = snapshot()
+    with open(path, "a") as f:
+        f.write(alert(2, "2025-12-10T15:07:08.123+0900") + "{broken\n")
+
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    with monkeypatch.context() as patch:
+        if at == "mask":
+            patch.setattr(ingest.maskcheck, "new_rows", fail)
+        else:
+            patch.setattr(t, "_status_row", fail)
+        with pytest.raises(sqlite3.OperationalError):
+            t.poll()
+    assert snapshot() == before
+    assert count(c) == 1
+    drain(t, 2)
+    assert (t.total, t.errors, count(c)) == (2, 1, 2)
+
+
+def test_process_exit_after_checkpoint_before_commit(env):
+    import subprocess
+    import sys
+
+    c, path, tmp = env
+    write(path, 1, 2, 3, 4)
+    result = subprocess.run([sys.executable, "-c", """
+import sys, os
+from soc import db, ingest
+c = db.init_events(sys.argv[1])
+t = ingest.Tail(c, sys.argv[2], 'alert', {'batch_lines': 3, 'max_read_bytes': 1 << 20})
+t._status_row = lambda **kwargs: os._exit(71)
+t.poll()
+""", str(tmp / "events.db"), path], timeout=20)
+    assert result.returncode == 71
+    assert count(c) == 0
+    for _ in range(2):
+        t = Tail(c, path, "alert", ICFG)
+        drain(t, 3)
+        assert (count(c), t.total, t.offset) == (4, 4, os.stat(path).st_size)

@@ -331,6 +331,7 @@ class Tail:
                 said = {(r[0], r[1]) for r in self.c.execute("SELECT offset, line FROM ingest_errors WHERE line!='' AND ts>=? AND path=? AND offset BETWEEN ? AND ?",
                                                              (again, self.path, errs[0][2], errs[-1][2]))}
                 errs = [e for e in errs if (e[2], e[4]) not in said]
+            before = self.total, self.errors, self.last_event_ts, self.last_ingest_at
             self.c.execute("BEGIN IMMEDIATE")
             try:
                 inserted = self.c.executemany(INSERT_SQL, rows).rowcount if rows else 0
@@ -351,8 +352,7 @@ class Tail:
                 if inode is None:
                     self.offset = base + pos
             except BaseException:
-                self.total -= inserted
-                self.errors -= len(errs)
+                self.total, self.errors, self.last_event_ts, self.last_ingest_at = before
                 db.rollback(self.c)
                 raise
             if pos == start:
