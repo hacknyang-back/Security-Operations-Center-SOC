@@ -138,6 +138,7 @@ class Collector:
     def __init__(self, c, cfg):
         self.c = c
         self.feeds = configured(cfg)
+        self.fixed_clock = False
         self.seen = {}
         self.hashes = {}
         self.blocked = {}
@@ -153,6 +154,8 @@ class Collector:
                            (feed.id,generation,revision)).fetchone()
             if not ok or position(c,*record[:2]) != previous:
                 raise Changed
+            if not self.fixed_clock:
+                now = db.now_ms()
             if batch['rows']:
                 products.save(c,batch,now,'auto')
             elif batch['issues']:
@@ -210,7 +213,7 @@ class Collector:
                         return 'writing'
                     if feed.kind=='nft' and not data.removeprefix(b'\xef\xbb\xbf').lstrip().startswith(b'{'):
                         return 'format'
-                batch = products.preview(feed.kind,part,label,feed.key)
+                batch = products.preview(feed.kind,part,label,feed.key,lines=stream)
                 if not batch['rows'] and not batch['issues'].keys()-{'empty'} and batch['ignored']:
                     batch['issues'].clear()
                 reason = next(iter(batch['issues']),reason)
@@ -264,6 +267,7 @@ class Collector:
         return issues[0] if issues else ('watching' if observed else 'waiting')
 
     def cycle(self, now=None):
+        self.fixed_clock = now is not None
         for feed in self.feeds:
             tick = db.now_ms() if now is None else now
             tries,until = self.blocked.get(feed.id,(0,0))

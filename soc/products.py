@@ -155,12 +155,12 @@ def parse_one(fmt, row, csv_row):
     return ts,token(row['target']),sev,result,uid,token(row['source_tool']),None,None,[uid,ts,result,sev]
 
 
-def preview(fmt, data, origin='', source_key=None):
+def preview(fmt, data, origin='', source_key=None, *, lines=False):
     issues, good, ignored = Counter(), [], 0
     try:
         require(fmt in FORMATS,'format')
         require(len(data)<=MAX_FILE,'limit')
-        if fmt=='eve' or (fmt=='nft' and not data.removeprefix(b'\xef\xbb\xbf').lstrip().startswith(b'{')):
+        if lines or fmt=='eve' or (fmt=='nft' and not data.removeprefix(b'\xef\xbb\xbf').lstrip().startswith(b'{')):
             rows = (line for line in io.BytesIO(data) if line.strip())
         else:
             rows = records(fmt,data.decode('utf-8-sig'))

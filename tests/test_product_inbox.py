@@ -199,3 +199,26 @@ def test_unchanged_replacement_and_mixed_lines(tmp_path):
     assert c.execute("SELECT reason FROM product_feeds").fetchone()[0]=='format'
     assert c.execute("SELECT sum(failed) FROM product_batches").fetchone()[0]==1
     c.close()
+
+
+def test_log_extension_is_not_a_json_envelope(tmp_path):
+    c,cfg,d=setup(tmp_path,'nft')
+    (d/'misnamed.log').write_bytes(raw({'entries':[{'raw':NFT}]})+b'\n')
+    worker=inbox.Collector(c,cfg)
+    worker.cycle()
+    assert totals(c)==(0,0)
+    assert c.execute("SELECT state FROM product_feeds").fetchone()[0]=='format'
+    c.close()
+
+
+def test_every_feed_rechecks_product_type(tmp_path):
+    c,cfg,d=setup(tmp_path)
+    (d/'eve.jsonl').write_bytes(line(1))
+    c.execute("UPDATE connectors SET type='LAC'")
+    worker=inbox.Collector(c,cfg)
+    worker.cycle()
+    assert totals(c)==(0,0)
+    c.execute("UPDATE connectors SET type='FAC'")
+    worker.cycle()
+    assert totals(c)==(1,0)
+    c.close()
