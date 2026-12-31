@@ -1,5 +1,7 @@
 """관리자가 지정한 로컬 파일만 읽는다. 웹 요청에는 디렉터리나 파일명을 받지 않는다."""
 import hashlib
+import heapq
+import time
 import logging
 import os
 import re
@@ -17,7 +19,11 @@ EXTENSIONS = {'eve': ('.jsonl', '.json'), 'nft': ('.log', '.json'),
               'lac': ('.json',), 'ksc': ('.json', '.csv')}
 POLL_SECONDS = 3
 MAX_FILES = 1024
-CHUNKS = 8
+FEED_SECONDS = 1.0
+STALL_MS = 90000
+CHUNKS = 16
+WINDOW = 4 << 20
+DEFER_MAX = 16 << 20
 CHUNK_ROWS = 250
 
 
@@ -81,15 +87,25 @@ def regular(st):
 
 
 @contextmanager
-def reader(parent,name,expected):
+def reader(parent,name,expected,stream):
     fd = os.open(name,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY,dir_fd=parent)
     try:
         st = os.fstat(fd)
-        if not regular(st) or version(st)!=expected:
+        if not compatible_file(expected,st,stream):
             raise OSError
         yield fd
     finally:
         os.close(fd)
+
+
+def compatible_file(before, after, stream):
+    """새 inode, 링크, 축소, 길이가 같은 변경은 새 순회에서 처음부터 재판정한다."""
+    return regular(after) and (version(before)==version(after) or (
+        stream and os.path.samestat(before,after) and after.st_size>before.st_size))
+
+
+class Unstable(Exception):
+    """파싱 도중 자료가 바뀌어 이번 스냅샷을 반입할 수 없다."""
 
 
 class Changed(Exception):
@@ -99,6 +115,7 @@ class Changed(Exception):
 def register(c, feed):
     c.execute('INSERT OR IGNORE INTO product_feeds(feed,source_key,kind) VALUES(?,?,?)',
               (feed.id, feed.key, feed.kind))
+    c.execute('INSERT OR IGNORE INTO product_progress(feed) VALUES(?)',(feed.id,))
 
 
 def position(c, fid, file_key):
@@ -115,7 +132,7 @@ def prefix(fd, size):
     have = hashlib.sha256()
     pos = 0
     while pos < size:
-        part = os.pread(fd,min(65536,size-pos),pos)
+        part = os.pread(fd,min(262144,size-pos),pos)
         if not part:
             raise OSError
         have.update(part)
@@ -123,15 +140,15 @@ def prefix(fd, size):
     return have
 
 
-def chunk(data):
+def chunk(data, offset=0):
     """완결된 줄만 자른다. 긴 마지막 줄의 중간을 체크포인트로 만들지 않는다."""
-    end = 0
+    end = offset
     for _ in range(CHUNK_ROWS):
         nl = data.find(b'\n',end)
-        if nl < 0 or nl >= products.MAX_FILE:
+        if nl < 0 or nl-offset >= products.MAX_FILE:
             break
         end = nl+1
-    return data[:end]
+    return data[offset:end]
 
 
 class Collector:
@@ -139,13 +156,14 @@ class Collector:
         self.c = c
         self.feeds = configured(cfg)
         self.fixed_clock = False
-        self.seen = {}
+        self.faults = {}
+        self.offline = set()
         self.hashes = {}
         self.blocked = {}
         for feed in self.feeds:
             register(c,feed)
 
-    def _save(self, feed, generation, revision, label, previous, record, batch, now):
+    def _save(self, feed, generation, revision, label, previous, record, batches, now, guard):
         c = self.c
         c.execute('BEGIN IMMEDIATE')
         try:
@@ -156,111 +174,204 @@ class Collector:
                 raise Changed
             if not self.fixed_clock:
                 now = db.now_ms()
-            if batch['rows']:
-                products.save(c,batch,now,'auto')
-            elif batch['issues']:
-                products.receipt(c,batch,feed.key,label,feed.kind,'auto',now,0)
+            before = c.execute("SELECT coalesce(max(id),0) FROM product_events").fetchone()[0]
+            new = 0
+            for batch in batches:
+                if batch['rows']:
+                    new += products.save(c,batch,now,'auto')
+                elif batch['issues']:
+                    products.receipt(c,batch,feed.key,label,feed.kind,'auto',now,0)
+            if new:
+                latest = c.execute('SELECT max(occurred) FROM product_events NOT INDEXED WHERE id>?',(before,)).fetchone()[0]
+                c.execute('UPDATE product_progress SET fresh=?,lag=? WHERE feed=?',(now,now-latest,feed.id))
+            if batches:
+                c.execute('UPDATE product_progress SET advanced=? WHERE feed=?',(now,feed.id))
             checkpoint(c,record)
+            guard()
             c.execute("COMMIT")
         finally:
             db.rollback(c)
 
-    def _file(self, feed, state, source, parent, name, ext, observed, now):
-        st = os.stat(name,dir_fd=parent,follow_symlinks=False)
+    def _file(self, feed, state, source, parent, name, ext, st, key, pending, now, progress):
         if not regular(st):
             return 'unsafe'
         stamp = version(st)
-        file_key = hashlib.sha256(os.fsencode(name)).hexdigest()
-        key = (feed.id,file_key)
-        observed[key] = stamp
         old = position(self.c,*key)
         if old and old[2]==stamp and old[5]:
             return old[6]
         stream = feed.kind=='eve' or ext=='.log'
-        if not stream and self.seen.get(key)!=stamp:
+        if not stream and (not pending or pending['stamp']!=stamp):
             return 'writing'
         if not stream and st.st_size>products.MAX_FILE:
             return 'limit'
         label = mask(source['name'])[0]
-        with reader(parent,name,stamp) as fd:
-            start, h = 0,hashlib.sha256()
-            if stream and old and old[3]<=st.st_size:
-                cached = self.hashes.get(key)
-                check = cached[2].copy() if cached and cached[:2]==(stamp,old[3]) else prefix(fd,old[3])
-                if check.digest()==old[4]:
-                    start,h = old[3],check
-            if stream and old and start==st.st_size and start:
-                # 같은 내용으로 원자 교체되면 새 inode를 기록하되 반입 성공 시각은 바꾸지 않는다.
-                self._save(feed,state['generation'],source['revision'],label,old,
-                           (*key,stamp,start,h.digest(),1,old[6]),{'rows':[],'issues':{}},now)
-                return old[6]
-            reason = old[6] if old and start and old[2]==stamp else None
-            for _ in range(CHUNKS):
-                data = os.pread(fd,min(products.MAX_FILE+1, st.st_size-start),start)
+        with reader(parent,name,st,stream) as fd:
+            def check(before):
+                current = os.fstat(fd)
+                path = os.stat(name,dir_fd=parent,follow_symlinks=False)
+                if not compatible_file(before,current,stream) or not compatible_file(current,path,stream):
+                    raise Unstable
+                return path
+
+            start = old[3] if stream and old and old[3]<=st.st_size else 0
+            # 한 번에 읽은 창 안에서만 나눈다. 아직 개행되지 않은 조각은 위치에 넣지 않는다.
+            while True:
+                size = min(WINDOW,st.st_size-start)
+                data = os.pread(fd,size,start)
+                if len(data)!=size:
+                    raise Unstable
+                parts = []
+                end = 0
                 if stream:
-                    part = chunk(data)
-                    if not part:
-                        if len(data)>products.MAX_FILE:
-                            return 'limit'
-                        if data or not start:
-                            return 'writing'
-                        return reason
+                    for _ in range(CHUNKS):
+                        part = chunk(data,end)
+                        if not part:
+                            break
+                        end += len(part)
+                        parts.append(part)
                 else:
-                    part = data
                     if (ext=='.csv') != data.removeprefix(b'\xef\xbb\xbf').startswith(b'id,'):
                         return 'format'
                     if ext=='.csv' and not data.endswith((b'\r',b'\n')):
                         return 'writing'
                     if feed.kind=='nft' and not data.removeprefix(b'\xef\xbb\xbf').lstrip().startswith(b'{'):
                         return 'format'
-                batch = products.preview(feed.kind,part,label,feed.key,lines=stream)
+                    parts.append(data)
+                    end = size
+                batches = [products.preview(feed.kind,part,label,feed.key,lines=stream) for part in parts]
+                checked = check(st)
+                # 변경된 파일은 크기 증가만으로 예전 바이트를 신뢰할 수 없다.
+                # 이전 위치까지 한 번 검증하고 같은 순회의 모든 묶음에 결과를 공유한다.
+                cached = self.hashes.get(key)
+                # 계속 쓰는 짧은 스트림에서는 직전 해시 상태로 후보를 계산하고
+                # 커밋 직전 전체 구간을 한 번만 대조한다. 검증 전에는 위치가 공개되지 않는다.
+                deferred = (start and end and start<=DEFER_MAX and version(checked)!=stamp
+                            and cached and cached[1]==start and cached[2].digest()==old[4])
+                if deferred or (start and cached and cached[:2]==(version(checked),start)):
+                    digest = cached[2].copy()
+                else:
+                    digest = prefix(fd,start)
+                if start and digest.digest()!=old[4]:
+                    start = 0
+                    continue
+                if not deferred and version(checked)!=stamp and os.pread(fd,end,start)!=data[:end]:
+                    raise Unstable
+                break
+
+            finish = start+end
+            if stream and not end and (size or not start):
+                self.hashes[key]=(stamp,start,digest.copy())
+                return 'limit' if size>products.MAX_FILE else 'writing'
+            reason = old[6] if old and start and (not end or old[2]==stamp) else None
+            for batch in batches:
                 if not batch['rows'] and not batch['issues'].keys()-{'empty'} and batch['ignored']:
                     batch['issues'].clear()
                 reason = next(iter(batch['issues']),reason)
-                if version(os.fstat(fd))!=stamp or version(os.stat(name,dir_fd=parent,follow_symlinks=False))!=stamp:
-                    return 'writing'
-                h.update(part)
-                start += len(part)
-                done = start==st.st_size
-                record = (*key,stamp,start,h.digest(),int(done),reason)
-                self._save(feed,state['generation'],source['revision'],label,old,record,batch,now)
-                old = record
-                if done:
-                    self.hashes.pop(key,None)
-                    return reason
-                self.hashes[key] = (stamp,start,h.copy())
-            return 'reading'
+            digest.update(data[:end])
+            done = finish==st.st_size
+            record = (*key,stamp,finish,digest.digest(),int(done),reason)
+
+            def guard():
+                # 저장 중 이름 교체·부분 덮어쓰기·링크 변경도 위치와 함께 롤백한다.
+                with directory(feed.directory) as live:
+                    if not os.path.samestat(os.fstat(parent),os.fstat(live)):
+                        raise Unstable
+                current = check(checked)
+                if deferred or version(current)!=version(checked):
+                    if prefix(fd,finish).digest()!=record[4]:
+                        self.hashes.pop(key,None)
+                        raise Unstable
+                    current = check(current)
+                progress['remaining'] = current.st_size-finish
+
+            self._save(feed,state['generation'],source['revision'],label,old,record,batches,now,guard)
+            progress['advanced'] = bool(batches)
+            if stream:
+                self.hashes[key]=(stamp,finish,digest)
+            if reason or done:
+                return reason or ('reading' if progress['remaining'] else None)
+            if size-end>products.MAX_FILE and not chunk(data,end):
+                return 'limit'
+            return 'reading' if size<st.st_size-start or len(parts)==CHUNKS else 'writing'
 
     def _scan(self, feed, state, source, now):
-        observed = {}
-        issues = []
+        """경로를 저장하지 않고 파일명 해시 순서로 1,024개씩 돌아가며 확인한다."""
+        c = self.c
+        fid = feed.id
+        cursor = c.execute('SELECT cursor FROM product_progress WHERE feed=?',(fid,)).fetchone()[0]
+        prev_faults = self.faults.get(fid,{})
+        faults, issues, observed, waiting = {}, [], set(), []
+        last = cursor
+        deadline = time.monotonic()+FEED_SECONDS
         try:
             with directory(feed.directory) as parent, os.scandir(parent) as entries:
-                for n, entry in enumerate(entries):
-                    if n >= MAX_FILES:
-                        return 'capacity'
-                    name = entry.name
-                    if name.startswith('.') or name.endswith(('.tmp','.part')):
-                        continue
+                names = ((hashlib.sha256(os.fsencode(e.name)).hexdigest(),e.name) for e in entries
+                         if not e.name.startswith('.') and not e.name.endswith(('.tmp','.part')))
+                page = heapq.nsmallest(MAX_FILES+1,(pair for pair in names if pair[0]>cursor))
+                for file_key,name in page[:MAX_FILES]:
+                    if last!=cursor and time.monotonic()>=deadline:
+                        break
+                    last = file_key
+                    key = (fid,file_key)
+                    observed.add(key)
                     base = re.sub(r'\.\d{1,10}$','',name)
                     ext = os.path.splitext(base)[1].lower()
                     if ext not in EXTENSIONS[feed.kind]:
                         issues.append('format')
                         continue
+                    pending = c.execute('SELECT * FROM product_wait WHERE feed=? AND file_key=?',key).fetchone()
+                    stamp = None
+                    st = None
+                    progress = {}
                     try:
-                        result = self._file(feed,state,source,parent,name,ext,observed,now)
+                        st = os.stat(name,dir_fd=parent,follow_symlinks=False)
+                        stamp = version(st)
+                        prior = prev_faults.get(file_key)
+                        if prior and prior[0]==stamp and now<state['retry']:
+                            result = prior[1]
+                        else:
+                            result = self._file(feed,state,source,parent,name,ext,st,key,pending,now,progress)
+                    except Unstable:
+                        result = 'writing'
                     except OSError:
                         result = 'read'
                     if result:
                         issues.append(result)
+                    if result and result not in ('writing','reading') and not progress.get('remaining'):
+                        faults[file_key] = (stamp,result)
+                    if st and (result in ('reading','writing','limit') or progress.get('remaining')):
+                        remaining = progress.get('remaining')
+                        if remaining is None:
+                            saved = position(c,*key)
+                            pos = saved[3] if saved and saved[3]<=st.st_size else 0
+                            remaining = st.st_size-pos
+                        since = pending['since'] if pending and not progress.get('advanced') else now
+                        waiting.append((*key,stamp,since,remaining))
         except OSError:
+            self.offline.add(fid)
             return 'read'
+        self.offline.discard(fid)
+        # 한 순회에서 처리한 범위만 교체한다. 다음 페이지 문서의 완결 대기를 보존한다.
+        more = bool(page and last!=page[-1][0])
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            if not c.execute("""UPDATE product_progress SET cursor=?,paged=? WHERE feed=? AND cursor=?
+                    AND EXISTS(SELECT 1 FROM product_feeds WHERE feed=? AND paused=0 AND generation=?)""",
+                    (last if more else '',int(more or bool(cursor)),fid,cursor,fid,state['generation'])).rowcount:
+                raise Changed
+            if more:
+                c.execute('DELETE FROM product_wait WHERE feed=? AND file_key>? AND file_key<=?',
+                          (fid,cursor,last))
+            else:
+                c.execute('DELETE FROM product_wait WHERE feed=? AND file_key>?',(fid,cursor))
+            c.executemany('INSERT INTO product_wait(feed,file_key,stamp,since,remaining) VALUES(?,?,?,?,?)',waiting)
+            c.execute('COMMIT')
         finally:
-            for cache in (self.seen,self.hashes):
-                for key in list(cache):
-                    if key[0]==feed.id and key not in observed:
-                        del cache[key]
-            self.seen.update(observed)
+            db.rollback(c)
+        for key in list(self.hashes):
+            if key[0]==fid and key not in observed:
+                del self.hashes[key]
+        self.faults[fid] = faults
         for issue in issues:
             if issue not in ('writing','reading'):
                 return issue
@@ -292,7 +403,7 @@ class Collector:
     def poll(self, feed, now):
         c = self.c
         state = c.execute("SELECT * FROM product_feeds WHERE feed=?", (feed.id,)).fetchone()
-        if state['paused'] or now<state['retry']:
+        if state['paused'] or (now<state['retry'] and (state['state']=='database' or feed.id in self.offline)):
             return
         source = c.execute("SELECT * FROM connectors WHERE source_key=? AND collect=1",(feed.key,)).fetchone()
         active = source and products.compatible(source['type'],feed.kind)
@@ -300,11 +411,14 @@ class Collector:
         failed = result not in ('watching','waiting','writing','reading','disabled')
         tries = min(state['attempts']+1,7) if failed else 0
         retry = now+min(300,3*2**(tries-1))*1000 if failed else 0
-        if not failed and result==state['state'] and now-(state['checked'] or 0)<60000:
-            return
+        repeated = failed and state['state']==result and now<state['retry']
+        if repeated:
+            tries,retry = state['attempts'],state['retry']
+        if not self.fixed_clock:
+            now = db.now_ms()
         c.execute("""UPDATE product_feeds SET checked=?,state=?,reason=?,attempts=?,retry=?,errors=errors+?
                      WHERE feed=? AND generation=? AND paused=0""",
-                  (now,result,result if failed else None,tries,retry,int(failed),feed.id,state['generation']))
+                  (now,result,result if failed else None,tries,retry,int(failed and not repeated),feed.id,state['generation']))
 
 
 def start(cfg):
@@ -325,13 +439,14 @@ def start(cfg):
             c.execute("PRAGMA busy_timeout=1000")
             worker = None
             while not stop.is_set():
+                started = time.monotonic()
                 try:
                     worker = worker or Collector(c,cfg)
                     worker.cycle()
                 except sqlite3.Error:
                     db.rollback(c)
                     stop.wait(10)
-                stop.wait(POLL_SECONDS)
+                stop.wait(max(.1,POLL_SECONDS-(time.monotonic()-started)))
         finally:
             c.close()
 

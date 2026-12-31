@@ -167,6 +167,14 @@ CREATE TABLE IF NOT EXISTS product_feeds(
   paused INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0,
   checked INTEGER, state TEXT NOT NULL DEFAULT 'waiting', reason TEXT, errors INTEGER NOT NULL DEFAULT 0,
   attempts INTEGER NOT NULL DEFAULT 0, retry INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS product_progress(
+  feed TEXT PRIMARY KEY REFERENCES product_feeds(feed) ON DELETE CASCADE,
+  cursor TEXT NOT NULL DEFAULT '', paged INTEGER NOT NULL DEFAULT 0,
+  advanced INTEGER, fresh INTEGER, lag INTEGER);
+CREATE TABLE IF NOT EXISTS product_wait(
+  feed TEXT NOT NULL REFERENCES product_feeds(feed) ON DELETE CASCADE,
+  file_key TEXT NOT NULL, stamp TEXT, since INTEGER NOT NULL, remaining INTEGER NOT NULL,
+  PRIMARY KEY(feed,file_key));
 CREATE TABLE IF NOT EXISTS product_offsets(
   feed TEXT NOT NULL, file_key TEXT NOT NULL, stamp TEXT NOT NULL, position INTEGER NOT NULL,
   digest BLOB NOT NULL, complete INTEGER NOT NULL, reason TEXT, PRIMARY KEY(feed,file_key));
