@@ -10,7 +10,7 @@ from ..db import now_ms
 from ..wazuh import WazuhError
 from ..masking import mask
 from .siem import masked_view
-from ..webcore import Ctx, ago, cfg, fmt_iso, need, render, sev_of_level, state, topbar_health, tz
+from ..webcore import Ctx, QUIET_MS, ago, cfg, fmt_iso, need, render, sev_of_level, state, topbar_health, tz
 
 router = APIRouter()
 DAY = 86400_000
@@ -122,11 +122,17 @@ def api_live(ctx: Ctx = Depends(need())):
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     st = store.ingest_status(ctx.db)
-    newest = max((r["last_event_ts"] or 0 for r in st), default=0)
+    now = now_ms()
     lagb = sum(r["lag_bytes"] or 0 for r in st)
-    dead = not st or any(r["state"] != "ok" or not 0 <= now_ms() - (r["updated"] or 0) < 15000 for r in st)      # 반입기가 멈췄으면 마지막에 적힌 값으로 '지연 0초'라고 하지 않는다
+    # 밀리지 않은 경로의 최신 시각으로 다른 경로의 지연을 덮지 않는다.
+    queued = [r["last_event_ts"] for r in st if r["lag_bytes"]]
+    valid = all(r["state"] == "ok" and 0 <= now - (r["updated"] or 0) < 15000 for r in st)
+    recent = valid and any(0 <= now - (r["last_ingest_at"] or 0) <= QUIET_MS for r in st)
+    lag_s = None
+    if recent and all(ts and ts <= now for ts in queued):
+        lag_s = round((now - min(queued)) / 1000) if queued else 0
     return {"last": rows[-1]["id"] if rows else after, "skipped": skipped, "lag_bytes": lagb,
-            "lag_s": None if dead or (lagb and not newest) else round((now_ms() - newest) / 1000) if lagb and newest else 0 if st else None,
+            "lag_s": lag_s,
             "rows": [dict(uid=store.public_uid(r, ctx.can("triage")), ts=r["ts"], kind=r["kind"], rule_id=r["rule_id"], rule_level=r["rule_level"],
                           rule_desc=mask(r["rule_desc"] or "")[0], agent_name=r["agent_name"], message=mask(r["message"] or "")[0][:300],
                           sev=sev_of_level(r["rule_level"]),

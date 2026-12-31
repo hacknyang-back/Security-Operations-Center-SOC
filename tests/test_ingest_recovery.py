@@ -567,3 +567,20 @@ t.poll()
         t = Tail(c, path, "alert", ICFG)
         drain(t, 3)
         assert (count(c), t.total, t.offset) == (4, 4, os.stat(path).st_size)
+
+
+def test_replay_cannot_refresh_last_new_row(env, monkeypatch):
+    c, path, _ = env
+    write(path, 1)
+    t = Tail(c, path, "alert", ICFG)
+    drain(t, 2)
+    received = t.last_ingest_at
+    monkeypatch.setattr(db, "now_ms", lambda: received + 7200000)
+    write(path, 1)
+    drain(t, 2)
+    assert t.last_ingest_at == received and t.total == 1
+    with open(path, "a") as f:
+        f.write(alert(2, "2026-12-10T14:00:00+0900") + alert(1))
+    drain(t, 2)
+    assert t.total == 2 and t.last_ingest_at > received
+    assert t.last_event_ts == c.execute("SELECT ts FROM events ORDER BY id DESC LIMIT 1").fetchone()[0]

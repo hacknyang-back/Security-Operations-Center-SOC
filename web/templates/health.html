@@ -14,7 +14,7 @@
 <div class="cols2">
 <div><h2>{{ _('반입기 (hnsoc-ingest)') }}</h2>
 {% if ingest %}<table class="grid"><thead><tr><th>{{ _('파일') }}</th><th>{{ _('상태') }}</th><th class="r">EPS</th><th class="r">{{ _('아직 안 읽음') }}</th><th class="r">{{ _('누적') }}</th><th class="r">{{ _('오류') }}</th><th>{{ _('마지막 반입') }}</th></tr></thead>
-{% for r in ingest %}<tr><td>{{ r.path.split('/')[-1] }} <span class="kind {{ r.kind }}">{{ r.kind }}</span></td><td>{{ m.label('ok' if r.state == 'ok' and now - (r.updated or 0) < 15000 else 'failed') }}{% if r.state != 'ok' %} {{ r.state }}{% endif %}</td><td class="r num">{{ r.eps or 0 }}</td><td class="r num">{{ r.lag_bytes|size }}</td><td class="r num">{{ r.total }}</td><td class="r num">{{ r.errors }}</td><td class="num">{{ r.last_ingest_at|ts }}</td></tr>{% endfor %}</table>
+{% for r in ingest %}<tr><td>{{ r.path.split('/')[-1] }} <span class="kind {{ r.kind }}">{{ r.kind }}</span></td><td>{{ m.reader_status(r) }}{% if r.state != 'ok' %} {{ r.state }}{% endif %}</td><td class="r num">{{ r.eps or 0 }}</td><td class="r num">{{ r.lag_bytes|size }}</td><td class="r num">{{ r.total }}</td><td class="r num">{{ r.errors }}</td><td class="num">{{ r.last_ingest_at|ts }}</td></tr>{% endfor %}</table>{{ m.absent_paths(ingest) }}
 <p class="hint">{{ _('DB 레코드') }}: {{ _('경보') }} {{ totals.get('alert', 0) }}, {{ _('이벤트') }} {{ totals.get('event', 0) }} ({{ _('합산하지 않음') }})</p>
 {% else %}<div class="empty"><h3>{{ _('반입기 상태가 없습니다') }}</h3><p>systemctl status hnsoc-ingest</p></div>{% endif %}
 <h2>{{ _('저장소 크기') }}</h2><table class="grid">{% for k, v in sizes.items() %}<tr><td><code>{{ k }}</code></td><td class="r num">{{ v|size }}</td></tr>{% endfor %}</table></div>

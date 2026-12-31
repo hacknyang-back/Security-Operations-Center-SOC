@@ -343,8 +343,10 @@ class Tail:
                     self.c.executemany("INSERT INTO ingest_errors(ts,path,offset,error,line) VALUES (?,?,?,?,?)", errs)
                 self.total += inserted
                 self.errors += len(errs)
-                if rows:
-                    self.last_event_ts = rows[-1][2]
+                if inserted:
+                    # 마지막 줄이 재반입이면 이번 트랜잭션에서 실제 추가한 마지막 행을 쓴다.
+                    self.last_event_ts = rows[-1][2] if inserted == len(rows) else self.c.execute(
+                        "SELECT ts FROM events ORDER BY id DESC LIMIT 1").fetchone()[0]
                     self.last_ingest_at = now
                 self._save_checkpoint(inode or self.inode, base + pos, file_id, data[max(0, pos - MARK):pos])
                 self._status_row(lag=None)

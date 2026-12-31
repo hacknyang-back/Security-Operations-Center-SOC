@@ -6,7 +6,7 @@
 {{ m.chain([(_('원본'), _('auth.log · journald · Windows 이벤트 · syslog · JSON')), ('Wazuh Agent / remoted', _('수집·전달')), ('archives.json', 'location · decoder'), ('events.db', _('자산 × location별 마지막 수신·유입량'))],
    _('"조용함"은 에이전트는 연결돼 있지만 24시간 동안 이벤트가 없는 상태, "수집 장애"는 에이전트 연결이 끊긴 상태입니다. 근거는 Manager의 연결 상태와 실제 수신 시각입니다.')) }}
 <table class="grid"><thead><tr><th>{{ _('반입 파일') }}</th><th>{{ _('상태') }}</th><th class="r">EPS</th><th class="r">{{ _('누적') }}</th><th class="r">{{ _('오류') }}</th><th>{{ _('마지막 반입') }}</th></tr></thead>
-{% for r in ingest %}<tr><td><code>{{ r.path }}</code></td><td>{% if now - (r.updated or 0) >= 15000 %}{{ m.label('down', 'failed') }}{% else %}{{ m.label('ok' if r.state == 'ok' else 'failed') }}{% endif %}</td><td class="r num">{{ r.eps or 0 }}</td><td class="r num">{{ r.total }}</td><td class="r num">{{ r.errors }}</td><td class="num">{{ r.last_ingest_at|ago }}</td></tr>{% else %}<tr><td colspan="6">{{ _('반입기 상태 없음') }}</td></tr>{% endfor %}</table>
+{% for r in ingest %}<tr><td><code>{{ r.path }}</code></td><td>{{ m.reader_status(r) }}</td><td class="r num">{{ r.eps or 0 }}</td><td class="r num">{{ r.total }}</td><td class="r num">{{ r.errors }}</td><td class="num">{{ r.last_ingest_at|ago }}</td></tr>{% else %}<tr><td colspan="6">{{ _('반입기 상태 없음') }}</td></tr>{% endfor %}</table>{{ m.absent_paths(ingest) }}
 <h2>{{ _('자산별 소스 (최근 24시간)') }}</h2>
 {% if by_agent %}<table class="grid"><thead><tr><th>{{ _('자산') }}</th><th>{{ _('연결') }}</th><th>{{ _('소스 (location)') }}</th><th>{{ _('디코더') }}</th><th class="r">24h</th><th class="r">1h</th><th class="r">{{ _('경보') }}</th><th>{{ _('마지막 수신') }}</th></tr></thead>
 {% for aid, rows in by_agent.items() %}{% for s in rows %}<tr>

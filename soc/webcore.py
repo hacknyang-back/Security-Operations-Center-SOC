@@ -319,7 +319,7 @@ def topbar_health(c, rows=None):
     now, trouble = db.now_ms(), []
     ingest = "down"
     if rows:
-        stale = max(now - (r["updated"] or 0) for r in rows) > 15_000
+        stale = any(not 0 <= now - (r["updated"] or 0) < 15_000 for r in rows)
         lag = sum(r["lag_bytes"] or 0 for r in rows)
         ingest = "down" if stale else "warn" if lag > LAG_LIMIT or any(r["state"] != "ok" for r in rows) else "ok"
         if lag > LAG_LIMIT and not stale:
