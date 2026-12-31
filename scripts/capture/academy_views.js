@@ -66,6 +66,11 @@ async function screens({page, home, base, engine, goto, click, stats}) {
     await goto(path);
     await page.keyboard.press('Tab');
   }
+  await page.emulateMedia({media:'print'});
+  assert.equal(await page.locator('.ac-case:visible').count(),6);
+  assert.equal(await page.locator('.ac-paper:visible').count(),60);
+  assert.equal(await page.locator('#print:visible').count(),0);
+  console.log('A4 print CSS PASS');
   if (engine === 'chromium') {
     const pdf = await page.pdf({preferCSSPageSize:true});
     assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g).length,7);
@@ -99,7 +104,31 @@ async function imports(page) {
     await page.goto('/incidents/1?tab='+tab);
     assert(await page.locator('a[href="/integrations/events?id=1"]').count(),tab);
   }
-  for (const width of [320,390,768,1366,1920]) {
+  await page.goto('/incidents/1?tab=timeline&order=collected');
+  assert((await page.innerText('main')).includes('Wazuh ·'));
+  await page.goto(path);
+  const control = op => Promise.all([page.waitForNavigation(),page.click('form[action$="/control"] button[value='+op+']')]);
+  await control('pause');
+  const sample = JSON.parse(files.lac);
+  sample.items[0].target = 'automatic-node';
+  sample.items[0].ts = Date.now()/1000;
+  fs.writeFileSync(process.env.INBOX+'/audit.json',JSON.stringify(sample));
+  await page.goto(path+'?method=auto');
+  assert(!(await page.innerText('main')).includes('automatic-node'));
+  await control('resume');
+  await page.selectOption('select[name=method]','auto');
+  await page.selectOption('select[name=period]','24h');
+  await Promise.all([page.waitForNavigation(),page.click('form:has(select[name=method]) button')]);
+  // 완결 파일은 3초 주기 두 번 확인한 뒤 반입한다.
+  for (let i=0;i<9 && !(await page.innerText('main')).includes('automatic-node');i++){
+    await page.waitForTimeout(1000);
+    await page.reload();
+  }
+  assert((await page.innerText('main')).includes('automatic-node'));
+  await page.click('a[href*="?source="]');
+  assert((await page.innerText('main')).includes('automatic-node'));
+  console.log('automatic imports PASS');
+  for (const width of [320,390,768,1366,1920,1093,911,683]) {
     await page.setViewportSize({width, height:850});
     for (const route of [path,path+'?id=1','/alerts','/incidents/1?tab=timeline']) {
       const response = await page.goto(route);
@@ -107,7 +136,26 @@ async function imports(page) {
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), route);
     }
   }
-  console.log('imports PASS');
+  let combinations = 0;
+  const url = new URL(page.url()).origin;
+  for (const design of ['classic','ember','arena','dense']) {
+    for (const theme of ['dark','light']) {
+      for (const lang of ['ko','en']) {
+        await page.context().addCookies(Object.entries({design,theme,lang}).map(([name,value]) => ({name,value,url})));
+        await page.goto(path);
+        assert((await page.innerText('main')).includes(lang==='ko'?'자동 파일 수집':'Automatic file collection'));
+        assert.equal(await page.getAttribute('html','data-theme'),theme);
+        assert.equal(await page.getAttribute('html','data-skin') || await page.getAttribute('html','data-design'),design);
+        for (const width of [320,390,768,1366,1920,1093,911,683]) {
+          await page.setViewportSize({width,height:850});
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2),
+            [design,theme,lang,width].join(' '));
+          combinations++;
+        }
+      }
+    }
+  }
+  console.log('imports PASS',combinations);
 }
 
 module.exports = {screens, imports};

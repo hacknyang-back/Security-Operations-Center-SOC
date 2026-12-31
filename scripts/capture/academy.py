@@ -26,6 +26,13 @@ def run(tmp, engine):
     ev.execute('COMMIT')
     iid = incidents.create(c, 'Fixture', 'manual', 'tutor')
     incidents.add_evidence(c, iid, [r[0] for r in rows[:5]], 'tutor')
+    inbox = os.path.join(tmp,'inbox')
+    if '--views' in sys.argv:
+        os.mkdir(inbox)
+        c.execute("INSERT INTO connectors(name,type,collect) VALUES('Example','lac',1)")
+        key = c.execute('SELECT source_key FROM connectors WHERE name=?',('Example',)).fetchone()[0]
+        with open(tree.cfg,'a') as f:
+            f.write('product_inboxes: '+json.dumps([dict(enabled=True,source_key=key,kind='lac',directory=inbox)])+'\n')
     c.close()
     ev.close()
     try:
@@ -37,7 +44,7 @@ def run(tmp, engine):
             command.append('--views')
             data = json.dumps(dict(eve=json.dumps(EVE), nft=NFT,
                                    lac=json.dumps({'items':[LAC]}), ksc=json.dumps(REPORT)))
-        subprocess.run(command, env=dict(os.environ, PW=password), input=data, text=True, check=True)
+        subprocess.run(command, env=dict(os.environ, PW=password, INBOX=inbox), input=data, text=True, check=True)
     finally:
         tree.stop()
 
