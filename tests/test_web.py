@@ -1367,3 +1367,34 @@ def test_readonly_import_and_manual_link(site):
     for tab in ('timeline','evidence'):
         assert '연관 가능성' in v.get(f'/incidents/{iid}?tab={tab}').text
     assert not c.execute('SELECT 1 FROM evidence WHERE incident_id=?',(iid,)).fetchone()
+
+
+def test_academy_role_and_record_boundaries(site):
+    from soc.academy import course, records
+
+    c, student, teacher = site['db'], site['viewer'], site['admin']
+    path = '/learn/academy'
+    assert site['anon'].get(path).status_code == 303
+    assert 'academy.js' not in student.get('/alerts').text
+    for link in {u['path'] for u in course(False)}:
+        assert student.get(link).status_code == 200
+
+    def post(client, op, **fields):
+        return client.post(path, json={'op':op, **fields}, headers={'X-CSRF-Token':client.csrf})
+
+    assert student.post(path, json={'op':'work'}).status_code == 403
+    assert post(student,'work', rev=0, fields=['password=private-canary']*60).status_code == 400
+    assert post(student,'work', rev=0, fields=['worksheet-only']*60).status_code == 200
+    owner = c.execute("SELECT id FROM users WHERE username='viewer1'").fetchone()[0]
+    code = records.work(c, owner)['code']
+    backup = student.get(path+'/export')
+    assert backup.headers['cache-control']=='no-store'
+    assert not any(value in backup.text for value in ('worksheet-only','viewer1',code,'private-canary'))
+    assert site['analyst'].get(path+'?code='+code).status_code == 403
+    assert post(student,'mark',code=code, revision=1, scores=[10]*10).status_code == 403
+    assert post(student,'work', rev=1, fields=['changed']*60).status_code == 200
+    assert post(teacher,'mark',code=code, revision=1, scores=[10]*10).status_code == 409
+    assert post(teacher,'mark',code=code, revision=2, scores=[8]*10).status_code == 200
+    assert student.get(path+'/export').json()['data']['project']
+    assert not student.get(path+'/export').json()['data']['units']
+    assert student.get('/settings').status_code == 403
