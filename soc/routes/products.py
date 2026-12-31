@@ -18,7 +18,11 @@ PATH = '/integrations/events'
 def watchers(c,now):
     for f in product_inbox.configured(cfg):
         source = c.execute('SELECT name,collect,type FROM connectors WHERE source_key=?',(f.key,)).fetchone()
-        row = c.execute('SELECT * FROM product_feeds WHERE feed=?',(f.id,)).fetchone()
+        row = c.execute("""SELECT f.*,p.fresh,p.advanced,p.lag,p.paged,
+                           (SELECT min(since) FROM product_wait w WHERE w.feed=f.feed) AS waiting_since,
+                           (SELECT total(remaining) FROM product_wait w WHERE w.feed=f.feed) AS remaining
+                           FROM product_feeds f LEFT JOIN product_progress p ON p.feed=f.feed
+                           WHERE f.feed=?""",(f.id,)).fetchone()
         state = 'waiting'
         if not source or not source['collect'] or not products.compatible(source['type'],f.kind):
             state = 'disabled'
@@ -26,7 +30,10 @@ def watchers(c,now):
             state = 'paused' if row['paused'] else row['state']
             if not row['paused'] and row['checked'] and now-max(row['checked'],row['retry'])>90000:
                 state = 'unknown'
-        yield dict(id=f.id,name=source['name'] if source else '',key=f.key,product=products.FORMATS[f.kind][0],
+        age = max(0,now-row['waiting_since']) if row and row['waiting_since'] is not None else None
+        stalled = (state not in ('unknown','paused','disabled') and age is not None
+                   and age>=product_inbox.STALL_MS)
+        yield dict(id=f.id,age=age,stalled=stalled,name=source['name'] if source else '',key=f.key,product=products.FORMATS[f.kind][0],
                    kind=f.kind,state=state,row=row)
 
 
@@ -40,7 +47,7 @@ def control(ctx: Ctx = Depends(need('admin'))):
         c.execute('BEGIN IMMEDIATE')
         product_inbox.register(c,feed)
         if not c.execute('''UPDATE product_feeds SET paused=?,generation=generation+1,state='waiting',
-                       retry=0,attempts=0,checked=NULL WHERE feed=? AND generation=? AND paused=?''',
+                       retry=0,attempts=0 WHERE feed=? AND generation=? AND paused=?''',
                      (int(op=='pause'),feed.id,ctx.f('generation'),int(op=='resume'))).rowcount:
             raise HTTPException(409)
         ctx.audit('connector.'+op,feed.key,{'kind':feed.kind})

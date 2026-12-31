@@ -1568,3 +1568,30 @@ with TestClient(web.app,base_url='https://testserver',follow_redirects=False) as
     assert b.post(path,data=dict(_csrf=b.csrf,token=token)).status_code==409
     assert c.execute("SELECT count(*) FROM product_events WHERE node='restart-target'").fetchone()[0]==1
     b.close()
+
+
+def test_inbox_progress_fields_and_stall(site,tmp_path,monkeypatch):
+    from soc import product_inbox, webcore, db
+    from tests.test_products import EVE, raw
+    c=site['db']
+    key=_install_source(site,'watcher',type='fac')['source_key']
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',[
+        dict(source_key=key,kind='eve',directory=str(tmp_path),enabled=True)])
+    w=product_inbox.Collector(c,webcore.cfg)
+    path='/integrations/events'
+    f=tmp_path/'hot.jsonl'
+    now=db.now_ms()
+    f.write_bytes(raw(EVE)+b'\n'+b'{')
+    w.cycle(now-95000)
+    w.cycle(now)
+    a=site['viewer'].get(path).text
+    assert '처리 정체' in a and '1 B' in a and '최근 처리 지연' in a
+    assert 'hot.jsonl' not in a and 'private-canary' not in a
+    assert c.execute('SELECT fresh FROM product_progress WHERE feed=?',(w.feeds[0].id,)).fetchone()[0]==now-95000
+    with f.open('ab') as out:
+        out.write(b'bad\n'+raw(EVE)+b'\n')
+    w.cycle(now+3000)
+    b=site['viewer'].get(path).text
+    assert '처리 정체' not in b
+    row=c.execute('SELECT fresh,advanced FROM product_progress WHERE feed=?',(w.feeds[0].id,)).fetchone()
+    assert tuple(row)==(now-95000,now+3000)

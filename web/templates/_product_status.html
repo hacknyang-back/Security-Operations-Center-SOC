@@ -6,7 +6,7 @@
 'unsafe':t("열기 거부 · 링크가 아닌 일반 파일 필요","Rejected · Use regular files without links"),
 'disabled':t("수집 비활성 · 설치본 키와 수집 설정 확인","Disabled · Check installation key and collection setting"),
 'database':t("저장 실패 · DB 잠금과 여유 공간 확인","Save failed · Check database lock and free space"),
-'capacity':t("폴더 항목 1,024개 초과 · 전용 폴더 확인","Over 1,024 directory entries · Check inbox"),
+'capacity':t("다음 순회 대기","Awaiting next scan"),
 'paused':t("일시정지","Paused"),'unknown':t("수집기 확인 불가 · 실행 상태 확인","Worker unknown · Check process"),
 'received':t("신규 반입","New records"),'duplicates':t("신규 이벤트 없음","No new events"),
 'invalid':t("해석 오류","Parse error")} %}
@@ -18,6 +18,17 @@
 <p>{{ labels.get(w.state) or issues[w.state][en] }} · {{ t("최근 확인","Last check") }} {{ w.row.checked|ts if w.row else '—' }}
 · {{ t("실패한 확인 횟수","Failed checks") }} {{ w.row.errors if w.row else 0 }}
 {% if w.row and w.row.retry %} · {{ t("다음 재시도","Next retry") }} {{ w.row.retry|ts }}{% endif %}</p>
+{% if w.row %}
+<p>{{ t("마지막 신규 이벤트 반입","Last new event import") }} {{ w.row.fresh|ts }}
+· {{ t("마지막 처리 위치 갱신","Last processing advance") }} {{ w.row.advanced|ts }}
+· {{ t("최근 처리 지연","Latest receipt lag") }}
+{% if w.row.lag is not none %}{{ (w.row.lag/1000)|round(3) }}s{% else %}—{% endif %}</p>
+{% if w.row.paged %}<p class="hint">{{ t("폴더를 나누어 순환 확인 중 · 아직 확인하지 않은 파일이 있을 수 있습니다.","Checking folder in pages · Some files may still await inspection.") }}</p>{% endif %}
+{% if w.age is not none %}
+<p class="{{ 'err' if w.stalled else 'hint' }}">
+{% if w.stalled %}{{ t("처리 정체 · 90초 이상 진전 없는 파일의 개행·크기·작성 상태를 확인하세요.","Stalled · A file has not advanced for 90 seconds. Check line endings, size and writer.") }}{% endif %}
+{{ t("확인된 대기량","Observed backlog") }} {{ w.row.remaining|int }} B · {{ t("가장 오래 대기한 파일","Oldest pending file") }} {{ (w.age/1000)|int }}s</p>
+{% endif %}{% endif %}
 {% if can('admin') %}
 <form class="row" action="{{ root }}/control" method="post">{{ csrf_field }}
 <input type="hidden" name="feed" value="{{ w.id }}"><input type="hidden" name="generation" value="{{ w.row.generation if w.row else 0 }}">
