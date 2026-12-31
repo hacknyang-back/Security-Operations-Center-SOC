@@ -37,7 +37,7 @@ def academy(ctx: Ctx = Depends(need())):
     elif n := ctx.qint('unit',0,0,24):
         r = state['units'].get(str(n), records.EMPTY)
         scene, questions = exam(n,r['attempt'],en)
-        draft = records.sign(ctx.db, ['draft',ctx.user['csrf'],demo,n,r['attempt']])[:24]
+        draft = records.sign(ctx.db, ['draft-v2',ctx.user['csrf'],demo,n,r['attempt']])[:24]
         data.update(unit=course(en)[n-1], record=r, scene=scene, questions=questions,
                     draft=draft if r['phase']=='exam' else '', variant='AB'[r['attempt']%2])
     return render(ctx,'academy.html',**data)

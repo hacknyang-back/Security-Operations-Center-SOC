@@ -45,9 +45,9 @@ for(let n=1;n<=24;n++){
  assert.equal(await p.locator('#exam details').count(),6);
  await click('retry');
  async function answer(t,fail){
-  const [u,...rows]=units[n-1], c=rows[t%2],a=10+(n+5*t)%6+([14,21,24].includes(n)?24:0),b=1+(n+t)%4;
+  const [,...rows]=units[n-1], c=rows[t%2],a=10+(n+5*t)%6+([14,21,24].includes(n)?24:0),b=1+(n+t)%4;
   const count=({3:a,6:b,10:4*b+a,11:b+9,13:5-b,21:(a+b)/2,24:180-a-b})[n]??a-b;
-  for(const [i,value] of [c[1],c[2],u[3],u[2]].entries()){
+  for(const [i,value] of c.slice(1,5).entries()){
    const target=p.locator('#exam fieldset').nth(i).locator('label').filter({hasText:value});
    await target.locator('input').check();
   }

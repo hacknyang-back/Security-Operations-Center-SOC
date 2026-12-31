@@ -15,15 +15,18 @@ def test_independent_check(n):
     for lang in (False,True):
         u=course(lang)[n-1]
         assert len(u['cases'])==2 and all(x!=y for x,y in zip(*u['cases']))
-        for t, (scene, fact, check) in enumerate(u['cases']):
+        for t, (scene, fact, check, evidence, principle) in enumerate(u['cases']):
             given, q=exam(n,t,lang)
             assert given==scene
+            assert all(set(item['options']) == {case[i+1] for case in u['cases']}
+                       for i,item in enumerate(q[:4]))
+            assert all(answer in item['why'] for answer,item in zip((fact,check,evidence,principle),q[:4]))
             a,b=10+(n+t*5)%6,1+(n+t)%4
             if n in (14,21,24):
                 a+=24
             expected={3:a,6:b,10:a+b*4,11:9+b,13:5-b,21:(b+a)*.5,24:180-b-a}.get(n,a-b)
             assert q[4]['prompt']==u['calc'].format(a=a,b=b)
-            answers=[str(item['options'].index(val)) for item,val in zip(q,[fact,check,u['field'],u['theory']])]
+            answers=[str(item['options'].index(val)) for item,val in zip(q,[fact,check,evidence,principle])]
             answers.append(str(expected))
             assert grade(q,answers)==[]
             for i in range(5):
