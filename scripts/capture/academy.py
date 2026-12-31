@@ -1,4 +1,5 @@
-"""프로젝트 루트에서 python -m scripts.capture.academy [chromium|firefox|webkit]. 임시 DB만 사용한다."""
+"""프로젝트 루트에서 python -m scripts.capture.academy [chromium|firefox|webkit] [--views]. 임시 DB만 사용한다."""
+import json
 import os
 import secrets
 import subprocess
@@ -29,11 +30,18 @@ def run(tmp, engine):
     ev.close()
     try:
         tree.start('web')
-        subprocess.run(['node', 'scripts/capture/academy.js', engine], env=dict(os.environ, PW=password), check=True)
+        command = ['node', 'scripts/capture/academy.js', engine]
+        data = None
+        if '--views' in sys.argv:
+            from tests.test_products import EVE, NFT, LAC, REPORT
+            command.append('--views')
+            data = json.dumps(dict(eve=json.dumps(EVE), nft=NFT,
+                                   lac=json.dumps({'items':[LAC]}), ksc=json.dumps(REPORT)))
+        subprocess.run(command, env=dict(os.environ, PW=password), input=data, text=True, check=True)
     finally:
         tree.stop()
 
 
 if __name__ == '__main__':
     with TemporaryDirectory() as folder:
-        run(folder, sys.argv[1] if len(sys.argv)>1 else 'chromium')
+        run(folder, sys.argv[1] if len(sys.argv)>1 and sys.argv[1]!='--views' else 'chromium')

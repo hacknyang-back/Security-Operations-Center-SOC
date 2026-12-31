@@ -22,6 +22,12 @@ const heap=async()=>{if(!cdp)return;await cdp.send('HeapProfiler.collectGarbage'
 const stats=async()=>console.log(await heap(),await p.evaluate(()=>{const entries=performance.getEntriesByType('resource').concat(performance.getEntriesByType('navigation'));return [location.pathname,entries.length,entries.reduce((s,r)=>s+r.transferSize,0),entries.filter(r=>r.name.includes('academy')).length]}));
 const goto=async url=>{let r=await p.goto(url);assert.equal(r.status(),200,url)};
 const click=async(op,page=p)=>{await Promise.all([page.waitForNavigation(),page.click('[data-op='+op+']')]);assert(await page.locator('#academy').count())};
+if (process.argv.includes('--views')) {
+ const views = require('./academy_views');
+ await views.screens({page:p, home, base, engine, goto, click, stats});
+ await views.imports(await login('tutor'));
+ return;
+}
 await goto('/alerts');await stats();
 await goto('/lab');assert(await p.isChecked('[value="01a.2"]'));
 await goto('/learn');await p.click('a[href="/learn/academy"]');await p.waitForSelector('#academy');await stats();
@@ -38,7 +44,10 @@ for(let n=1;n<=24;n++){
  await click('predict');
  await p.click('[data-condition="1"]');
  assert(await p.isVisible('[data-case="1"]'));
- if(n===1){await stats()}
+ if(n===1){
+  await p.unrouteAll();
+  await stats();
+ }
  const other=await p.context().newPage();await other.goto(url);
  await click('reveal');
  await other.click('[data-op=reveal]');await other.waitForSelector('#ac-error:not([hidden])');await other.close();
@@ -83,6 +92,13 @@ await goto(home);
 assert((await p.innerText('#academy')).includes('LV8'));
 await goto('/lab');assert(await p.isChecked('[value="01a.2"]'));
 p=await login('other');await goto(home);
+const damaged=JSON.parse(backup);
+damaged.data.project=true;
+await p.setInputFiles('input[type=file]',{name:'bad.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(damaged))});
+await p.click('[data-op=restore]');
+await p.waitForSelector('#ac-error:not([hidden])');
+await p.reload();
+assert((await p.innerText('#academy')).includes('LV1'));
 await p.setInputFiles('input[type=file]',{name:'records.json',mimeType:'application/json',buffer:backup});
 await click('restore');
 assert((await p.innerText('#academy')).includes('LV7'));
