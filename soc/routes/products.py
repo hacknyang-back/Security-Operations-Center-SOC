@@ -6,13 +6,48 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException
 from starlette.datastructures import UploadFile
 
-from .. import db, products
+from .. import db, products, product_inbox
 from ..masking import mask
-from ..webcore import Ctx, need, render
+from ..webcore import Ctx, need, render, cfg
 from .siem import go
 
 router = APIRouter()
 PATH = '/integrations/events'
+
+
+def watchers(c,now):
+    for f in product_inbox.configured(cfg):
+        source = c.execute('SELECT name,collect,type FROM connectors WHERE source_key=?',(f.key,)).fetchone()
+        row = c.execute('SELECT * FROM product_feeds WHERE feed=?',(f.id,)).fetchone()
+        state = 'waiting'
+        if not source or not source['collect'] or not products.compatible(source['type'],f.kind):
+            state = 'disabled'
+        elif row:
+            state = 'paused' if row['paused'] else row['state']
+            if not row['paused'] and row['checked'] and now-max(row['checked'],row['retry'])>90000:
+                state = 'unknown'
+        yield dict(id=f.id,name=source['name'] if source else '',key=f.key,product=products.FORMATS[f.kind][0],
+                   kind=f.kind,state=state,row=row)
+
+
+@router.post(PATH+'/control')
+def control(ctx: Ctx = Depends(need('admin'))):
+    c, op = ctx.db, ctx.f('operation')
+    feed = next((f for f in product_inbox.configured(cfg) if f.id==ctx.f('feed')),None)
+    if not feed or op not in ('pause','resume','retry'):
+        raise HTTPException(400)
+    try:
+        c.execute('BEGIN IMMEDIATE')
+        product_inbox.register(c,feed)
+        if not c.execute('''UPDATE product_feeds SET paused=?,generation=generation+1,state='waiting',
+                       retry=0,attempts=0,checked=NULL WHERE feed=? AND generation=? AND paused=?''',
+                     (int(op=='pause'),feed.id,ctx.f('generation'),int(op=='resume'))).rowcount:
+            raise HTTPException(409)
+        ctx.audit('connector.'+op,feed.key,{'kind':feed.kind})
+        c.execute('COMMIT')
+    finally:
+        db.rollback(c)
+    return go(PATH)
 
 
 @router.get(PATH)
@@ -21,7 +56,20 @@ def overview(ctx: Ctx = Depends(need())):
     product = q.get('product','')
     if product not in ('','FAC','LAC','KSC'):
         raise HTTPException(400)
+    now = db.now_ms()
+    period, method = q.get('period',''), q.get('method','')
+    if period not in ('','24h','7d') or method not in ('','manual','auto','legacy'):
+        raise HTTPException(400)
     where, args = ['1'], []
+    if period:
+        where.append('occurred BETWEEN ? AND ?')
+        args.extend((now-(1 if period=='24h' else 7)*86400000,now))
+    if method:
+        where.append('method=?')
+        args.append(method)
+    if q.get('source'):
+        where.append('source_key=?')
+        args.append(q['source'])
     if product:
         where.append('product=?')
         args.append(product)
@@ -36,7 +84,9 @@ def overview(ctx: Ctx = Depends(need())):
         where.append('(occurred,id)<(?,?)')
         args.extend((ts,i))
     rows=c.execute("SELECT * FROM product_events WHERE "+" AND ".join(where)+" ORDER BY occurred DESC,id DESC LIMIT 51",args).fetchall()
-    return render(ctx,'products.html',formats=products.FORMATS,stats=list(products.stats(c,db.now_ms())),
+    return render(ctx,'products.html',formats=products.FORMATS,stats=list(products.stats(c,now)), issues=products.ISSUES,
+                  filters=dict(product=product,period=period,method=method,source=q.get('source','')),
+                  activity=list(products.activity(c,now)),watchers=list(watchers(c,now)),
                   product=product,rows=rows[:50],selected=bool(q.get('id')),
                   nxt=f"{rows[49]['occurred']},{rows[49]['id']}" if len(rows)>50 else None,
                   connectors=c.execute("SELECT id,name,source_key FROM connectors WHERE collect=1 ORDER BY name").fetchall(),
@@ -54,7 +104,7 @@ def preview(ctx: Ctx = Depends(need('admin'))):
     if cid:
         column = 'id' if cid.isdecimal() and len(cid) < 20 else 'source_key'
         row=ctx.db.execute(f"SELECT * FROM connectors WHERE {column}=? AND collect=1",(cid,)).fetchone()
-        if not row:
+        if not row or not products.compatible(row['type'],fmt):
             raise HTTPException(400)
         key, revision = row['source_key'], row['revision']
         origin = mask(row['name'])[0]
@@ -62,6 +112,8 @@ def preview(ctx: Ctx = Depends(need('admin'))):
     batch.update(source_key=key,revision=revision)
     c, now, token = ctx.db,db.now_ms(),secrets.token_hex(16)
     c.execute("DELETE FROM product_preview WHERE expires<=?",(now,))
+    if not batch['rows'] and batch['issues']:
+        products.receipt(c,batch,key,origin,fmt,'manual',now,0)
     if batch['rows']:
         c.execute("INSERT OR REPLACE INTO product_preview VALUES(?,?,?,?)",
                   (ctx.user['id'],token,now+600000,json.dumps(batch,ensure_ascii=False)))

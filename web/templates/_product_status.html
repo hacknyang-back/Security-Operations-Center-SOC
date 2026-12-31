@@ -1,0 +1,43 @@
+{% set labels={
+'manual':t("수동 반입","Manual import"),'legacy':t("이전 자료","Legacy"),'auto':t("자동 파일 수집","Automatic file collection"),
+'waiting':t("수집 대기","Waiting for files"),'watching':t("변경 대기","Waiting for changes"),
+'writing':t("파일 작성 중 · 완결 대기","Waiting for complete records"),'reading':t("읽는 중","Reading"),
+'read':t("읽기 실패 · 수신 폴더와 읽기 권한 확인","Read failed · Check directory and permissions"),
+'unsafe':t("열기 거부 · 링크가 아닌 일반 파일 필요","Rejected · Use regular files without links"),
+'disabled':t("수집 비활성 · 설치본 키와 수집 설정 확인","Disabled · Check installation key and collection setting"),
+'database':t("저장 실패 · DB 잠금과 여유 공간 확인","Save failed · Check database lock and free space"),
+'capacity':t("폴더 항목 1,024개 초과 · 전용 폴더 확인","Over 1,024 directory entries · Check inbox"),
+'paused':t("일시정지","Paused"),'unknown':t("수집기 확인 불가 · 실행 상태 확인","Worker unknown · Check process"),
+'received':t("신규 반입","New records"),'duplicates':t("신규 이벤트 없음","No new events"),
+'invalid':t("해석 오류","Parse error")} %}
+<h2>{{ labels.auto }}</h2>
+{% if not watchers %}<p class="hint">{{ t("비활성 · 관리자가 지정한 전용 수신 폴더가 없습니다.","Off · No dedicated inbox configured.") }}</p>{% endif %}
+{% for w in watchers %}
+<section class="panel">
+<b>{{ w.product }} · {{ w.name|masked }} · {{ w.key[:8] }} · {{ w.kind }}</b>
+<p>{{ labels.get(w.state) or issues[w.state][en] }} · {{ t("최근 확인","Last check") }} {{ w.row.checked|ts if w.row else '—' }}
+· {{ t("실패한 확인 횟수","Failed checks") }} {{ w.row.errors if w.row else 0 }}
+{% if w.row and w.row.retry %} · {{ t("다음 재시도","Next retry") }} {{ w.row.retry|ts }}{% endif %}</p>
+{% if can('admin') %}
+<form class="row" action="{{ root }}/control" method="post">{{ csrf_field }}
+<input type="hidden" name="feed" value="{{ w.id }}"><input type="hidden" name="generation" value="{{ w.row.generation if w.row else 0 }}">
+{% if w.row and w.row.paused %}<button name="operation" value="resume">{{ t("수집 재개","Resume") }}</button>
+{% else %}<button name="operation" value="pause">{{ labels.paused }}</button>
+{% if w.row and w.row.retry %}<button name="operation" value="retry">{{ t("다시 확인","Retry") }}</button>{% endif %}{% endif %}
+</form>{% endif %}</section>
+{% endfor %}
+<h2>{{ t("설치본별 반입 내역","Import history by installation") }}</h2>
+<table class="grid"><thead><tr><th>{{ t("출처 · 방식","Source · Method") }}</th><th>{{ t("마지막 성공 / 신규","Last success / new") }}</th><th>{{ t("최근 발생","Latest occurrence") }}</th><th>{{ t("신규 / 중복 / 오류","New / Duplicate / Failed") }}</th><th>{{ t("최근 결과","Latest result") }}</th></tr></thead>
+<tbody>{% for a in activity %}<tr>
+<td>{% if a.source_key %}<a href="{{ root }}?source={{ a.source_key }}&product={{ a.product }}">{{ (a.current_name or a.origin)|masked }} · {{ a.source_key[:8] }}</a>
+{% else %}{{ t("설치본 미확인","Unknown installation") }}{% endif %}<span class="ident">{{ a.product }} · {{ a.kind }} · {{ labels[a.method] }}</span></td>
+<td>{{ a.success|ts }}<br>{{ a.fresh|ts }}</td><td>{{ a.observed|ts }}</td><td>{{ a.n }} / {{ a.dup }} / {{ a.bad }}</td>
+<td>{{ labels[a.status] }}{% if a.reason %} · {{ issues[a.reason][en] }}{% endif %}
+{% if a.delayed %}<br>{{ t("수집 지연 또는 미수집 · 원본 시각 확인","Delayed or absent · Check source time") }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">{{ t("반입 기록 없음","No import history") }}</td></tr>{% endfor %}</tbody></table>
+<form class="row" method="get" action="{{ root }}">
+{% if filters.source %}<input type="hidden" name="source" value="{{ filters.source }}">{% endif %}
+<select name="product" aria-label="Product"><option value="">{{ t("전체 제품","All products") }}</option>{% for name in ['FAC','LAC','KSC'] %}<option {{ 'selected' if filters.product==name }}>{{ name }}</option>{% endfor %}</select>
+<select name="period" aria-label="Period"><option value="">{{ t("전체 발생 기간","All occurrences") }}</option>{% for period in ['24h','7d'] %}<option {{ 'selected' if filters.period==period }}>{{ period }}</option>{% endfor %}</select>
+<select name="method" aria-label="Method"><option value="">{{ t("모든 방식","All methods") }}</option>{% for k in ['manual','auto','legacy'] %}<option value="{{ k }}" {{ 'selected' if filters.method==k }}>{{ labels[k] }}</option>{% endfor %}</select>
+<button>{{ t("조회","Apply") }}</button></form>

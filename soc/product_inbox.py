@@ -291,7 +291,8 @@ class Collector:
         if state['paused'] or now<state['retry']:
             return
         source = c.execute("SELECT * FROM connectors WHERE source_key=? AND collect=1",(feed.key,)).fetchone()
-        result = self._scan(feed,state,source,now) if source else 'disabled'
+        active = source and products.compatible(source['type'],feed.kind)
+        result = self._scan(feed,state,source,now) if active else 'disabled'
         failed = result not in ('watching','waiting','writing','reading','disabled')
         tries = min(state['attempts']+1,7) if failed else 0
         retry = now+min(300,3*2**(tries-1))*1000 if failed else 0

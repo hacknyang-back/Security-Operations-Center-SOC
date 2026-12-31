@@ -28,6 +28,13 @@ ISSUES = {
 }
 
 
+def compatible(typ, kind):
+    """기존 자유 입력 유형은 유지하되 알려진 제품 간 오지정을 막는다."""
+    names = {'fac':'FAC','eve':'FAC','nft':'FAC','firewall':'FAC','ids':'FAC',
+             'lac':'LAC','audit':'LAC','ksc':'KSC','scanner':'KSC'}
+    return names.get(typ.strip().lower(), FORMATS[kind][0]) == FORMATS[kind][0]
+
+
 class Invalid(ValueError):
     pass
 
@@ -234,3 +241,19 @@ def stats(c, now):
         yield dict(name=name,n=n,last=last,newest=newest,successful=successful,
                    recent=recent or 0,change=(recent or 0)-(prev or 0),
                    stale=last and min(last,newest)<now-day)
+
+
+def activity(c, now):
+    """반입 회차만 집계한다. 중복뿐인 반입과 실제 신규 관측을 구분한다."""
+    for r in c.execute("""WITH totals AS (
+        SELECT source_key,kind,method,max(id) AS latest,
+               max(CASE WHEN successful THEN stamp END) AS success,
+               max(CASE WHEN added>0 THEN stamp END) AS fresh,max(newest) AS observed,
+               sum(added) AS n,sum(duplicates) AS dup,sum(failed) AS bad
+        FROM product_batches GROUP BY source_key,kind,method)
+        SELECT t.*,b.origin,b.reason,b.added,x.name AS current_name
+        FROM totals t JOIN product_batches b ON b.id=t.latest
+        LEFT JOIN connectors x ON x.source_key=t.source_key ORDER BY b.id DESC"""):
+        status = 'invalid' if r['reason'] else 'duplicates' if not r['added'] else 'received'
+        yield dict(r, product=FORMATS[r['kind']][0], status=status,
+                   delayed=not r['fresh'] or not r['observed'] or min(r['fresh'],r['observed'])<now-86400000)

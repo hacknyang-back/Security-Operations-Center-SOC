@@ -1480,3 +1480,51 @@ def test_preview_scope_and_edit(site, monkeypatch):
     expired = _lac_preview(site,key,'expired')
     c.execute('UPDATE product_preview SET expires=1 WHERE token=?',(expired,))
     assert _confirm(site,expired).status_code == 409
+
+
+def test_inbox_flow(site,tmp_path,monkeypatch):
+    from soc import product_inbox, webcore, db, incidents
+    from tests.test_products import raw,LAC
+    a,v,c=site['admin'],site['viewer'],site['db']
+    key=_install_source(site,'inbox-lab')['source_key']
+    path='/integrations/events'
+    conflict=dict(_csrf=a.csrf,name='inbox-lab',type='ksc',create_only='1')
+    assert a.post('/integrations/connectors',data=conflict).status_code==409
+    cfg=[dict(source_key=key,kind='lac',directory=str(tmp_path),enabled=True)]
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',cfg)
+    assert '수집 대기' in v.get(path).text
+    w=product_inbox.Collector(c,webcore.cfg)
+    def control(user,op,gen):
+        return user.post(path+'/control',data=dict(_csrf=user.csrf,operation=op,feed=w.feeds[0].id,generation=gen)).status_code
+    assert control(v,'pause',0)==403
+    assert control(a,'pause',0)==303
+    assert control(a,'pause',0)==409
+    (tmp_path/'audit.json').write_bytes(raw({'items':[dict(LAC,target='inbox-node',ts=(db.now_ms()-10000)/1000)]}))
+    w.cycle()
+    w.cycle()
+    assert 'inbox-node' not in v.get(path).text
+    assert 'value="resume"' in a.get(path).text
+    assert control(a,'resume',1)==303
+    w.cycle()
+    w.cycle()
+    assert 'inbox-node' in v.get(path+'?method=auto&source='+key+'&period=24h').text
+    assert 'inbox-node' not in v.get(path+'?method=manual&period=7d').text
+    assert 'value="pause"' not in v.get(path).text
+    iid=incidents.create(c,'Compare','manual','admin',is_test=1)
+    uid=c.execute('SELECT uid FROM ev.events LIMIT 1').fetchone()[0]
+    incidents.add_evidence(c,iid,[uid],'admin')
+    c.execute("UPDATE product_events SET incident_id=? WHERE node='inbox-node'",(iid,))
+    for review in ('unknown','counter'):
+        assert a.post(f'/incidents/{iid}/update',data=dict(op='note',body='fixture',review=review,_csrf=a.csrf)).status_code==303
+    page=v.get(f'/incidents/{iid}?tab=timeline&order=collected').text
+    for value in ['미확인 사항','반증 근거','Wazuh','inbox-node','반입 순서']:
+        assert value in page
+    assert page.index('Wazuh ·')<page.index('inbox-node')
+
+
+def test_mismatched_installation_product(site):
+    from tests.test_products import LAC,raw
+    key=_install_source(site,'different-product',type='ksc')['source_key']
+    a=site['admin']
+    assert a.post('/integrations/events/preview',data=dict(kind='lac',connector=key,_csrf=a.csrf),
+                  files={'file':('audit.json',raw({'items':[LAC]}),'application/json')}).status_code==400

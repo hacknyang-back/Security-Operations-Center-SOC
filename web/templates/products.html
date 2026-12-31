@@ -14,7 +14,7 @@
 <section class="panel"><h2>{{ t("미리보기","Preview") }}</h2>
 <p>{{ t("해석 성공","Parsed") }} {{ preview.rows|length }} · {{ t("대상 외","Skipped") }} {{ preview.ignored }}</p>
 {% for key,n in preview.issues.items() %}<p class="err">{{ n }} · {{ issues[key][en] }}</p>{% endfor %}
-{% for r in preview.rows[:10] %}<p>{{ r.product }} · {{ r.kind }} · {{ r.occurred|ts }} · {{ r.node }} · {{ r.detail }} · {{ r.result }}</p>{% endfor %}
+{% for r in preview.rows[:10] %}<p>{{ r.product }} · {{ r.kind }} · {{ (r.origin or "file")|masked }} · {{ r.occurred|ts }} · {{ r.node }} · {{ r.detail }} · {{ r.result }}</p>{% endfor %}
 {% if preview.rows %}<form method="post" action="{{ root }}/import">{{ csrf_field }}<input name="token" type="hidden" value="{{ token }}">
 <p>{{ t("앞 10건까지 표시합니다. 해석한 자료만 저장하며 중복은 제외합니다. 미리보기는 10분간 유효합니다.","Showing up to ten. Only parsed records are saved. Duplicates are skipped. Preview valid for ten minutes.") }}</p>
 <button class="primary">{{ t("확인 후 가져오기","Confirm import") }}</button></form>{% endif %}
@@ -32,12 +32,14 @@
 <select name="kind" aria-label="Format">{% for key,fmt in formats.items() %}<option value="{{ key }}">{{ fmt|join(' · ') }}</option>{% endfor %}</select>
 <select name="connector" aria-label="Connector"><option value="">{{ t("수동 파일","Manual file") }}</option>{% for cn in connectors %}<option value="{{ cn.source_key }}">{{ cn.name|masked }}</option>{% endfor %}</select>
 <input name="file" type="file" required aria-label="File"><button>{{ t("미리보기","Preview") }}</button></form></section>{% endif %}
+{% include "_product_status.html" %}
+<p><a href="/learn/academy?unit=8">{{ t("수집 공백 진단 학습","Learn about gaps") }}</a> · <a href="/learn/academy?unit=14">{{ t("시간순 증거 비교 학습","Learn timeline analysis") }}</a></p>
 <h2>{{ product or t("전체 제품","All products") }} · <a href="{{ root }}">{{ t("필터 해제","Clear filter") }}</a></h2>
 <p>{{ t("발생 시각 순서입니다. 사건 연결은 조사자가 기록한 연관 가능성입니다. 같은 시각의 경보만으로 인과관계를 판단하지 마세요.","Ordered by occurrence. Case links are analyst hypotheses. Co-occurrence alone does not establish causation.") }}</p>
 <table class="grid" data-nosort><thead><tr><th>{{ t("출처","Source") }}</th><th>{{ t("발생 / 수집","Observed / imported") }}</th><th>{{ t("대상","Target") }}</th><th>{{ t("근거","Evidence") }}</th><th>{{ t("심각도 / 결과","Severity / result") }}</th><th>{{ _("사건") }}</th></tr></thead>
 <tbody>{% for r in rows %}<tr>
 <td><a href="{{ root }}?id={{ r.id }}">{{ r.product }} #{{ r.id }}</a><span class="ident">{{ formats[r.kind][1] }} · {{ (r.origin or 'file')|masked }} · {{ r.source_key[:8] if r.source_key else t("기존 출처 미확인","Legacy source unknown") if r.method=='legacy' else t("미지정","Unassigned") }}</span></td>
-<td>{{ r.occurred|ts }}<br>{{ r.collected|ts }}</td><td>{{ r.node }}</td>
+<td>{{ r.occurred|ts }}<br>{{ r.collected|ts }}<span class="ident">{{ t("반입 지연","Receipt lag") }} {{ ((r.collected-r.occurred)/1000)|round(1) }}s · {{ r.method }}</span></td><td>{{ r.node }}</td>
 <td>{{ r.detail }}{% if r.external_id %} · ID {{ r.external_id }}{% endif %}{% if r.src %}<br>{{ r.src }} → {{ r.dst }}{% endif %}
 <span class="ident">{{ t("수집·해석 완료","Imported and parsed") }}</span>
 <a href="/alerts?from={{ r.occurred-300000 }}&to={{ r.occurred+300000 }}">{{ t("전후 5분 경보","Alerts ±5 min") }}</a></td>
@@ -48,6 +50,6 @@
 <button>{{ t("연관 가능성 기록","Link as hypothesis") }}</button></form>
 {% else %}<a href="{{ root }}?id={{ r.id }}">{{ t("상세","Details") }}</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="6">{{ t("선택한 자료가 없습니다. 파일 수집 범위를 확인하세요.","No matching observations. Check the imported scope.") }}</td></tr>{% endfor %}</tbody></table>
-{% if nxt %}<a class="btn" href="{{ root }}?{{ qs(product=product,cursor=nxt) }}">{{ t("다음 50건","Next 50") }}</a>{% endif %}
+{% if nxt %}<a class="btn" href="{{ root }}?{{ qs(filters,cursor=nxt) }}">{{ t("다음 50건","Next 50") }}</a>{% endif %}
 {% endif %}
 {% endblock %}

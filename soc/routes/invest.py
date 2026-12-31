@@ -193,11 +193,23 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
         data["ai"] = ai.settings(c)
     elif tab == "timeline":
         timeline = incidents.timeline(c, iid)
-        timeline.extend(dict(ts=r["occurred"], type="external", actor=r["product"], eid=r["id"],
-                             body=f"{r['detail']} · {r['result']}") for r in c.execute(
-            "SELECT occurred,product,id,detail,result FROM product_events WHERE incident_id=?", (iid,)))
-        data["timeline"], data["page"], data["pages"] = _page(sorted(timeline, key=lambda t:t["ts"]),
-                                                                ctx.request.query_params.get("page"), last=True)
+        # 보존 기간이 지나 원본이 사라졌거나 UID가 재사용됐으면 반입 시각을 추정하지 않는다.
+        arrivals = dict(c.execute("""SELECT v.id,e.ingested_at FROM evidence v JOIN ev.events e
+                              ON e.uid=v.event_uid AND e.ts=v.event_ts AND e.raw=v.snapshot
+                              WHERE v.incident_id=?""", (iid,)))
+        for item in timeline:
+            if item["type"] == "observed":
+                item["collected"] = arrivals.get(item["evidence_id"])
+        timeline.extend(dict(ts=r["occurred"], collected=r["collected"], type="external",
+                             actor=r["product"], eid=r["id"], installation=(r["source_key"] or "")[:8],
+                             body=f"{r['node']} · {r['detail']} · {r['result']}") for r in c.execute(
+            "SELECT occurred,collected,product,id,node,source_key,detail,result FROM product_events WHERE incident_id=?", (iid,)))
+        data["by_receipt"] = ctx.request.query_params.get("order") == "collected"
+        if data["by_receipt"]:
+            timeline.sort(key=lambda t: (t.get("collected",t["ts"]) is None, t.get("collected",t["ts"])))
+        else:
+            timeline.sort(key=lambda t: t["ts"])
+        data["timeline"], data["page"], data["pages"] = _page(timeline, ctx.request.query_params.get("page"), last=True)
     elif tab == "evidence":
         data["products"] = c.execute("SELECT id,product FROM product_events WHERE incident_id=? ORDER BY occurred", (iid,)).fetchall()
         data["ev_rows"], data["page"], data["pages"] = _page(ev, ctx.request.query_params.get("page"))
@@ -237,7 +249,10 @@ def incident_update(iid: int, ctx: Ctx = Depends(need("triage"))):
             if not ctx.f("body"):
                 raise ValueError("메모 내용이 필요합니다")
             # 사람이 쓴 메모: '분석 의견'과 '기록'을 구분해 타임라인에 남긴다
-            incidents.tl(c, iid, "analysis" if ctx.f("opinion") else "note", ctx.name, ctx.f("body")[:4000])
+            review = ctx.f("review")
+            ref = "assessment:" + review if review in ("unknown","counter") else None
+            opinion = ref or review == "opinion" or ctx.f("opinion")
+            incidents.tl(c, iid, "analysis" if opinion else "note", ctx.name, ctx.f("body")[:4000], ref=ref)
             ctx.audit("incident.note", iid)
         elif op == "title":
             if not ctx.f("title"):

@@ -185,6 +185,8 @@ def connector_add(ctx: Ctx = Depends(need("admin"))):
                     WHERE source_key=? AND revision=?""", (*values,url,url,url,key,ctx.f("revision"))).rowcount:
                 raise HTTPException(409)
         else:
+            if ctx.f("create_only") and c.execute("SELECT 1 FROM connectors WHERE name=?",(name,)).fetchone():
+                raise HTTPException(409)
             c.execute("""INSERT INTO connectors(name,type,base_url,collect,respond) VALUES (?,?,?,?,0)
                       ON CONFLICT(name) DO UPDATE SET type=excluded.type, collect=excluded.collect,
                       status=CASE WHEN base_url IS excluded.base_url THEN status ELSE 'NOT CONNECTED' END,

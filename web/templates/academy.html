@@ -56,6 +56,7 @@
 <section class="panel"><h2>{{ t("관찰할 근거","What to observe") }}</h2>
 <p>{{ unit.theory }}</p>
 <p><b>{{ unit.field }}</b> · <a href="{{ unit.path }}" target="_blank" rel="noopener">{{ t("실제 SOC 메뉴 열기","Open live SOC view") }} ↗ {{ unit.path }}</a></p>
+{% if unit.id in (7,8,13,14,15,18,19,23) %}<p><a href="/integrations/events" target="_blank" rel="noopener">{{ t("제품군의 실제 반입 기록 열기 · 교육 예시와 분리","Open product import records · Separate from training examples") }} ↗</a></p>{% endif %}
 {% include "_academy_flow.html" %}
 <div class="row">{% for case in unit.cases %}<button type="button" data-condition="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ t("조건","Condition") }} {{ 'AB'[loop.index0] }}</button>{% endfor %}</div>
 {% for case in unit.cases %}<p class="ac-fact" data-case="{{ loop.index0 }}" {{ 'hidden' if not loop.first }}>{{ case[0] }} → <b>{{ unit.field }}</b></p>{% endfor %}
