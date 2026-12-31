@@ -162,6 +162,14 @@ CREATE INDEX IF NOT EXISTS product_time ON product_events(product,occurred DESC,
 CREATE INDEX IF NOT EXISTS product_recent ON product_events(occurred DESC,id DESC);
 CREATE INDEX IF NOT EXISTS product_link ON product_events(incident_id,occurred) WHERE incident_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS product_received ON product_events(product,collected);
+CREATE TABLE IF NOT EXISTS product_feeds(
+  feed TEXT PRIMARY KEY, source_key TEXT NOT NULL, kind TEXT NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0,
+  checked INTEGER, state TEXT NOT NULL DEFAULT 'waiting', reason TEXT, errors INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0, retry INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS product_offsets(
+  feed TEXT NOT NULL, file_key TEXT NOT NULL, stamp TEXT NOT NULL, position INTEGER NOT NULL,
+  digest BLOB NOT NULL, complete INTEGER NOT NULL, reason TEXT, PRIMARY KEY(feed,file_key));
 CREATE TABLE IF NOT EXISTS product_preview(
   owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   token TEXT NOT NULL, expires INTEGER NOT NULL, data TEXT NOT NULL);

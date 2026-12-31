@@ -12,6 +12,7 @@ DEFAULTS = {
     "data_dir": str(ROOT / "var"),
     "log_dir": str(ROOT / "var" / "log"),
     "timezone": "Asia/Seoul",
+    "product_inboxes": [],  # 관리자가 설치본 키·형식·전용 수신 디렉터리를 직접 지정한다
     "wazuh": {
         "logs_dir": "/var/ossec/logs",
         "api_url": "https://127.0.0.1:55000",
