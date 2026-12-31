@@ -1,0 +1,32 @@
+#academy{max-width:1080px;margin:auto;overflow-wrap:anywhere;line-height:1.65}
+#academy .ac-tools{margin-bottom:1rem}
+#academy progress{width:100%;accent-color:var(--hn-brand-text)}
+#academy .panel{margin-block:1rem}
+#academy h2{margin-top:0}
+#academy button,#academy .btn{white-space:normal;height:auto;max-width:100%}
+#academy label{display:block;padding:.45rem 0;cursor:pointer}
+#academy fieldset{min-width:0;margin:1rem 0;border:1px solid var(--hn-line);border-radius:var(--hn-r-btn)}
+#academy legend{font-weight:650}
+#academy input,#academy textarea{max-width:100%;box-sizing:border-box}
+#academy textarea{width:100%;display:block;margin-top:.5rem}
+#academy small{color:var(--hn-text-2)}
+#academy [aria-pressed=true]{background:var(--hn-bg-select);border-color:var(--hn-brand-text);color:var(--hn-brand-text)}
+.ac-link,.ac-flow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.ac-link{justify-content:space-between;padding:.8rem 0;border-top:1px solid var(--hn-line)}
+.ac-pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:0 1rem}
+.ac-flow{margin:1rem 0}
+.ac-flow button:nth-child(n+2):nth-child(-n+8):before{content:"→";margin-right:.35rem}
+.ac-flow button:nth-child(5):before{content:"+"}
+.ac-fact{background:var(--hn-bg-head);padding:1rem;border-left:3px solid var(--hn-brand-text)}
+.ac-paper{display:none}
+.ac-present #academy{position:fixed;inset:0;overflow:auto;max-width:none;background:var(--hn-bg-page);padding:4vw;z-index:999;font-size:1.3rem}
+.ac-present #academy .ac-tools{position:sticky;top:0;background:var(--hn-bg-page);z-index:1}
+@page{size:A4;margin:12mm}
+@media print{
+ body.hn,.hn-shell,.hn-frame,main,#academy,.ac-present #academy{display:block!important;position:static!important;overflow:visible!important;height:auto!important;margin:0!important;padding:0!important}
+ .hn-side,.hn-top,.hn-statusbar,.ac-tools,#academy button,#academy textarea,#academy output,#academy input{display:none!important}
+ #academy .ac-paper{display:block;white-space:pre-wrap;min-height:26mm;border-bottom:1px solid;overflow-wrap:anywhere}
+ #academy .ac-case{break-before:page;padding:0;box-shadow:none}
+ #academy .ac-pairs{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #academy label{break-inside:avoid;font-size:10pt}
+}

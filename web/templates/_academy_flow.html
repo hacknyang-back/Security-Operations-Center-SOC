@@ -1,0 +1,23 @@
+{% set flow=[
+(t("원본","Log"),"09:00 · node-A · auth.log"),
+("Agent", "001 → Manager"),
+("Manager", "decoder → rule.level 10"),
+(t("이벤트","Event"),"archives.json · kind=event"),
+(t("경보","Alert"),"alerts.json · kind=alert"),
+("hnsoc-ingest","offset + INSERT → COMMIT"),
+("SQLite","events.db → /alerts"),
+(t("사건","Incident"),"E1 + E2 + E3 + E4 → soc.db · evidence"),
+(t("시간순","Time"),"E1 09:00 → E2 09:03 · "+t("반입","Receipt")+" E2 09:04 → E1 09:05"),
+(t("위험 점수","Risk"),"10 × 4 + 5 × log₂(4) = 50"),
+(t("분류","Triage"),t("승인 범위 일치 → 정상 가능 · 위협 근거 반박 → 오탐 · 자료 부족 → 보류","Matches change → possibly routine · Threat disproved → false positive · Missing context → defer")),
+(t("승인","Approval"),"waiting_approval → running → verifying"),
+(t("효과","Effect"),"HTTP 200 ≠ 651 · 651 → "+t("적용 근거","application evidence")),
+(t("복구","Recovery"),"652 + "+t("서비스 확인 → 종료 검토","service check → consider closure")),
+(t("지표","Metrics"),"09:00 → 09:05 → 09:07 → 09:20 · MTTD 5 / MTTA 2 / MTTR 15 min"),
+(t("수집 공백","Gap"),t("active + 최근 반입 없음 → 현재 상태 확인 불가","active + no recent data → current state unknown"))
+] %}
+{% set focus=[15,11,3,2,0,0,1,15,2,9,8,10,7,8,7,4,11,11,12,13,14,7,7,13][unit.id-1] %}
+<div class="ac-flow">
+{% for label,note in flow %}<button type="button" data-node="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.index0==focus else 'false' }}">{{ label }}</button>{% endfor %}
+</div>
+{% for label,note in flow %}<p class="ac-fact" data-note="{{ loop.index0 }}" {{ 'hidden' if loop.index0!=focus }}><b>{{ label }}</b> · {{ note }}</p>{% endfor %}

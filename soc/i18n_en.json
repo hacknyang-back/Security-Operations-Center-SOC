@@ -1,4 +1,6 @@
 {
+"단원": "units",
+"강사 시연": "Instructor demo",
 "\"반복 인증 실패\" 사건의 타임라인에서 어떤 기준(같은 출발지, 10분 안에 인증 실패 경보 5건)이 충족됐는지 확인합니다.": "Check in the timeline of the \"Repeated authentication failures\" incident which criteria (same source, 5 authentication failure alerts within 10 minutes) were met.",
 "\"조용함\"은 에이전트는 연결돼 있지만 24시간 동안 이벤트가 없는 상태, \"수집 장애\"는 에이전트 연결이 끊긴 상태입니다. 근거는 Manager의 연결 상태와 실제 수신 시각입니다.": "\"Quiet\" means the agent is connected but has had no events for 24 hours; \"collection failure\" means the agent connection is lost. The basis is the Manager's connection status and the actual time of the last received event.",
 "(미배정)": "(unassigned)",

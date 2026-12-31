@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}SOC Academy{% endblock %}
+{% block main %}
+<link rel="stylesheet" href="/static/academy.css?v={{ asset }}">
+<script defer src="/static/academy.js?v={{ asset }}"></script>
+{% set home='/learn/academy?demo=' ~ (1 if demo else 0) %}
+{% set steps=[t("예상","Predict"),t("평가","Assess"),t("복습","Review"),t("통과","Passed")] %}
+<article id="academy" data-rev="{{ progress.rev }}" data-demo="{{ 1 if demo else 0 }}" data-unit="{{ unit.id if unit else 0 }}">
+<nav class="row ac-tools">
+<a href="/learn">{{ _("학습 센터") }}</a> / <a href="{{ home }}">SOC Academy</a>
+<a href="{{ home }}&project=1">{{ t("종합 프로젝트","Capstone") }}</a>
+<a href="/learn/academy?demo={{ 0 if demo else 1 }}{% if unit %}&unit={{ unit.id }}{% endif %}">{{ t("학생 화면","Student view") if demo else t("강사 시연","Instructor demo") }}</a>
+<button type="button" id="present" aria-pressed="false">{{ t("발표 모드","Present") }}</button>
+<button type="button" id="print">{{ t("A4 인쇄","Print A4") }}</button>
+</nav>
+{% if demo %}<p class="flash">{{ t("강사 시연 · 학생 기록과 분리됩니다. 진급에 반영되지 않습니다.","Demo · Separate from student progress. No credit.") }}</p>{% endif %}
+<p class="hint">{{ t("교육 전용 예시 · 현재 관측 자료와 분리됩니다. 실명, 원본 로그, 비밀값을 입력하지 마세요.","Teaching examples only · Separate from live observations. Never enter names, logs or secrets.") }}</p>
+<div id="ac-error" role="alert" class="err" hidden></div>
+{% if project %}
+<h1>{{ t("종합 관제 프로젝트","Capstone investigation") }}</h1>
+<p>{{ t("각 사례의 10개 항목을 작성하고 3분으로 발표하세요. 강사가 여섯 답안을 함께 검토합니다.","Complete ten entries per case and brief in three minutes. An instructor reviews all six cases together.") }}</p>
+<p>{{ t("항목당 10점 · 누락 0, 부분 근거 5, 여섯 사례에서 근거와 한계 설명 10. 총 80점 이상 통과.","10 points each · Missing 0, partial evidence 5, justified with limits across six cases 10. Pass at 80/100.") }}</p>
+{% if work and not marking %}<p>{{ t("강사에게 전달할 제출 코드","Submission code for instructor") }} <code id="work-code">{{ work.code }}</code> · #{{ work.revision }}</p>{% endif %}
+{% if scores %}<p class="flash">{{ t("강사 평가","Instructor grade") }} {{ scores|sum }}/100 · {{ scores|join(' / ') }}</p>{% endif %}
+<form id="worksheet">
+{% for case in cases %}{% set offset=loop.index0*10 %}
+<section class="panel ac-case"><h2>{{ loop.index }} · {{ case }}</h2>
+<div class="ac-pairs">{% for name,hint in rubric %}
+<label>{{ loop.index }}. {{ name }} <small>{{ hint }}</small>
+<textarea rows="3" maxlength="800" {{ 'readonly' if marking }}>{{ fields[offset+loop.index0] }}</textarea>
+<span class="ac-paper">{{ fields[offset+loop.index0] }}</span></label>
+{% endfor %}</div></section>
+{% endfor %}
+{% if marking and not scores %}
+<fieldset><legend>{{ t("발표 후 강사 채점","Score after the presentation") }}</legend>
+{% for name,hint in rubric %}<label>{{ name }} · {{ hint }} <input type="number" name="score" min="0" max="10" required></label>{% endfor %}
+<button class="primary" data-op="mark" data-code="{{ work.code }}" data-version="{{ work.revision }}">{{ t("평가 확정","Submit grade") }}</button></fieldset>
+{% elif not marking and not demo %}<p>{{ t("다시 저장하면 새 제출본이 됩니다. 취득한 수료 기록은 유지됩니다.","Saving again creates a new submission. Earned credit remains.") }}</p>
+<button class="primary" data-op="work">{{ t("관찰지 저장","Save worksheet") }}</button>
+{% endif %}
+<button type="button" data-timer="180">{{ t("3분 발표","3-minute briefing") }}</button> <output></output>
+</form>
+{% elif unit %}
+<h1>{{ '%02d'|format(unit.id) }} · {{ unit.title }}</h1>
+<p class="lead">{{ unit.scene }}</p>
+{% if record.passed %}<strong class="ac-pass">✓ {{ t("취득 완료","Credit earned") }}</strong>{% endif %}
+{% if record.phase=='predict' %}
+<form class="panel" id="prediction">
+<h2>{{ t("처음 예상","Initial prediction") }}</h2><p>{{ scene }}</p>
+{% for option in unit.cases %}<label><input required type="radio" name="prediction" value="{{ loop.index0 }}"> {{ option[1] }}</label>{% endfor %}
+<label><input type="radio" name="prediction" value="?"> {{ t("아직 모르겠습니다","Unsure") }}</label>
+<button class="primary" data-op="predict">{{ t("예상 저장 후 관찰","Save prediction and observe") }}</button>
+</form>
+{% else %}
+<p>{{ t("처음 예상","Initial prediction") }} · {{ unit.cases[record.prediction|int][1] if record.prediction!='?' else '?' }}</p>
+<section class="panel"><h2>{{ t("관찰할 근거","What to observe") }}</h2>
+<p>{{ unit.theory }}</p>
+<p><b>{{ unit.field }}</b> · <a href="{{ unit.path }}" target="_blank" rel="noopener">{{ t("실제 SOC 메뉴 열기","Open live SOC view") }} ↗ {{ unit.path }}</a></p>
+{% include "_academy_flow.html" %}
+<div class="row">{% for case in unit.cases %}<button type="button" data-condition="{{ loop.index0 }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ t("조건","Condition") }} {{ 'AB'[loop.index0] }}</button>{% endfor %}</div>
+{% for case in unit.cases %}<p class="ac-fact" data-case="{{ loop.index0 }}" {{ 'hidden' if not loop.first }}>{{ case[0] }} → <b>{{ unit.field }}</b></p>{% endfor %}
+<p>{{ t("두 조건에서 결론이 달라질 단서를 찾으세요. 해설을 열면 이번 시도는 복습입니다.","Find the clue that changes the verdict. Revealing answers makes this a review attempt.") }}</p></section>
+<form class="panel" id="exam">
+<h2>{{ t("독립 평가","Independent assessment") }} · {{ variant }}{{ record.attempt+1 }} · {{ t("통과 기준","Pass mark") }} 5/5</h2>
+<p class="ac-fact">{{ scene }}</p>
+{% for q in questions %}{% set i=loop.index0 %}
+<fieldset><legend>{{ loop.index }}. {{ q.prompt }}</legend>
+{% if record.phase=='exam' %}
+{% for opt in q.options %}<label><input type="radio" name="q{{ i }}" value="{{ loop.index0 }}" required> {{ opt }}</label>
+{% else %}<input name="q{{ i }}" type="number" step="any" aria-label="{{ q.prompt }}" required>{% endfor %}
+{% else %}
+<details {{ 'open' if i in record.wrong }}><summary>{{ t("다시 확인","Review this") if i in record.wrong else t("근거 보기","Show reasoning") }}</summary>
+<p>{{ q.why }}</p></details>
+{% endif %}
+</fieldset>
+{% endfor %}
+{% if record.phase=='exam' %}
+<div class="row"><button class="primary" data-op="grade">{{ t("채점","Submit") }}</button>
+<button data-op="reveal" formnovalidate>{{ t("정답과 강사 해설 열기 · 복습 전환","Reveal and switch to review") }}</button></div>
+{% else %}
+<h3 role="status">{{ steps[3] if record.phase=='passed' else steps[2] }} · {{ t("오답","Missed") }} {{ record.wrong|length }}</h3>
+<p>{{ t("오해","Misconception") }} · {{ unit.trap }} → {{ unit.harm }}</p>
+<details><summary>{{ t("강사용 해설과 꼬리 질문","Instructor notes and follow-up") }}</summary>
+{% for case in unit.cases %}<p>{{ case|join(' → ') }}</p>{% endfor %}<b>{{ unit.probe }}</b></details>
+<p>{{ t("30초 동안 자기 말로 설명하세요. 자동 채점하지 않습니다.","Explain in your own words for 30 seconds. No automated grading.") }} {{ unit.probe }}</p>
+<div class="row"><button type="button" data-timer="30">30 s</button><output></output>
+<button data-op="retry">{{ t("다른 조건으로 재시도","Try another condition") }}</button>
+<a class="btn primary" href="{{ home }}&{{ 'unit=' ~ (unit.id+1) if unit.id<24 else 'project=1' }}">{{ t("다음으로","Continue") }}</a></div>
+{% endif %}
+</form>
+{% endif %}
+{% else %}
+<div class="page-head"><div><h1>SOC Academy</h1>
+<p class="lead">LV{{ result.level }} · {{ levels[result.level-1] }} · {{ result.done|length }} / 24</p></div>
+<a class="btn primary" href="{{ home }}&{{ 'unit=' ~ result.next if result.next else 'project=1' }}">{{ t("권장 학습","Recommended") }} → {{ '%02d'|format(result.next) if result.next else t("프로젝트","Project") }}</a></div>
+<progress value="{{ result.done|length }}" max="24"></progress>
+<p>{{ t("각 PART의 네 단원을 독립 통과하면 한 단계 진급합니다. 전 과정과 프로젝트 통과 시 LV8입니다. 계정 권한은 변하지 않습니다.","Earn one level for each part with four independent passes. Complete all parts and the project for LV8. Account permissions never change.") }}</p>
+{% if progress.last %}<a href="{{ home }}&unit={{ progress.last }}">{{ t("마지막 학습 이어서","Resume") }} · {{ progress.last }}</a>{% endif %}
+<div class="ac-pairs">{% for part in parts %}{% set start=loop.index0*4 %}
+<section class="panel"><h2>PART {{ loop.index }} · {{ part }} {{ '✓' if result.parts[loop.index0] }}</h2>
+{% for u in units[start:start+4] %}{% set r=progress.units.get(u.id|string) %}
+<a class="ac-link" href="{{ home }}&unit={{ u.id }}"><span>{{ '%02d'|format(u.id) }}　{{ u.title }}</span>
+<small>{{ '✓' if r and r.passed }} {% if r and r.phase=='review' %}{{ steps[2] }} {{ r.wrong|map('int')|list|length }} · {{ u.field }}{% elif r and r.phase=='exam' %}{{ steps[1] }}{% endif %}</small></a>
+{% endfor %}</section>{% endfor %}</div>
+<p><a class="btn" href="{{ home }}&project=1">{{ t("6개 사례 · 관찰지와 발표","Six cases · Worksheet and briefing") }} {{ '✓' if progress.project }}</a> <a href="/lab">{{ _("실습 랩") }}</a> <a href="/trust">{{ t("기존 검증 기록","Recorded verification") }}</a></p>
+{% if not demo %}
+<section class="panel"><h2>{{ t("익명 진도","Anonymous progress") }}</h2>
+<p>{{ t("이 SOC에서 발급한 파일만 복원합니다. 관찰지와 계정, 운영 자료는 제외합니다. 기존 취득 기록은 유지합니다.","Restore files issued by this SOC. Excludes worksheets, accounts and operations data. Earned credit is retained.") }}</p>
+<a href="/learn/academy/export">{{ t("진도 내보내기","Export progress") }}</a>
+<form class="row"><input type="file" required accept=".json" aria-label="JSON"><button data-op="restore">{{ t("복원","Restore") }}</button></form></section>
+{% if can('admin') %}<form class="row" method="get"><label>{{ t("강사 채점 · 다른 학습자의 제출 코드","Instructor assessment · Another learner’s code") }} <input name="code" pattern="[a-f0-9]{16}" required></label><button>{{ t("제출본 열기","Open submission") }}</button></form>{% endif %}
+{% endif %}
+{% endif %}
+</article>
+{% endblock %}
