@@ -72,3 +72,31 @@ def test_duplicate_import_updates_receipt_without_inventing_new_events(tmp_path)
     assert row['n'] == 1 and row['last'] == 100 and row['successful'] == 200
     assert row['recent'] == 1
     c.close()
+
+
+def test_source_upgrade_is_atomic_and_preserves_legacy(tmp_path):
+    import sqlite3
+    c = sqlite3.connect(tmp_path/'soc', isolation_level=None)
+    c.executescript(db.SOC_SCHEMA)
+    c.execute("INSERT INTO connectors(name,type,collect) VALUES ('lab','audit',1)")
+    c.execute("INSERT INTO audit(ts,actor,action) VALUES (1,'system','fixture')")
+    c.execute("INSERT INTO incidents(title,source,created,created_by,updated) VALUES ('x','manual',1,'fixture',1)")
+    c.execute("""INSERT INTO product_events(product,origin,kind,occurred,collected,node,severity,result,detail,
+              fingerprint,incident_id) VALUES ('LAC','1 · lab','lac',1,2,'demo1','unknown','success','x','old',1)""")
+    c.set_authorizer(lambda op, name, *a: sqlite3.SQLITE_DENY if op==sqlite3.SQLITE_CREATE_INDEX and
+                     name=='product_source_v2' else sqlite3.SQLITE_OK)
+    with pytest.raises(sqlite3.DatabaseError):
+        db._product_upgrade(c)
+    c.set_authorizer(lambda *args: sqlite3.SQLITE_OK)
+    assert 'source_key' not in {r[1] for r in c.execute("PRAGMA table_info(connectors)")}
+    c.close()
+    c = db.open_soc(str(tmp_path/'soc'))
+    assert c.execute("SELECT source_key,origin,incident_id FROM product_events").fetchone()[:] == (None,'1 · lab',1)
+    assert c.execute('SELECT action FROM audit').fetchone()[0]=='fixture'
+    key = c.execute("SELECT source_key FROM connectors").fetchone()[0]
+    assert len(key)==32
+    c.close()
+    c = db.open_soc(str(tmp_path/'soc'))
+    assert c.execute("SELECT source_key FROM connectors").fetchone()[0]==key
+    assert c.execute("SELECT sum(added) FROM product_batches").fetchone()[0]==1
+    c.close()

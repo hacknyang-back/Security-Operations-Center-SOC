@@ -169,13 +169,34 @@ def connector_add(ctx: Ctx = Depends(need("admin"))):
     why = url_allowed(url) if url else None
     if not name or not typ or why:
         raise HTTPException(400, why or "이름과 유형이 필요합니다")
-    ctx.db.execute("INSERT INTO connectors(name,type,base_url,collect,respond) VALUES (?,?,?,?,0)"
-                   " ON CONFLICT(name) DO UPDATE SET type=excluded.type, collect=excluded.collect,"
-                   " status=CASE WHEN ifnull(base_url,'')=ifnull(excluded.base_url,'') THEN status ELSE 'NOT CONNECTED' END,"
-                   " detail=CASE WHEN ifnull(base_url,'')=ifnull(excluded.base_url,'') THEN detail ELSE NULL END,"
-                   " base_url=excluded.base_url",
-                   (name, typ, url, 1 if ctx.f("collect") else 0))
-    ctx.audit("connector.save", name, {"type": typ, "url": url})
+    key = ctx.f("source_key")
+    c = ctx.db
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        values = (name,typ,url,int(bool(ctx.f("collect"))))
+        if key:
+            if not isinstance(key, str) or c.execute(
+                    "SELECT 1 FROM connectors WHERE name=? AND source_key!=?", (name,key)).fetchone():
+                raise HTTPException(409)
+            if not c.execute("""UPDATE connectors SET name=?, type=?, base_url=?, collect=?,
+                    status=CASE WHEN base_url IS ? THEN status ELSE 'NOT CONNECTED' END,
+                    detail=CASE WHEN base_url IS ? THEN detail END,
+                    last_test=CASE WHEN base_url IS ? THEN last_test END
+                    WHERE source_key=? AND revision=?""", (*values,url,url,url,key,ctx.f("revision"))).rowcount:
+                raise HTTPException(409)
+        else:
+            c.execute("""INSERT INTO connectors(name,type,base_url,collect,respond) VALUES (?,?,?,?,0)
+                      ON CONFLICT(name) DO UPDATE SET type=excluded.type, collect=excluded.collect,
+                      status=CASE WHEN base_url IS excluded.base_url THEN status ELSE 'NOT CONNECTED' END,
+                      detail=CASE WHEN base_url IS excluded.base_url THEN detail END,
+                      last_test=CASE WHEN base_url IS excluded.base_url THEN last_test END,
+                      base_url=excluded.base_url""",values)
+            key = c.execute("SELECT source_key FROM connectors WHERE name=?", (name,)).fetchone()[0]
+        ctx.audit("connector.save", name, {"type":typ, "source_key":key})
+        c.execute("COMMIT")
+    finally:
+        if c.in_transaction:
+            c.execute("ROLLBACK")
     return go("/integrations", "Connector를 등록했습니다 (연결 테스트 전까지 NOT CONNECTED)")
 
 
@@ -184,8 +205,12 @@ def connector_op(cid: int, op: str, ctx: Ctx = Depends(need("admin"))):
     row = ctx.db.execute("SELECT * FROM connectors WHERE id=?", (cid,)).fetchone()
     if not row:
         raise HTTPException(404, "Connector가 없습니다")
+    if ctx.f("source_key") and ctx.f("source_key") != row["source_key"]:
+        raise HTTPException(409)
     if op == "delete":
-        ctx.db.execute("DELETE FROM connectors WHERE id=?", (cid,))
+        if not ctx.db.execute("DELETE FROM connectors WHERE source_key=? AND revision=?",
+                              (row["source_key"], row["revision"])).rowcount:
+            raise HTTPException(409)
     elif op == "test":
         why, ips = _checked(row["base_url"] or "")
         status, detail = "NOT CONNECTED", why
@@ -194,8 +219,8 @@ def connector_op(cid: int, op: str, ctx: Ctx = Depends(need("admin"))):
                 status, detail = "PARTIAL", f"HTTPS 도달 확인 (HTTP {_reach(row['base_url'], ips)}). 수집·대응 계약은 미검증"
             except (httpx.HTTPError, httpx.InvalidURL) as e:
                 detail = f"{type(e).__name__}: {e}"
-        ctx.db.execute("UPDATE connectors SET status=?, detail=?, last_test=? WHERE id=?", (status, detail, now_ms(), cid))
+        ctx.db.execute("UPDATE connectors SET status=?, detail=?, last_test=? WHERE source_key=? AND revision=?", (status, detail, now_ms(), row["source_key"],row["revision"]))
     else:
         raise HTTPException(404, "unknown operation")
-    ctx.audit(f"connector.{op}", row["name"])
+    ctx.audit(f"connector.{op}", row["name"], {"source_key":row["source_key"]})
     return go("/integrations")

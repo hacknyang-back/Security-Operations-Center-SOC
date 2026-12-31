@@ -148,7 +148,7 @@ def parse_one(fmt, row, csv_row):
     return ts,token(row['target']),sev,result,uid,token(row['source_tool']),None,None,[uid,ts,result,sev]
 
 
-def preview(fmt, data, origin=''):
+def preview(fmt, data, origin='', source_key=None):
     issues, good, ignored = Counter(), [], 0
     try:
         require(fmt in FORMATS,'format')
@@ -163,8 +163,8 @@ def preview(fmt, data, origin=''):
                     ignored+=1
                     continue
                 ts,node,sev,result,uid,detail,src,dst,identity=item
-                fingerprint=hashlib.sha256(json.dumps([fmt,origin,identity],separators=(',',':')).encode()).hexdigest()
-                good.append(dict(product=FORMATS[fmt][0],origin=origin,kind=fmt,external_id=uid,occurred=ts,node=node,
+                fingerprint=hashlib.sha256(json.dumps([fmt,source_key or origin,identity],separators=(',',':')).encode()).hexdigest()
+                good.append(dict(product=FORMATS[fmt][0],source_key=source_key,origin=origin,kind=fmt,external_id=uid,occurred=ts,node=node,
                                  severity=sev,result=result,detail=detail,src=src,dst=dst,fingerprint=fingerprint))
             except Invalid as exc:
                 issues[str(exc)]+=1
@@ -181,25 +181,40 @@ def preview(fmt, data, origin=''):
     return dict(rows=good, issues=dict(issues), ignored=ignored)
 
 
-def save(c, batch, now):
+def save(c, batch, now, method='manual'):
     """감사·미리보기 소비와 같은 트랜잭션 안에서 실행한다."""
     inserted = c.executemany("""INSERT INTO product_events(product,origin,kind,external_id,occurred,collected,
-        node,severity,result,detail,src,dst,fingerprint)
-        VALUES(:product,:origin,:kind,:external_id,:occurred,:collected,:node,:severity,:result,:detail,:src,:dst,:fingerprint)
-        ON CONFLICT(fingerprint) DO NOTHING""", ({**r,'collected':now} for r in batch['rows'])).rowcount
+        node,severity,result,detail,src,dst,fingerprint,source_key,method)
+        VALUES(:product,:origin,:kind,:external_id,:occurred,:collected,:node,:severity,:result,:detail,:src,:dst,:fingerprint,:source_key,:method)
+        ON CONFLICT(fingerprint) DO NOTHING""", ({**r,'collected':now,'method':method} for r in batch['rows'])).rowcount
     if batch['rows'] and not batch['issues']:
         name = batch['rows'][0]['product']
         auth.set_setting(c, 'product.receipt.' + name, now)
+    if batch['rows']:
+        r = batch['rows'][0]
+        receipt(c, batch, r['source_key'], r['origin'], r['kind'], method, now, inserted)
     return inserted
+
+
+def receipt(c, batch, key, label, kind, method, now, added):
+    issues = batch['issues']
+    c.execute('''INSERT INTO product_batches(source_key,origin,kind,method,stamp,added,duplicates,
+              failed,reason,newest,successful) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+              (key,label,kind,method,now,added,len(batch['rows'])-added,sum(issues.values()),
+               next(iter(issues),None),max((r['occurred'] for r in batch['rows']),default=None),
+               int(not issues and bool(batch['rows']))))
 
 
 def stats(c, now):
     day=86400_000
     for name in ('FAC','LAC','KSC'):
-        n,last=c.execute("SELECT count(*),max(collected) FROM product_events WHERE product=?", (name,)).fetchone()
+        kinds = [k for k,v in FORMATS.items() if v[0]==name]
+        slots = ','.join('?' for _ in kinds)
+        n,last,recent,prev = c.execute(f"""SELECT coalesce(sum(added),0),max(CASE WHEN added>0 THEN stamp END),
+            sum(CASE WHEN stamp>? AND stamp<=? THEN added ELSE 0 END),
+            sum(CASE WHEN stamp>? AND stamp<=? THEN added ELSE 0 END)
+            FROM product_batches WHERE kind IN ({slots})""", [now-day,now,now-2*day,now-day,*kinds]).fetchone()
         newest=c.execute("SELECT max(occurred) FROM product_events WHERE product=?", (name,)).fetchone()[0]
-        recent,prev=c.execute("""SELECT sum(collected>?),sum(collected<=?) FROM product_events
-                            WHERE product=? AND collected>? AND collected<=?""",(now-day,now-day,name,now-2*day,now)).fetchone()
         successful = auth.setting(c, 'product.receipt.' + name)
         yield dict(name=name,n=n,last=last,newest=newest,successful=successful,
                    recent=recent or 0,change=(recent or 0)-(prev or 0),

@@ -1398,3 +1398,85 @@ def test_academy_role_and_record_boundaries(site):
     assert student.get(path+'/export').json()['data']['project']
     assert not student.get(path+'/export').json()['data']['units']
     assert student.get('/settings').status_code == 403
+
+
+def _install_source(site, name, collect=True, **changes):
+    a, c = site['admin'], site['db']
+    data = dict(name=name, type='lac', collect='1' if collect else '', _csrf=a.csrf)
+    data.update(changes)
+    assert a.post('/integrations/connectors', data=data).status_code == 303
+    return c.execute('SELECT * FROM connectors WHERE name=?', (name,)).fetchone()
+
+
+def _lac_preview(site, cid, target='demo1'):
+    from tests.test_products import raw, LAC
+    a = site['admin']
+    response = a.post('/integrations/events/preview',
+                      data=dict(kind='lac', connector=cid, _csrf=a.csrf),
+                      files={'file':('audit.json', raw({'items':[dict(LAC,id=1,target=target)]}), 'application/json')})
+    assert response.status_code == 200
+    return re.search('name="token" type="hidden" value="([^"]+)"',response.text)[1]
+
+
+def _confirm(site, token):
+    a = site['admin']
+    return a.post('/integrations/events/import',data=dict(token=token, _csrf=a.csrf))
+
+
+def test_connector_reused_id_is_a_different_installation(site):
+    a, c = site['admin'], site['db']
+    first = _install_source(site,'lab')
+    cid = first['id']
+    assert _confirm(site, _lac_preview(site,cid)).status_code == 200
+    assert a.post(f'/integrations/connectors/{cid}/delete',data={'_csrf':a.csrf}).status_code == 303
+    second = _install_source(site,'lab')
+    assert second['id'] == cid
+    for _ in range(2):
+        assert _confirm(site, _lac_preview(site,cid,'demo2')).status_code == 200
+    nodes = c.execute("SELECT node FROM product_events WHERE external_id='1' AND product='LAC' ORDER BY id")
+    assert [r[0] for r in nodes] == ['demo1','demo2']
+    assert second['source_key'] != first['source_key']
+
+
+@pytest.mark.parametrize('change',['disable','delete','replace','type'])
+def test_preview_invalidated_on_source_change(site, change):
+    a = site['admin']
+    name = 'race-' + change
+    cid = _install_source(site,name)['id']
+    token = _lac_preview(site,cid)
+    if change in ('replace','delete'):
+        assert a.post(f'/integrations/connectors/{cid}/delete',data={'_csrf':a.csrf}).status_code == 303
+        if change == 'replace':
+            _install_source(site,name)
+    else:
+        _install_source(site,name,change!='disable',type='audit')
+    assert _confirm(site,token).status_code == 409
+
+
+def test_preview_scope_and_edit(site, monkeypatch):
+    import sqlite3
+    from soc import products
+    from soc.routes import respond
+    c = site['db']
+    source = _install_source(site,'initial')
+    key = source['source_key']
+    old = _lac_preview(site,key,'first-tab')
+    token = _lac_preview(site,key,'last-tab')
+    assert _confirm(site, old).status_code == 409
+    with monkeypatch.context() as m:
+        def full(*args):
+            raise sqlite3.OperationalError('database or disk is full')
+        m.setattr(products,'save',full)
+        assert _confirm(site,token).status_code == 503
+    assert _confirm(site,token).status_code == 200
+    assert _confirm(site,token).status_code == 409
+    token = _lac_preview(site,key,'last-tab')
+    monkeypatch.setattr(respond,'url_allowed',lambda url:None)
+    edited = _install_source(site,'renamed',source_key=key,revision=source['revision'],base_url='https://fixture.invalid')
+    assert edited['source_key'] == key
+    assert _confirm(site,token).status_code == 409
+    assert _confirm(site,_lac_preview(site,key,'last-tab')).status_code == 200
+    assert c.execute("SELECT count(*) FROM product_events WHERE source_key=?", (key,)).fetchone()[0]==1
+    expired = _lac_preview(site,key,'expired')
+    c.execute('UPDATE product_preview SET expires=1 WHERE token=?',(expired,))
+    assert _confirm(site,expired).status_code == 409

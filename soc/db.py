@@ -246,12 +246,46 @@ def _ev_host(snapshot):
         return None
 
 
+def _product_upgrade(c):
+    """표시 이름과 재사용되는 rowid로는 예전 관측의 실제 출처를 판단할 수 없다."""
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='product_source_v2'").fetchone():
+        return
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        if c.execute("SELECT 1 FROM sqlite_master WHERE name='product_source_v2'").fetchone():
+            return
+        c.execute("ALTER TABLE connectors ADD COLUMN source_key TEXT")
+        c.execute("ALTER TABLE connectors ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+        c.execute("UPDATE connectors SET source_key=lower(hex(randomblob(16)))")
+        c.execute("CREATE UNIQUE INDEX connector_key ON connectors(source_key)")
+        c.execute("""CREATE TRIGGER connector_identity AFTER INSERT ON connectors WHEN NEW.source_key IS NULL
+                     BEGIN UPDATE connectors SET source_key=lower(hex(randomblob(16))) WHERE id=NEW.id; END""")
+        c.execute("""CREATE TRIGGER connector_revision AFTER UPDATE OF name,type,base_url,collect ON connectors
+                     BEGIN UPDATE connectors SET revision=OLD.revision+1 WHERE id=NEW.id; END""")
+        c.execute("ALTER TABLE product_events ADD COLUMN source_key TEXT")
+        c.execute("ALTER TABLE product_events ADD COLUMN method TEXT NOT NULL DEFAULT 'legacy'")
+        c.execute("CREATE INDEX product_source_time ON product_events(source_key,occurred DESC,id DESC)")
+        c.execute("DELETE FROM product_preview")  # 구판의 미리보기는 출처를 검증할 수 없다.
+        c.execute("""CREATE TABLE product_batches(
+            id INTEGER PRIMARY KEY, source_key TEXT, origin TEXT NOT NULL, kind TEXT NOT NULL,
+            method TEXT NOT NULL, stamp INTEGER NOT NULL, added INTEGER NOT NULL, duplicates INTEGER NOT NULL,
+            failed INTEGER NOT NULL, reason TEXT, newest INTEGER, successful INTEGER NOT NULL)""")
+        c.execute("""INSERT INTO product_batches(origin,kind,method,stamp,added,duplicates,failed,newest,successful)
+                     SELECT origin,kind,'legacy',collected,count(*),0,0,max(occurred),0
+                     FROM product_events GROUP BY origin,kind,collected""")
+        c.execute("CREATE INDEX product_source_v2 ON product_batches(kind,stamp)")
+        c.execute("COMMIT")
+    finally:
+        rollback(c)
+
+
 def open_soc(path, events_path=None):
     """웹 프로세스 연결: soc.db RW(synchronous=FULL — 증거·감사·대응 상태 내구성), events.db는 읽기 전용 ATTACH."""
     c = _connect(path, sync="FULL")
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
     c.executescript(SOC_SCHEMA)
+    _product_upgrade(c)
     c.create_function("ev_host", 1, _ev_host, deterministic=True)
     from .masking import mask
     from .store import visible
