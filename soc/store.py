@@ -300,6 +300,39 @@ def _rare_level(c, f):
     return _run(c, f"SELECT count(*) FROM (SELECT 1 FROM ev.events e WHERE {w} LIMIT ?)", p + [COMMON_HITS + 1])[0][0] <= COMMON_HITS
 
 
+def search_page(c, f, limit=100, cursor=None):
+    """목록만 필요할 때 최근 후보의 FTS 구간부터 확인한다. 후보가 부족하면 기존 검색을 그대로 쓴다."""
+    q = fts_query(f.get("q"))
+    if q and set(f) <= {"from", "to", "range", "kind", "q", "test"} and not c.in_transaction and 1 <= limit <= 100:
+        c.execute("BEGIN")
+        try:
+            w, args = where({k:v for k,v in f.items() if k != "q"})
+            if cursor:
+                try:
+                    ts, index = map(int, cursor.split(","))
+                except ValueError:
+                    raise QueryError("bad cursor")
+                w += " AND (e.ts,e.id)<(?,?)"
+                args.extend((ts,index))
+            ids = [r[0] for r in _run(c, f"SELECT e.id FROM ev.events e WHERE {w} ORDER BY e.ts DESC,e.id DESC LIMIT 512", args)]
+            spans = []
+            for i in sorted(ids):
+                if not spans or i > spans[-1][1]+32:
+                    spans.append([i,i])
+                else:
+                    spans[-1][1] = i
+            if 0 < len(spans) <= 8:
+                hits = {r[0] for a,b in spans for r in _run(c, "SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ? AND rowid BETWEEN ? AND ?", (q,a,b))}
+                selected = [i for i in ids if i in hits][:limit+1]
+                if len(selected)>limit:
+                    rows = _run(c, f"SELECT {COLS} FROM ev.events WHERE id IN ({','.join('?'*limit)}) ORDER BY ts DESC,id DESC", selected[:-1])
+                    return rows, f"{rows[-1]['ts']},{rows[-1]['id']}"
+        finally:
+            rollback(c)
+    with matched(c, f) as g:
+        return search(c, g, limit, cursor)
+
+
 def search(c, f, limit=100, cursor=None):
     """반환: (rows, next_cursor). cursor = 'ts,id' (이전 페이지의 마지막 행)."""
     try:

@@ -39,9 +39,11 @@ def explorer(ctx: Ctx = Depends(need())):
     err, rows, nxt, hist, tops, total, sampled = None, [], None, None, {}, None, False
     t0 = time.perf_counter()
     try:
-        with store.matched(ctx.db, f) as g:
-            rows, nxt = store.search(ctx.db, g, 100, ctx.request.query_params.get("cursor"))
-            if not ctx.request.query_params.get("cursor"):
+        if cursor := ctx.request.query_params.get("cursor"):
+            rows, nxt = store.search_page(ctx.db, f, 100, cursor)
+        else:
+            with store.matched(ctx.db, f) as g:
+                rows, nxt = store.search(ctx.db, g, 100)
                 hist = store.histogram(ctx.db, g)
                 total = sum(b["alert"] + b["event"] for b in hist["buckets"])
                 tops, sampled = store.facets(ctx.db, g, ("agent_name", "rule_id", "src_ip", "user"))
@@ -57,8 +59,7 @@ def api_search(ctx: Ctx = Depends(need())):
     f = filters(ctx)
     t0 = time.perf_counter()
     try:
-        with store.matched(ctx.db, f) as g:
-            rows, nxt = store.search(ctx.db, g, int(ctx.request.query_params.get("limit", 100)), ctx.request.query_params.get("cursor"))
+        rows, nxt = store.search_page(ctx.db, f, int(ctx.request.query_params.get("limit", 100)), ctx.request.query_params.get("cursor"))
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {"took_ms": spent_ms(ctx, t0), "next": nxt,

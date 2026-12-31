@@ -72,3 +72,19 @@ def test_late_replay_delete_damage_and_snapshot(pair):
     compare(c)
     alert_hours.rebuild(ev, END)
     compare(c)
+
+
+def test_page_uses_same_order_and_disjoint_fts_ranges(pair):
+    ev, c = pair
+    ev.execute("BEGIN")
+    for offset in (0,10000):
+        ev.executemany("INSERT INTO events(id,uid,kind,ts,ingested_at,message,raw) VALUES (?,?,'event',?,?,?,'{}')",
+                       [(4000+offset+i, f"z{offset}.{i}", END+i//3,END,'example token' if i%3 else 'skip') for i in range(800)])
+    ev.execute("COMMIT")
+    for query in ('example','token OR skip','missing'):
+        f = {'from':END,'to':END+2000,'q':query}
+        cursor = None
+        for _ in range(4):
+            expected = store.search(c,f,100,cursor)
+            assert store.search_page(c,f,100,cursor) == expected
+            cursor=expected[1]
