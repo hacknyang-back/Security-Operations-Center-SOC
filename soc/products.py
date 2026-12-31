@@ -7,6 +7,7 @@ import json
 import re
 from collections import Counter
 
+from . import auth
 from .masking import mask
 from .normalize import parse_ts
 
@@ -182,10 +183,14 @@ def preview(fmt, data, origin=''):
 
 def save(c, batch, now):
     """감사·미리보기 소비와 같은 트랜잭션 안에서 실행한다."""
-    return c.executemany("""INSERT INTO product_events(product,origin,kind,external_id,occurred,collected,
+    inserted = c.executemany("""INSERT INTO product_events(product,origin,kind,external_id,occurred,collected,
         node,severity,result,detail,src,dst,fingerprint)
         VALUES(:product,:origin,:kind,:external_id,:occurred,:collected,:node,:severity,:result,:detail,:src,:dst,:fingerprint)
         ON CONFLICT(fingerprint) DO NOTHING""", ({**r,'collected':now} for r in batch['rows'])).rowcount
+    if batch['rows'] and not batch['issues']:
+        name = batch['rows'][0]['product']
+        auth.set_setting(c, 'product.receipt.' + name, now)
+    return inserted
 
 
 def stats(c, now):
@@ -195,5 +200,7 @@ def stats(c, now):
         newest=c.execute("SELECT max(occurred) FROM product_events WHERE product=?", (name,)).fetchone()[0]
         recent,prev=c.execute("""SELECT sum(collected>?),sum(collected<=?) FROM product_events
                             WHERE product=? AND collected>? AND collected<=?""",(now-day,now-day,name,now-2*day,now)).fetchone()
-        yield dict(name=name,n=n,last=last,newest=newest,recent=recent or 0,change=(recent or 0)-(prev or 0),
+        successful = auth.setting(c, 'product.receipt.' + name)
+        yield dict(name=name,n=n,last=last,newest=newest,successful=successful,
+                   recent=recent or 0,change=(recent or 0)-(prev or 0),
                    stale=last and min(last,newest)<now-day)

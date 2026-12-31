@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from starlette.datastructures import UploadFile
 
 from .. import db, products
+from ..masking import mask
 from ..webcore import Ctx, need, render
 from .siem import go
 
@@ -48,11 +49,13 @@ def preview(ctx: Ctx = Depends(need('admin'))):
     if not isinstance(fmt,str) or fmt not in products.FORMATS or not isinstance(file,UploadFile):
         raise HTTPException(400)
     origin=''
+    if not isinstance(cid, str):
+        raise HTTPException(400)
     if cid:
         row=ctx.db.execute("SELECT id,name FROM connectors WHERE id=? AND collect=1",(cid,)).fetchone()
         if not row:
             raise HTTPException(400)
-        origin=f"{row['id']} · {row['name']}"
+        origin=f"{row['id']} · {mask(row['name'])[0]}"
     batch=products.preview(fmt,file.file.read(products.MAX_FILE+1),origin)
     c, now, token = ctx.db,db.now_ms(),secrets.token_hex(16)
     c.execute("DELETE FROM product_preview WHERE expires<=?",(now,))
@@ -67,10 +70,13 @@ def preview(ctx: Ctx = Depends(need('admin'))):
 @router.post(PATH+'/import')
 def commit_preview(ctx: Ctx = Depends(need('admin'))):
     c, now = ctx.db, db.now_ms()
+    token = ctx.f('token')
+    if not isinstance(token, str):
+        raise HTTPException(400)
     try:
         c.execute("BEGIN IMMEDIATE")
         row=c.execute("SELECT data FROM product_preview WHERE owner=? AND token=? AND expires>?",
-                      (ctx.user['id'],ctx.f('token'),now)).fetchone()
+                      (ctx.user['id'],token,now)).fetchone()
         if not row:
             raise HTTPException(409, "미리보기를 다시 여세요.")
         batch=json.loads(row['data'])

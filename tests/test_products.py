@@ -61,3 +61,14 @@ def test_alternative_forms_and_time():
 def test_malformed(fmt,data):
     batch=products.preview(fmt,data)
     assert batch['issues'] and not batch['rows']
+
+
+def test_duplicate_import_updates_receipt_without_inventing_new_events(tmp_path):
+    c = db.open_soc(str(tmp_path/'soc.db'))
+    batch = products.preview('lac', raw({'items':[LAC]}))
+    assert products.save(c, batch, 100) == 1
+    assert products.save(c, batch, 200) == 0
+    row = next(s for s in products.stats(c, 300) if s['name']=='LAC')
+    assert row['n'] == 1 and row['last'] == 100 and row['successful'] == 200
+    assert row['recent'] == 1
+    c.close()

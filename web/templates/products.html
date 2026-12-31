@@ -20,16 +20,17 @@
 <button class="primary">{{ t("확인 후 가져오기","Confirm import") }}</button></form>{% endif %}
 <a href="{{ root }}">{{ t("돌아가기","Back") }}</a></section>
 {% else %}
-<table class="grid"><thead><tr><th>{{ t("제품","Product") }}</th><th>{{ t("연결","Connection") }}</th><th>{{ t("마지막 신규 수집","Last new import") }}</th><th>{{ t("최근 발생","Latest event") }}</th><th>{{ t("전체","Total") }}</th><th>{{ t("24시간 수집 / 전일 대비","24h imported / change") }}</th></tr></thead>
+<table class="grid"><thead><tr><th>{{ t("제품","Product") }}</th><th>{{ t("연결","Connection") }}</th><th>{{ t("마지막 정상 반입","Last successful import") }}</th><th>{{ t("마지막 신규 수집","Last new import") }}</th><th>{{ t("최근 발생","Latest event") }}</th><th>{{ t("전체","Total") }}</th><th>{{ t("24시간 수집 / 전일 대비","24h imported / change") }}</th></tr></thead>
 <tbody>{% for s in stats %}<tr><td><a href="{{ root }}?product={{ s.name }}">{{ s.name }}</a></td><td>{{ m.label('unknown') }}
 {% if not s.last %}{{ t("미수집","No data") }}{% elif s.stale %}{{ t("24시간 이상 공백 · 원본과 반입 시각 확인","24h gap · Check source and receipt times") }}{% endif %}</td>
-<td>{{ s.last|ts }}</td><td>{{ s.newest|ts }}</td><td>{{ s.n }}</td><td>{{ s.recent }} / {{ '%+d'|format(s.change) }}</td></tr>{% endfor %}</tbody></table>
+<td>{{ s.successful|ts }}</td><td>{{ s.last|ts }}</td><td>{{ s.newest|ts }}</td><td>{{ s.n }}</td><td>{{ s.recent }} / {{ '%+d'|format(s.change) }}</td></tr>{% endfor %}</tbody></table>
+<p class="hint">{{ t("오류 없이 처리된 파일은 모두 중복이어도 정상 반입 시각을 갱신합니다. 공백은 신규 수집과 발생 시각으로 판단합니다.","A file processed without errors updates the last successful import even if all rows are duplicates. Gap warnings use new records and occurrence times.") }}</p>
 {% if can('admin') %}
 <section class="panel"><h2>{{ t("읽기 전용 파일 가져오기","Read-only file import") }}</h2>
 <p class="hint">UTF-8 · 1 MiB · ≤ 1,000 · {{ t("원문과 자격 증명은 저장하지 않습니다. 서로 다른 설치본은 수집 소스를 나누세요.","Raw files and credentials are discarded. Select separate sources for different installations.") }}</p>
 <form method="post" enctype="multipart/form-data" action="{{ root }}/preview" class="row">{{ csrf_field }}
 <select name="kind" aria-label="Format">{% for key,fmt in formats.items() %}<option value="{{ key }}">{{ fmt|join(' · ') }}</option>{% endfor %}</select>
-<select name="connector" aria-label="Connector"><option value="">{{ t("수동 파일","Manual file") }}</option>{% for cn in connectors %}<option value="{{ cn.id }}">{{ cn.name }}</option>{% endfor %}</select>
+<select name="connector" aria-label="Connector"><option value="">{{ t("수동 파일","Manual file") }}</option>{% for cn in connectors %}<option value="{{ cn.id }}">{{ cn.name|masked }}</option>{% endfor %}</select>
 <input name="file" type="file" required aria-label="File"><button>{{ t("미리보기","Preview") }}</button></form></section>{% endif %}
 <h2>{{ product or t("전체 제품","All products") }} · <a href="{{ root }}">{{ t("필터 해제","Clear filter") }}</a></h2>
 <p>{{ t("발생 시각 순서입니다. 사건 연결은 조사자가 기록한 연관 가능성입니다. 같은 시각의 경보만으로 인과관계를 판단하지 마세요.","Ordered by occurrence. Case links are analyst hypotheses. Co-occurrence alone does not establish causation.") }}</p>
