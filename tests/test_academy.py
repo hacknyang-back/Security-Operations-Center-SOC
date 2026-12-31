@@ -100,3 +100,13 @@ def test_reused_account_id_has_no_credit_or_worksheet(student):
     assert not records.work(c, 1)
     for demo in (True, False):
         assert not records.read(student, demo)['units']
+
+
+def test_demonstration_cannot_mark_a_real_submission(student, monkeypatch):
+    from soc.routes import academy
+
+    student.form = dict(op='mark', demo=True, revision=1, scores=[10]*10)
+    monkeypatch.setattr(academy, 'submission', lambda *a: pytest.fail("demo opened a learner worksheet"))
+    with pytest.raises(HTTPException) as denied:
+        academy.save(student)
+    assert denied.value.status_code == 403

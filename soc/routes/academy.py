@@ -29,6 +29,8 @@ def academy(ctx: Ctx = Depends(need())):
     state = records.read(ctx,demo)
     data = dict(en=en, t=lambda ko,eng: eng if en else ko, demo=demo, progress=state, result=summary(state),
                 parts=PARTS[en].split('|'), levels=LEVELS[en].split('|'), units=course(en))
+    if demo and q.get('code'):
+        raise HTTPException(403)
     if q.get('project') or q.get('code'):
         row = submission(ctx,q['code']) if q.get('code') else None if demo else records.work(ctx.db,ctx.user['id'])
         data.update(project=True, cases=[pair[en] for pair in CASES], rubric=[(r[en],r[2+en]) for r in RUBRIC],
@@ -56,6 +58,11 @@ def export(ctx: Ctx = Depends(need())):
 def save(ctx: Ctx = Depends(need())):
     from ..academy import records
     records.init(ctx.db)
+    demo = ctx.form.get('demo', False)
+    if type(demo) is not bool:
+        raise HTTPException(400)
     if ctx.form.get('op')=='mark':
+        if demo:
+            raise HTTPException(403)
         return records.mark(ctx,submission(ctx,ctx.form.get('code')),ctx.form)
-    return records.update(ctx,ctx.form.get('demo') is True,ctx.form)
+    return records.update(ctx,demo,ctx.form)
