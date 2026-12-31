@@ -57,6 +57,8 @@ Wazuh Dashboard나 다른 SIEM처럼 경보를 모아 보여 줍니다. 다른 �
 | 계정·감사 | 역할(viewer·analyst·admin)과 승인 권한, 마스킹, 고치거나 지울 수 없는 감사 기록 | 자체 | 확인 |
 | 운영 | 설치·업데이트·백업·복구·비밀번호 재설정(`soc-ctl`), 엔진 상태, 데이터 소스 상태 | systemd | 확인 |
 | 학습 | 학습 센터, 실습 랩(Scenario 01A·01B·03) | 자체 | 확인 (Scenario 02는 일부) |
+| 개발 브랜치 · SOC Academy | 학습 센터 → 24단원 · 조건별 평가 · 종합 프로젝트 | 교육용 예시 | 기존 실습 진도와 계정 권한은 별도 |
+| 개발 브랜치 · 제품군 이벤트 | 제품 연동 → FAC·LAC·KSC 파일 미리보기와 반입 | [지원 계약](docs/CONNECTOR_CONTRACT.md) | 합성 파일로 확인, 제품 간 통신 미실행 |
 | 준비 중 | Sigma 규칙 변환, 위협 인텔 피드, 취약점 탐지, 플레이북 드래그 편집기, 외부 제품 Connector | | 계획 |
 
 기능 67행의 상태와 증거 위치는 [기능 인벤토리](docs/FEATURE_INVENTORY.md)에 있습니다(56행 `VERIFIED`).
@@ -192,7 +194,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 
 **STEP 01~13 · 완료 7 / 13 (54%)**
 
-`■■■■■■■□□□□□□`  01~07 완료 · 08~13 예정 (다음: 08 제품군 연동)
+`■■■■■■■□□□□□□`  01~07 완료 · 08 파일 수집 개발 중 · 09~13 예정
 
 | 단계 | 작업 | 상태 |
 | --- | --- | --- |
@@ -203,7 +205,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | 05 | Security Assurance & Trust Center | Completed |
 | 06 | Stable Baseline Release (v1.1.0) | Completed (v1.0.0은 게시하지 않고 v1.1.0을 기준선으로 함) |
 | 07 | GitHub 공개 & README | Completed (06보다 먼저 수행) |
-| 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | Planned |
+| 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | 읽기 전용 파일 반입 구현, 실연동 미검증 |
 | 09 | Detection Engineering (Sigma, 위협 인텔, 취약점 탐지, 드래그 편집기) | Planned |
 | 10 | AI Agent Boarding (+ 10-A AI 보안 회귀) | Planned |
 | 11 | Soak & Scale (8시간 연속, 보존 실삭제, 노드 5~10대) | Planned (일부를 12-24에 격리 환경에서 확인) |

@@ -2,15 +2,14 @@
 
 HackNyang SOC Sentinel은 다른 제품 없이 단독으로 동작한다. 기본 수집 경로는 Wazuh Agent/Manager이고 기본 대응 경로는 Wazuh Active Response다. FAC Aegis, KSC Scout 같은 외부 제품은 **선택** Connector다. 없어도 SOC의 완료 판정에 영향을 주지 않는다.
 
-이 문서는 두 가지를 구분해 적는다. 2절은 지금 코드에 있는 것, 3절 이후는 나중을 위한 계약(제안)이다. 기준일 2026-12-10.
+이 문서는 두 가지를 구분해 적는다. 2절은 지금 코드에 있는 것, 3절 이후는 나중을 위한 계약(제안)이다. 개발 브랜치 파일 수집 기준일 2027-01-01.
 
 ## 1. 상태 요약
 
 | 항목 | 상태 | 근거 |
 |---|---|---|
 | Connector 등록·삭제, 연결 테스트, URL 허용 목록(SSRF 방지) | **IMPLEMENTED** | `soc/routes/respond.py`. 연결해 볼 실제 대상은 없었다 |
-| FAC Aegis 연동(수집·정책 대응) | **NOT CONNECTED** | 연결 정보 미제공. Aegis API는 하나도 확인하지 않았다 |
-| KSC Scout 연동 | **PLANNED** | 후속 계약 대상 |
+| FAC Aegis · LAC Prompt · KSC Scout | **파일만 구현** | 제품별 소스 코드와 합성 파일 대조. 라이브 수집·대응은 미실행 |
 | JSONL 감사 이벤트 수집 계약(3절) | **PLANNED** | 이 문서의 제안. 전용 코드·규칙·디코더 없음 |
 | Connector 대응 Action 계약(4절) | **PLANNED** | 이 문서의 제안. `ACTIONS`에 Connector Action 없음 |
 | Connector를 통한 대응 실행 | **NOT CONNECTED** | 실행 경로가 코드에 없다. 5절의 조건을 채우기 전에는 켜지 않는다 |
@@ -22,18 +21,21 @@ HackNyang SOC Sentinel은 다른 제품 없이 단독으로 동작한다. 기본
 `soc.db`에 있다. 컬럼은 `id`, `name`(UNIQUE), `type`, `base_url`, `collect`, `respond`, `status`, `last_test`, `detail`이다(`docs/DATA_MODEL.md` 3.6).
 
 - `respond`는 등록할 때 항상 0으로 들어가고, 1로 바꾸는 코드가 없다. 화면은 대응 칸에 "검증 전 비활성"을 고정으로 표시한다.
-- `collect`는 "수집 소스" 표시일 뿐이다. 이 값을 읽어 무언가를 수집하는 코드는 없다.
+- `collect=1`인 등록 항목은 파일 반입 시 설치본을 식별하는 출처로 선택할 수 있다. 해당 URL을 자동 호출하지 않는다.
 - 인증 정보(토큰, 계정)를 담는 컬럼이 없다. Connector용 비밀값을 다루는 코드도 없다.
 
 ### 2.2 라우트
 
 | 라우트 | 권한 | 동작 |
 |---|---|---|
-| `GET /integrations` | read | Wazuh Active Response 연결 상태, Action 계약 표, Connector 목록. FAC Aegis(**NOT CONNECTED**)와 KSC Scout(**PLANNED**) 두 줄은 템플릿에 고정된 안내 행이고 DB 행이 아니다 |
+| `GET /integrations` | read | Wazuh Active Response 연결 상태, Action 계약 표, Connector 목록. FAC·LAC·KSC 안내 행과 등록 항목을 구분한다 |
 | `POST /integrations/connectors` | admin | 이름·유형·URL로 등록(URL은 비워 둘 수 있다). 같은 이름이면 유형·URL·수집 표시를 갱신하고 `status`는 그대로 둔다. 감사 `connector.save` |
 | `POST /integrations/connectors/{id}/test` | admin | 연결 테스트(2.4). 감사 `connector.test` |
 | `POST /integrations/connectors/{id}/delete` | admin | 삭제. 감사 `connector.delete` |
 | `GET /sources` | read | 데이터 소스 화면 아래에 Connector 이름·상태·상세를 함께 보여 준다 |
+| `GET /integrations/events` | read | 제품별 상태, 기간별 반입량, 이벤트 목록과 사건 연결 확인 |
+| `POST /integrations/events/preview`, `POST /integrations/events/import` | admin | 파일 해석, 미리보기 확인 후 반입 |
+| `POST /integrations/events/{id}/link` | triage | 열린 사건에 연관 가능성 기록 |
 
 ### 2.3 URL 허용 목록(`url_allowed`)
 
@@ -57,7 +59,21 @@ HackNyang SOC Sentinel은 다른 제품 없이 단독으로 동작한다. 기본
 - 허용 목록에서 걸리거나 연결에 실패하면 `NOT CONNECTED`와 사유를 기록한다.
 - 인증, API 버전, 권한, 수집·대응 가능 여부는 확인하지 않는다. 코드가 Connector에 넣는 상태는 `NOT CONNECTED`와 `PARTIAL` 둘뿐이다.
 
-### 2.5 코드에 없는 것
+### 2.5 읽기 전용 파일 반입
+
+관리자는 제품 연동 → 제품군 이벤트(`/integrations/events`)에서 형식과 출처를 고르고 UTF-8 파일(1 MiB, 1,000건 이하)을 올린다. 미리보기는 앞 10건과 오류별 건수를 보여 준다. 같은 계정의 10분 이내 일회용 확인으로 해석된 행만 저장한다. 원문과 인증 자료는 보관하지 않는다.
+
+| 제품과 확인한 커밋 | 근거 코드 | 읽는 형식 |
+|---|---|---|
+| FAC 342a5ca | `backend/fac/engine/ids.py`, `backend/fac/engine/system.py`, `backend/fac/compiler/nft.py` | Suricata EVE JSONL 중 alert, short-iso 형식 FAC 차단 D·R 또는 `GET /api/logs/firewall` 응답의 entries[].raw |
+| LAC 2fea394 | `lac/core/audit.py`, `lac/web/app.py` | `GET /api/audit` JSON의 items. id, ts(초), target, action, status만 사용 |
+| KSC bf6ce35 | `ksc/reports.py` | generator가 Kali Security Center 1.7.2인 JSON의 findings 또는 FIELDS와 같은 헤더의 CSV. last_seen은 마지막 관측 시각 |
+
+설치본별 출처를 구분해야 한다. 원본에 이벤트 고유 번호가 없는 FAC는 식별 필드 또는 행의 지문으로 재반입을 거른다. 같은 초의 동일한 방화벽 행은 구별할 수 없다. KSC는 같은 ID라도 관측 시각·상태·심각도가 달라지면 별도 관측이다. 형식·시각·버전·필수 값 오류는 미리보기에서 제외한다. CSV처럼 버전 정보가 없는 형식은 지정한 열과 값만 확인한다.
+
+제품별 신규 반입량과 전일 대비는 수집 시각으로 센다. 전체 중복인 정상 파일은 마지막 정상 반입 시각만 갱신한다. 실시간 연결은 확인 불가다. 발생 시각 전후 5분 경보를 열거나 조사자가 열린 사건을 지정해 연관 가능성으로 남길 수 있다. 타임라인과 증거 탭에서 이 연결을 확인한다. Wazuh 원본 증거 사본, 자동 상관분석, 차단의 입력에는 넣지 않는다.
+
+### 2.6 코드에 없는 것
 
 - 외부 제품 API를 호출해 데이터를 가져오는 수집기.
 - Connector를 거쳐 대응을 실행하는 Action. `soc/soar.py`의 `ACTIONS`에는 `enrich.search`, `notify.note`, `incident.update`, `wazuh.ar.firewall_drop`, `wazuh.ar.await_unblock` 다섯 개만 있다.
