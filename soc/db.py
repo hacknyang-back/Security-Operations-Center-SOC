@@ -294,6 +294,8 @@ def open_soc(path, events_path=None):
     c.execute("PRAGMA foreign_keys=ON")
     c.executescript(SOC_SCHEMA)
     _product_upgrade(c)
+    # 자동 반입만 있는 대형 DB에서도 빈 수동 반입 목록을 찾기 위해 전체 행을 훑지 않는다.
+    c.execute("CREATE INDEX IF NOT EXISTS product_method_time ON product_events(method,occurred DESC,id DESC)")
     c.create_function("ev_host", 1, _ev_host, deterministic=True)
     from .masking import mask
     from .store import visible
