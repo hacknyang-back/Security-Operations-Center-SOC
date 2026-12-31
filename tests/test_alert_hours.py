@@ -110,3 +110,55 @@ def test_small_database_skips_decompression(tmp_path):
     compare(c)
     assert not any('ev.alert_hours' in q for q in trace)
     c.close()
+
+
+def test_upgrade_rollback_and_writer_contention(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path/'events')
+    legacy = sqlite3.connect(path, isolation_level=None)
+    legacy.executescript(db.EVENTS_SCHEMA.replace('{tokenizer}', 'unicode61'))
+    add(legacy, 1, END-2*H)
+    c = db.open_soc(str(tmp_path/'soc'), path)
+    compare(c)
+    writer = db.init_events(path)
+    writer.execute('PRAGMA busy_timeout=0')
+    alert_hours.rebuild(writer, END)
+    compare(c)
+    # 집계를 모르는 구판 연결이 쓰더라도 같은 커밋에서 그 시간만 무효화한다.
+    legacy.execute('BEGIN IMMEDIATE')
+    add(legacy, 3, END-2*H)
+    compare(c)
+    legacy.execute('COMMIT')
+    compare(c)
+    assert not writer.execute('SELECT 1 FROM alert_hours WHERE hour=?', (END//H-2,)).fetchone()
+    legacy.execute('BEGIN IMMEDIATE')
+    with pytest.raises(sqlite3.OperationalError, match='locked'):
+        alert_hours.fill(writer, END)
+    legacy.execute('ROLLBACK')
+    alert_hours.fill(writer, END)
+    compare(c)
+    writer.execute("UPDATE alert_hours SET digest=x'11' WHERE hour=?", (END//H-2,))
+    writer.close()
+    writer = db.init_events(path)
+    assert not writer.execute('SELECT 1 FROM alert_hours WHERE hour=?', (END//H-2,)).fetchone()
+    alert_hours.fill(writer, END)
+    compare(c)
+    assert writer.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+    writer.close()
+    legacy.close()
+    c.close()
+
+
+def test_same_instant_across_local_new_year(pair):
+    from soc.normalize import parse_ts
+
+    ev, c = pair
+    times = ['2027-01-01T00:00:00+0900','2026-12-31T15:00:00Z','2026-12-31T10:00:00-0500']
+    for i, label in enumerate(times):
+        assert parse_ts(label) == END
+        add(ev, 9000+i, parse_ts(label))
+    alert_hours.rebuild(ev, END+2*H)
+    for boundary in (END-1, END, END+1):
+        compare(c, **{'from':boundary-168*H,'to':boundary})
+    compare(c, **{'from':END-166*H,'to':END+2*H})
