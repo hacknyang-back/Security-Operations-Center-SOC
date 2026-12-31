@@ -6,13 +6,15 @@ import ipaddress
 import json
 import re
 from collections import Counter
+from datetime import datetime, timezone
 
 from . import auth
 from .masking import mask
 from .normalize import parse_ts
 
+KSC_GENERATORS = {'Kali Security Center '+v for v in ('1.6.1','1.7.0','1.7.1','1.7.2','1.8.0')}
 FORMATS = {'eve':('FAC','Suricata eve.json'), 'nft':('FAC','nftables · short-iso / GET /api/logs/firewall'),
-           'lac':('LAC','GET /api/audit · JSON'), 'ksc':('KSC','Scout 1.7.2 · JSON / CSV')}
+           'lac':('LAC','GET /api/audit · JSON'), 'ksc':('KSC','Scout 1.6.1 / 1.7.0–2 / 1.8.0 · JSON / CSV')}
 COLUMNS = 'id severity status title target port source_tool confidence cve cwe cvss first_seen last_seen evidence'.split()
 MAX_FILE, MAX_ROWS = 1 << 20, 1000
 NFT = re.compile(r'^(\S+)\s+(?:\S+\s+)?kernel:\s+(?:\[[^]]{1,32}\]\s+)?FAC:([A-Z0-9]{1,24}):([ADR])\s+(LAB\s+)?(.*)$')
@@ -78,8 +80,6 @@ def decode(s):
 
 
 def records(fmt, text):
-    if fmt=='eve' or fmt=='nft' and not text.lstrip().startswith('{'):
-        return (line for line in io.StringIO(text) if line.strip())
     if fmt=='ksc' and text.startswith('id,'):
         reader=csv.DictReader(io.StringIO(text,newline=''),strict=True)
         require(reader.fieldnames==COLUMNS,'format')
@@ -88,7 +88,7 @@ def records(fmt, text):
     require(isinstance(d,dict),'format')
     require('version' not in d and 'schema_version' not in d,'version')
     if fmt=='ksc':
-        require(d.get('generator')=='Kali Security Center 1.7.2','version')
+        require(isinstance(d.get('generator'),str) and d['generator'] in KSC_GENERATORS,'version')
         rows=d.get('findings')
     else:
         rows=d.get('items' if fmt=='lac' else 'entries')
@@ -153,19 +153,34 @@ def preview(fmt, data, origin='', source_key=None):
     try:
         require(fmt in FORMATS,'format')
         require(len(data)<=MAX_FILE,'limit')
-        text=data.decode('utf-8-sig')
-        rows=records(fmt,text)
+        if fmt=='eve' or (fmt=='nft' and not data.removeprefix(b'\xef\xbb\xbf').lstrip().startswith(b'{')):
+            rows = (line for line in io.BytesIO(data) if line.strip())
+        else:
+            rows = records(fmt,data.decode('utf-8-sig'))
         for num,row in enumerate(rows,1):
             require(num<=MAX_ROWS,'limit')
             try:
+                if isinstance(row,bytes):
+                    row = row.decode('utf-8-sig')
                 item=parse_one(fmt,row,isinstance(rows,csv.DictReader))
                 if item is None:
                     ignored+=1
                     continue
                 ts,node,sev,result,uid,detail,src,dst,identity=item
+                if source_key:
+                    # 기존 파일 영역의 지문은 그대로 두고, 설치본별 자료는 해석 결과까지 대조한다.
+                    if fmt=='eve':
+                        stamp = identity[0]
+                        pattern = '%Y-%m-%dT%H:%M:%S.%f%z' if '.' in stamp[:26] else '%Y-%m-%dT%H:%M:%S%z'
+                        identity[0] = datetime.strptime(stamp,pattern).astimezone(timezone.utc).isoformat()
+                    elif fmt=='lac':
+                        identity[1] = float(identity[1])
+                    identity = [identity,node,sev,result,detail]
                 fingerprint=hashlib.sha256(json.dumps([fmt,source_key or origin,identity],separators=(',',':')).encode()).hexdigest()
                 good.append(dict(product=FORMATS[fmt][0],source_key=source_key,origin=origin,kind=fmt,external_id=uid,occurred=ts,node=node,
                                  severity=sev,result=result,detail=detail,src=src,dst=dst,fingerprint=fingerprint))
+            except UnicodeDecodeError:
+                issues['format']+=1
             except Invalid as exc:
                 issues[str(exc)]+=1
             except (ValueError,TypeError,KeyError,OverflowError,RecursionError):

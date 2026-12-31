@@ -100,3 +100,35 @@ def test_source_upgrade_is_atomic_and_preserves_legacy(tmp_path):
     assert c.execute("SELECT source_key FROM connectors").fetchone()[0]==key
     assert c.execute("SELECT sum(added) FROM product_batches").fetchone()[0]==1
     c.close()
+
+
+@pytest.mark.parametrize('version',['1.6.1','1.7.0','1.7.1','1.7.2','1.8.0'])
+def test_report_versions_and_identity(version):
+    report = dict(REPORT, generator='Kali Security Center '+version,
+                  findings=[dict(KSC,target='교육-서버',title='우선순위',events=[],analysis={})])
+    batch = products.preview('ksc',raw(report),source_key='key')
+    assert not batch['issues'] and batch['rows'][0]['node']=='교육-서버'
+    assert products.preview('lac',raw(report))['issues']
+    assert products.preview('ksc',raw({'items':[LAC]}))['issues']
+
+
+def test_same_installation_distinct_payload_and_product(tmp_path):
+    c = db.open_soc(str(tmp_path/'soc'))
+    events = [dict(LAC,id=6,target=n,extra='private-canary') for n in ['demo1','demo2','demo1']]
+    a = products.preview('lac', raw(dict(items=events,stats={})), 'lab','key')
+    assert products.save(c, a, 100)==2
+    assert products.save(c, products.preview('ksc',raw(REPORT),'lab','key'), 101)==1
+    assert products.save(c, products.preview('lac',raw(dict(items=events)),'renamed','key'), 102)==0
+    assert products.save(c, products.preview('lac',raw(dict(items=events)),'other','key2'), 103)==2
+    assert 'private-canary' not in json.dumps(a)
+    c.close()
+
+
+def test_eve_optional_fields_and_mixed_encoding():
+    first = dict(EVE)
+    del first['flow_id']
+    equivalent = dict(first,timestamp='2026-12-04T23:00:00.123456Z')
+    events = [raw(first),b'\xff',raw(equivalent),raw(dict(first,timestamp='bad'))]
+    batch = products.preview('eve',b'\n'.join(events),source_key='key')
+    assert batch['issues']=={'format':1,'time':1}
+    assert len(batch['rows'])==2 and batch['rows'][0]['fingerprint']==batch['rows'][1]['fingerprint']
