@@ -33,7 +33,7 @@ def playbook_save(ctx: Ctx = Depends(need("admin"))):
     try:
         name = designer.publish(ctx.db,cfg,ctx.f("source"),ctx.name)
     except (ValueError, OSError) as exc:
-        raise HTTPException(400, "YAML · " + str(exc)[:300])
+        raise HTTPException(400, str(exc)[:300] if str(exc).startswith("기본 제공") else "YAML · " + str(exc)[:300])
     return go(f"/playbooks?id={name}", "플레이북을 저장했습니다")
 
 

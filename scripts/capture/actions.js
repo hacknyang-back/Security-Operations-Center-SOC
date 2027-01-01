@@ -90,7 +90,7 @@ async function ui() {
   await press(s, '사건 상세·타임라인', '메모 추가', () => submit(s, 'form:has(input[name=op][value=note])', { body: `${TAG} 메모` }), x => [
     ['DB 타임라인(note)', one("SELECT count(*) n FROM timeline WHERE incident_id=? AND type='note' AND body=?", iid, `${TAG} 메모`).n === 1, ''],
     ['감사 기록 incident.note', x.has('incident.note'), ''], ['화면에 메모', x.page.text.includes(`${TAG} 메모`), ''], ['타임라인 탭에 머무름', /tab=timeline/.test(x.page.url), x.page.url]]);
-  await press(s, '사건 상세·타임라인', '메모 추가(분석 의견으로 기록)', () => submit(s, 'form:has(input[name=op][value=note])', { body: `${TAG} 의견`, opinion: true }), x => [
+  await press(s, '사건 상세·타임라인', '메모 추가(분석 의견으로 기록)', () => submit(s, 'form:has(input[name=op][value=note])', { body: `${TAG} 의견`, review: 'opinion' }), x => [
     ['DB 타임라인(analysis)', one("SELECT count(*) n FROM timeline WHERE incident_id=? AND type='analysis' AND body=?", iid, `${TAG} 의견`).n === 1, ''], ['화면에 "의견" 표시', /의견/.test(x.page.text), '']]);
   await go(s, `/incidents/${iid}?tab=evidence`);
   await press(s, '사건 상세·증거', 'IOC 추가', () => submit(s, 'form:has(input[name=op][value=ioc])', { type: 'ip', value: '203.0.113.77' }), x => [
@@ -243,7 +243,9 @@ async function ui() {
   // ---- AI Provider ----
   await go(s, '/ai/provider');
   await press(s, 'AI Provider', '연결 테스트 (실제 요청 1회)', () => submit(s, 'form[action="/ai/provider/test"]'), x => [['연결 성공 안내', /연결 성공/.test(x.page.flash), x.page.flash.slice(0, 80)], ['감사 기록 ai.test', x.has('ai.test'), '']]);
-  await press(s, 'AI Provider', 'AI 설정 저장(값 그대로)', () => submit(s, 'form[action="/ai/provider"]', {}, 'button.primary'), x => [['저장 안내', !!x.page.flash, x.page.flash.slice(0, 80)], ['감사 기록 settings.ai', x.has('settings.ai'), ''], ['Provider 유지', /claude_cli/.test(one("SELECT value v FROM settings WHERE key='ai'").v || ''), '']]);
+  const activeProvider = () => JSON.parse(one("SELECT value v FROM settings WHERE key='ai'").v).provider;
+  const providerBefore = activeProvider();
+  await press(s, 'AI Provider', 'AI 설정 저장(값 그대로)', () => submit(s, 'form[action="/ai/provider"]', {}, 'button.primary'), x => [['저장 안내', !!x.page.flash, x.page.flash.slice(0, 80)], ['감사 기록 settings.ai', x.has('settings.ai'), ''], ['Provider 유지', !!providerBefore && providerBefore !== 'none' && providerBefore === activeProvider(), '']]);
 
   // ---- 제품 연동 ----
   await go(s, '/integrations');

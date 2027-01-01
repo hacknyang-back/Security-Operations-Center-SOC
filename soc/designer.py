@@ -53,7 +53,7 @@ def source(pb):
 def current(cfg,name):
     prior=soar.load_playbooks(cfg).get(name)
     if prior:
-        require(not prior['_builtin'] and Path(prior['_path']).name==name+'.yaml','protected ID')
+        require(not prior['_builtin'] and Path(prior['_path']).name==name+'.yaml','기본 제공 플레이북은 덮어쓸 수 없습니다. id를 바꿔 저장하세요. 검증에 실패하면 저장되지 않습니다.')
         return source(prior)
     return ''
 

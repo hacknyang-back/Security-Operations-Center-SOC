@@ -375,6 +375,7 @@ def cve_page(ctx: Ctx = Depends(need())):
     w = state["wazuh"]
     rows = store.cves(ctx.db, now_ms() - store.RANGES[rng] * 1000)
     return render(ctx, "cve.html", rows=rows, rng=rng, total_agents=len(w.agents) if w else 0,
+                  registered={a["id"] for a in w.agents} if w else set(),
                   hosts=sorted({h for r in rows for h in r["affected"]}))
 
 

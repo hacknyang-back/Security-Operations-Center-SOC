@@ -1781,3 +1781,22 @@ def test_product_identifier_bounds(site, field):
         iid = outside if field == "incident" else 1
         reply = a.post(f"{path}/{eid}/link", data={"_csrf": a.csrf, "incident": str(iid)})
     assert reply.status_code == 400
+
+
+def test_cve_disconnected_keeps_host_not_broken_link(site, monkeypatch):
+    from soc import store, webcore
+    monkeypatch.setitem(webcore.state, "wazuh", None)
+    row = dict(cve="CVE-2099-0002", affected=[("000", "old-manager")],
+               cleared=[("919", "old-agent")], n=2, last=1, sources={})
+    monkeypatch.setattr(store, "cves", lambda *_: [row])
+    page = site["viewer"].get("/cve").text
+    assert "old-manager" in page and "old-agent" in page
+    assert "/agents/000" not in page and "/agents/919" not in page
+
+
+def test_builtin_playbook_conflict_explains_remedy(site):
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "playbooks/pb-enrich-notify.yaml").read_text()
+    a = site["admin"]
+    r = a.post("/playbooks/save", data={"_csrf": a.csrf, "source": source})
+    assert r.status_code == 400 and "기본 제공" in r.text and "id" in r.text

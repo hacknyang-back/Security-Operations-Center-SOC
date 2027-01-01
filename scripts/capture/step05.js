@@ -340,6 +340,10 @@ const steps = {
 
   // 모든 GET 경로에 고약한 값을 넣는다: 500·SQL 오류 문구·값이 그대로 실려 나오는 일이 없어야 한다
   async inj(S) {
+    // 단순 개수로는 삭제와 새 테이블 생성이 상쇄된다. 두 DB의 객체 이름과 정의까지 비교한다.
+    const schema = () => JSON.stringify(['soc', 'events'].map(name =>
+      db(name, "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name")));
+    const schemaBefore = schema();
     const src = fs.readFileSync(ROOT + '/soc/routes/siem.py', 'utf8');
     const keys = [...src.match(/FILTER_KEYS = \(([^)]+)\)/)[1].matchAll(/"(\w+)"/g)].map(m => m[1]);
     const extra = ['tab', 'original', 'incident', 'id', 'status', 'days', 'cursor', 'limit', 'page', 'sort', 'order', 'lang', 'msg'];
@@ -378,7 +382,7 @@ const steps = {
     const lim = JSON.parse((await get(S.viewer, '/api/search?range=7d&limit=1000000')).body);
     note('입력', '한 번에 받는 행 수는 500으로 제한', tot(lim) <= 500, tot(lim));
     const tables = db('soc', "SELECT count(*) n FROM sqlite_master WHERE type='table'")[0].n, ev = db('events', "SELECT count(*) n FROM sqlite_master WHERE name='events'")[0].n;
-    note('입력', '주입 시도 뒤 표가 그대로 있음', tables === 17 && ev === 1, `${tables}/${ev}`);
+    note('입력', '주입 시도 뒤 표가 그대로 있음', tables === 33 && ev === 1 && schemaBefore === schema(), `${tables}/${ev}`);
   },
 
   async path(S) {
