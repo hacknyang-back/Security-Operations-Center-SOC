@@ -119,6 +119,8 @@ def overview(ctx: Ctx = Depends(need())):
             ts,i = map(int,q['cursor'].split(','))
         except ValueError:
             raise HTTPException(400)
+        if not -(1 << 63) <= ts < 1 << 63 or not 0 < i < 1 << 63:
+            raise HTTPException(400)
         where.append('(occurred,id)<(?,?)')
         args.extend((ts,i))
     rows=c.execute("SELECT * FROM product_events WHERE "+" AND ".join(where)+" ORDER BY occurred DESC,id DESC LIMIT 51",args).fetchall()
@@ -201,6 +203,9 @@ def link(eid:int, ctx: Ctx = Depends(need('triage'))):
     try:
         iid=int(ctx.f('incident'))
     except (TypeError,ValueError):
+        raise HTTPException(400)
+    # Reject malformed identifiers consistently, before looking up either side.
+    if not (0 < iid < 1 << 63 and 0 < eid < 1 << 63):
         raise HTTPException(400)
     c.execute("BEGIN IMMEDIATE")
     try:
