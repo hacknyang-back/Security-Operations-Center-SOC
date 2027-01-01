@@ -11,13 +11,16 @@ def groups(c, attached):
 
 
 def test_competing_origins(lab):
-    c, log, _, attached = lab
+    c, log, enrich, attached = lab
     broken_into(log, user='ops')
     log('001', 12, ['rootcheck'], rule='510', user=None, level=12)
     hop = log('002', 13, OK, ip=ADDR['001'], user='ops', **LOGIN)
     g = groups(c, attached)
     assert hop in g['auth_fail_then_success']
     assert hop not in g['high_severity']
+    high = c.execute("SELECT id FROM incidents WHERE corr_rule='high_severity'").fetchone()[0]
+    enrich(high)
+    assert hop not in attached(high)
 
 
 def test_long_simple_path_and_cycle(lab, monkeypatch):
