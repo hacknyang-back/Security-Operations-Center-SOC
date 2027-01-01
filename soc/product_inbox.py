@@ -301,11 +301,10 @@ class Collector:
         finally:
             db.rollback(c)
 
-    def _file(self, feed, state, source, parent, name, ext, st, key, pending, now, progress):
+    def _file(self, feed, state, source, parent, name, ext, st, key, pending, now, progress, old):
         if not regular(st):
             return 'unsafe'
         stamp = version(st)
-        old = position(self.c,*key)
         if old and old[2]==stamp and old[5]:
             return old[6]
         stream = feed.kind=='eve' or ext=='.log'
@@ -443,7 +442,7 @@ class Collector:
                     if ext not in EXTENSIONS[feed.kind]:
                         issues.append('format')
                         continue
-                    pending = pending_inputs(c,*key).fetchone()
+                    pending = None
                     stamp = None
                     st = None
                     progress = {'parse_until':min(deadline,time.monotonic()+PARSE_SECONDS)}
@@ -452,9 +451,15 @@ class Collector:
                         stamp = version(st)
                         prior = prev_faults.get(file_key)
                         if prior and prior[0]==stamp and now<state['retry']:
+                            pending = pending_inputs(c,*key).fetchone()
                             result = prior[1]
                         else:
-                            result = self._file(feed,state,source,parent,name,ext,st,key,pending,now,progress)
+                            old = position(c,*key) if regular(st) else None
+                            # 처리 완료한 정상 파일에는 대기 이력이 필요 없다.
+                            if old and old[5] and old[2]==stamp and not old[6]:
+                                continue
+                            pending = pending_inputs(c,*key).fetchone()
+                            result = self._file(feed,state,source,parent,name,ext,st,key,pending,now,progress,old)
                     except Unstable:
                         progress['unstable'] = True
                         result = 'writing'

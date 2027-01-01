@@ -194,3 +194,25 @@ def test_sawtooth_overload_and_single_burst(tmp_path,monkeypatch):
     for i in range(75,110):
         assert tick(i,50 if i==75 else (3 if i%2 else 1)) not in ('overloaded','growing')
     c.close()
+
+
+def test_unchanged_completed_inputs_do_not_query_pending_history(tmp_path,monkeypatch):
+    c,cfg,d=setup(tmp_path)
+    w=inbox.Collector(c,cfg)
+    p=d/'one.jsonl'
+    p.write_bytes(line(1))
+    w.cycle(NOW)
+    lookups=[]
+    original=inbox.pending_inputs
+    def count(*args):
+        lookups.append(1)
+        return original(*args)
+    monkeypatch.setattr(inbox,'pending_inputs',count)
+    w.cycle(NOW+3000)
+    assert not lookups
+    with p.open('ab') as f:
+        f.write(line(2))
+    w.cycle(NOW+6000)
+    assert len(lookups)==1 and totals(c)==(2,0)
+    assert c.execute('SELECT checked FROM product_feeds').fetchone()[0]==NOW+6000
+    c.close()
