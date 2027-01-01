@@ -214,3 +214,16 @@ def test_upgrade_private_database_files(box):
     mode = outside.stat().st_mode
     (box.data / "soc.db-wal").symlink_to(outside)
     assert upgrade().returncode and outside.stat().st_mode == mode
+
+
+def test_fulldisk_counter_releases_sqlite_before_unmount(tmp_path, monkeypatch):
+    from contextlib import closing
+    from tests import fulldisk
+
+    # Retain a reference as in Python versions with connection cycles.
+    with closing(sqlite3.connect(":memory:")) as handle:
+        handle.execute("CREATE TABLE events(uid TEXT)")
+        monkeypatch.setattr(fulldisk.sqlite3, "connect", lambda *a, **kw: handle)
+        assert fulldisk.count(tmp_path) == (0, 0)
+        with pytest.raises(sqlite3.ProgrammingError):
+            handle.execute("SELECT 1")
