@@ -84,8 +84,13 @@ def measure(root, args):
         worker = Collector(c,dict(product_inboxes=feeds))
     def ingest():
         if auto:
-            for _ in range(max(2,math.ceil(n/20000))):
+            # 한 순회의 시간 예산과 페이지 경계는 실행 환경에 따라 다르다.
+            for _ in range(4+n//500):
                 worker.cycle()
+                if c.execute('SELECT coalesce(sum(added),0) FROM product_batches').fetchone()[0]==n:
+                    break
+            else:
+                raise AssertionError('collection failed to drain')
         else:
             for feed in feeds:
                 k = feed['kind']
