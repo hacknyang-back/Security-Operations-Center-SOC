@@ -1,0 +1,516 @@
+{
+  "base": "b4f86b9223e819f3f9afd91ae975c260d763d096",
+  "collector": "355b50acbce2355a6e88455c8bdc2a5e3b5227f7",
+  "runs": [
+    {
+      "collector": "base",
+      "trial": 1,
+      "kind": "eve",
+      "eps": 2000,
+      "seconds": 301,
+      "segment": 0,
+      "control": false,
+      "pulse": false,
+      "generated": 602000,
+      "live": 565824,
+      "drain": 36176,
+      "stored": 602000,
+      "missing": 0,
+      "duplicates": 0,
+      "writer_s": 301.0,
+      "live_eps": 1879.8,
+      "elapsed": 313.392,
+      "slope": 111.08,
+      "delays": [
+        2516,
+        16545,
+        17773
+      ],
+      "small_ms": [],
+      "cpu": 24.39,
+      "rss": 95.05,
+      "pss": 84.68,
+      "logical": 34125618487,
+      "physical": 20480,
+      "size": 166642895,
+      "ratio": 204.78,
+      "prefix": 33207520463,
+      "hash_ms": 28062.2,
+      "retry_read": 279031035,
+      "retry_ms": 764.8,
+      "lock_ms": 85378.6,
+      "lock_max": 1198.2,
+      "screens": {
+        "/alerts?range=7d": [
+          391,
+          9.36,
+          31.14,
+          55.87
+        ],
+        "/incidents/1?tab=timeline": [
+          391,
+          15.51,
+          48.2,
+          85.1
+        ],
+        "/integrations/events": [
+          391,
+          17.05,
+          53.59,
+          105.79
+        ],
+        "link": [
+          10,
+          6.82,
+          35.34,
+          35.34
+        ]
+      },
+      "load": 2.1962890625
+    },
+    {
+      "collector": "candidate",
+      "trial": 1,
+      "kind": "eve",
+      "eps": 2000,
+      "seconds": 301,
+      "segment": 0,
+      "control": false,
+      "pulse": false,
+      "generated": 602000,
+      "live": 596617,
+      "drain": 5383,
+      "stored": 602000,
+      "missing": 0,
+      "duplicates": 0,
+      "writer_s": 301.0,
+      "live_eps": 1982.1,
+      "elapsed": 303.124,
+      "slope": -5.34,
+      "delays": [
+        1555,
+        2877,
+        3518
+      ],
+      "small_ms": [],
+      "cpu": 20.42,
+      "rss": 92.44,
+      "pss": 81.9,
+      "logical": 24577498289,
+      "physical": 0,
+      "size": 166642881,
+      "ratio": 147.49,
+      "prefix": 24286748667,
+      "hash_ms": 17839.4,
+      "retry_read": 0,
+      "retry_ms": 0.2,
+      "wal_peak": 16777216,
+      "lock_percentiles": [
+        4.38,
+        382.64,
+        434.06
+      ],
+      "lock_ms": 76999.7,
+      "lock_max": 565.2,
+      "screens": {
+        "/alerts?range=7d": [
+          386,
+          7.43,
+          18.02,
+          41.88
+        ],
+        "/incidents/1?tab=timeline": [
+          386,
+          13.19,
+          23.24,
+          50.69
+        ],
+        "/integrations/events": [
+          386,
+          14.39,
+          27.4,
+          44.98
+        ],
+        "link": [
+          10,
+          5.16,
+          28.73,
+          28.73
+        ]
+      },
+      "load": 1.78271484375
+    },
+    {
+      "collector": "base",
+      "trial": 2,
+      "kind": "eve",
+      "eps": 2000,
+      "seconds": 301,
+      "segment": 0,
+      "control": false,
+      "pulse": false,
+      "generated": 602000,
+      "live": 601582,
+      "drain": 418,
+      "stored": 602000,
+      "missing": 0,
+      "duplicates": 0,
+      "writer_s": 301.0,
+      "live_eps": 1998.6,
+      "elapsed": 303.935,
+      "slope": -6.61,
+      "delays": [
+        1503,
+        2881,
+        3130
+      ],
+      "small_ms": [],
+      "cpu": 18.59,
+      "rss": 91.44,
+      "pss": 80.95,
+      "logical": 22670916481,
+      "physical": 8192,
+      "size": 166642895,
+      "ratio": 136.04,
+      "prefix": 22413837841,
+      "hash_ms": 15988.0,
+      "retry_read": 2697426,
+      "retry_ms": 319.8,
+      "wal_peak": 33664552,
+      "lock_percentiles": [
+        5.01,
+        460.68,
+        495.61
+      ],
+      "lock_ms": 60265.1,
+      "lock_max": 574.2,
+      "screens": {
+        "/alerts?range=7d": [
+          387,
+          7.45,
+          20.89,
+          39.27
+        ],
+        "/incidents/1?tab=timeline": [
+          387,
+          13.01,
+          27.19,
+          47.15
+        ],
+        "/integrations/events": [
+          387,
+          14.19,
+          31.64,
+          55.24
+        ],
+        "link": [
+          10,
+          7.75,
+          51.11,
+          51.11
+        ]
+      },
+      "load": 1.5810546875
+    },
+    {
+      "collector": "candidate",
+      "trial": 2,
+      "kind": "eve",
+      "eps": 2000,
+      "seconds": 301,
+      "segment": 0,
+      "control": false,
+      "pulse": false,
+      "generated": 602000,
+      "live": 599571,
+      "drain": 2429,
+      "stored": 602000,
+      "missing": 0,
+      "duplicates": 0,
+      "writer_s": 301.0,
+      "live_eps": 1991.9,
+      "elapsed": 302.219,
+      "slope": 0.38,
+      "delays": [
+        1592,
+        3017,
+        3706
+      ],
+      "small_ms": [],
+      "cpu": 18.67,
+      "rss": 92.57,
+      "pss": 82.06,
+      "logical": 24910359229,
+      "physical": 8192,
+      "size": 166642895,
+      "ratio": 149.48,
+      "prefix": 24595965416,
+      "hash_ms": 17052.2,
+      "retry_read": 37273923,
+      "retry_ms": 471.1,
+      "wal_peak": 16777216,
+      "lock_percentiles": [
+        3.12,
+        328.4,
+        354.95
+      ],
+      "lock_ms": 70477.5,
+      "lock_max": 445.8,
+      "screens": {
+        "/alerts?range=7d": [
+          387,
+          6.84,
+          16.07,
+          38.3
+        ],
+        "/incidents/1?tab=timeline": [
+          387,
+          11.87,
+          19.56,
+          40.71
+        ],
+        "/integrations/events": [
+          387,
+          13.37,
+          21.77,
+          44.51
+        ],
+        "link": [
+          10,
+          5.13,
+          27.96,
+          27.96
+        ]
+      },
+      "load": 1.892578125
+    },
+    {
+      "collector": "candidate",
+      "trial": 1,
+      "rows": 1000000,
+      "mode": "auto",
+      "epoch": 1798787104,
+      "load": 1.78271484375,
+      "startup_s": 0.763,
+      "ingest_s": 130.931,
+      "during_ms": [
+        19.96,
+        65.3
+      ],
+      "samples": 248,
+      "db_mib": 408.66,
+      "wal_mib": 16.0,
+      "unchanged_ms": [
+        27.96,
+        31.52
+      ],
+      "all": [
+        19.73,
+        25.8
+      ],
+      "FAC": [
+        18.42,
+        24.41
+      ],
+      "KSC": [
+        17.6,
+        63.77
+      ],
+      "24h": [
+        18.24,
+        26.77
+      ],
+      "7d": [
+        17.74,
+        22.09
+      ],
+      "empty": [
+        10.74,
+        11.56
+      ],
+      "link": [
+        6.86,
+        8.53
+      ],
+      "append100": 62.45,
+      "repeat1000": 85.47,
+      "idle_cpu_pct": 1.0,
+      "web_pss_peak": [
+        69.81,
+        80.48
+      ],
+      "writer_peak_mib": 122.8
+    },
+    {
+      "collector": "base",
+      "trial": 1,
+      "rows": 1000000,
+      "mode": "auto",
+      "epoch": 1798787104,
+      "load": 2.017578125,
+      "startup_s": 0.927,
+      "ingest_s": 123.08,
+      "during_ms": [
+        19.77,
+        49.66
+      ],
+      "samples": 235,
+      "db_mib": 408.55,
+      "wal_mib": 29.32,
+      "unchanged_ms": [
+        28.97,
+        32.12
+      ],
+      "all": [
+        17.18,
+        23.8
+      ],
+      "FAC": [
+        18.04,
+        21.14
+      ],
+      "KSC": [
+        14.71,
+        17.14
+      ],
+      "24h": [
+        14.29,
+        16.42
+      ],
+      "7d": [
+        15.0,
+        18.12
+      ],
+      "empty": [
+        9.33,
+        11.22
+      ],
+      "link": [
+        6.56,
+        225.15
+      ],
+      "append100": 53.42,
+      "repeat1000": 75.27,
+      "idle_cpu_pct": 0.806,
+      "web_pss_peak": [
+        70.18,
+        80.88
+      ],
+      "writer_peak_mib": 121.43
+    },
+    {
+      "collector": "candidate",
+      "trial": 2,
+      "rows": 1000000,
+      "mode": "auto",
+      "epoch": 1798787104,
+      "load": 1.892578125,
+      "startup_s": 0.525,
+      "ingest_s": 112.843,
+      "during_ms": [
+        15.68,
+        43.27
+      ],
+      "samples": 217,
+      "db_mib": 408.78,
+      "wal_mib": 16.0,
+      "unchanged_ms": [
+        20.18,
+        20.93
+      ],
+      "all": [
+        12.32,
+        14.51
+      ],
+      "FAC": [
+        12.97,
+        39.66
+      ],
+      "KSC": [
+        11.67,
+        12.75
+      ],
+      "24h": [
+        12.63,
+        13.43
+      ],
+      "7d": [
+        12.17,
+        14.05
+      ],
+      "empty": [
+        7.38,
+        8.04
+      ],
+      "link": [
+        4.67,
+        5.46
+      ],
+      "append100": 45.23,
+      "repeat1000": 63.94,
+      "idle_cpu_pct": 0.905,
+      "web_pss_peak": [
+        69.89,
+        80.59
+      ],
+      "writer_peak_mib": 123.06
+    },
+    {
+      "collector": "base",
+      "trial": 2,
+      "rows": 1000000,
+      "mode": "auto",
+      "epoch": 1798787104,
+      "load": 1.8759765625,
+      "startup_s": 0.605,
+      "ingest_s": 103.855,
+      "during_ms": [
+        16.09,
+        49.84
+      ],
+      "samples": 199,
+      "db_mib": 407.92,
+      "wal_mib": 31.37,
+      "unchanged_ms": [
+        20.18,
+        21.4
+      ],
+      "all": [
+        13.11,
+        14.97
+      ],
+      "FAC": [
+        12.28,
+        13.72
+      ],
+      "KSC": [
+        12.31,
+        13.92
+      ],
+      "24h": [
+        12.12,
+        39.59
+      ],
+      "7d": [
+        13.55,
+        15.61
+      ],
+      "empty": [
+        8.21,
+        11.43
+      ],
+      "link": [
+        6.37,
+        211.5
+      ],
+      "append100": 53.42,
+      "repeat1000": 66.98,
+      "idle_cpu_pct": 0.767,
+      "web_pss_peak": [
+        70.03,
+        80.71
+      ],
+      "writer_peak_mib": 123.32
+    }
+  ]
+}

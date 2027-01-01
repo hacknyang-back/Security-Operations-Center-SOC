@@ -1,0 +1,1251 @@
+{
+  "metrics": {
+    "_totals": {
+      "CONFIDENCE.HIGH": 89,
+      "CONFIDENCE.LOW": 29,
+      "CONFIDENCE.MEDIUM": 36,
+      "CONFIDENCE.UNDEFINED": 0,
+      "SEVERITY.HIGH": 0,
+      "SEVERITY.LOW": 92,
+      "SEVERITY.MEDIUM": 62,
+      "SEVERITY.UNDEFINED": 0,
+      "loc": 11199,
+      "nosec": 0,
+      "skipped_tests": 0
+    }
+  },
+  "results": [
+    {
+      "filename": "scripts/bench.py",
+      "line_number": 35,
+      "test_id": "B311",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/bench.py",
+      "line_number": 109,
+      "test_id": "B311",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/capture/academy.py",
+      "line_number": 5,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/capture/academy.py",
+      "line_number": 49,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/capture/dbq.py",
+      "line_number": 6,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/capture/web.py",
+      "line_number": 8,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/detection_cost.py",
+      "line_number": 30,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 20,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 79,
+      "test_id": "B311",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 107,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 107,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 116,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 156,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 206,
+      "test_id": "B105",
+      "test_name": "hardcoded_password_string",
+      "issue_severity": "LOW",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 207,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 227,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/perf.py",
+      "line_number": 238,
+      "test_id": "B311",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 5,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 17,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 17,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 48,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 67,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 68,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 94,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 110,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 115,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 116,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_contract.py",
+      "line_number": 117,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 100,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 113,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 135,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 140,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 157,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 169,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 170,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 187,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 188,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 189,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_perf.py",
+      "line_number": 192,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 51,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 134,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 142,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 235,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 244,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 256,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 258,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_rates.py",
+      "line_number": 262,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 127,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 139,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 148,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 154,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 156,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 181,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 184,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 185,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_soak.py",
+      "line_number": 195,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_stream.py",
+      "line_number": 59,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_stream.py",
+      "line_number": 93,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/product_stream.py",
+      "line_number": 124,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 7,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 30,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 79,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 102,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 102,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 234,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 234,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 237,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 237,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/host_checks.py",
+      "line_number": 285,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "scripts/security/image_checks.py",
+      "line_number": 12,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/image_checks.py",
+      "line_number": 35,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/image_checks.py",
+      "line_number": 35,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/image_checks.py",
+      "line_number": 82,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/image_checks.py",
+      "line_number": 89,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/image_checks.py",
+      "line_number": 89,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/static_checks.py",
+      "line_number": 5,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/static_checks.py",
+      "line_number": 18,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/static_checks.py",
+      "line_number": 18,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/static_checks.py",
+      "line_number": 86,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/static_checks.py",
+      "line_number": 86,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/static_checks.py",
+      "line_number": 137,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/security/static_checks.py",
+      "line_number": 137,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/workload.py",
+      "line_number": 12,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/workload.py",
+      "line_number": 41,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/workload.py",
+      "line_number": 57,
+      "test_id": "B607",
+      "test_name": "start_process_with_partial_path",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "scripts/workload.py",
+      "line_number": 57,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "soc/academy/assessment.py",
+      "line_number": 31,
+      "test_id": "B311",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "soc/ai.py",
+      "line_number": 12,
+      "test_id": "B404",
+      "test_name": "blacklist",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "soc/ai.py",
+      "line_number": 171,
+      "test_id": "B603",
+      "test_name": "subprocess_without_shell_equals_true",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "soc/ai.py",
+      "line_number": 244,
+      "test_id": "B106",
+      "test_name": "hardcoded_password_funcarg",
+      "issue_severity": "LOW",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/ai.py",
+      "line_number": 245,
+      "test_id": "B106",
+      "test_name": "hardcoded_password_funcarg",
+      "issue_severity": "LOW",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/ai.py",
+      "line_number": 246,
+      "test_id": "B106",
+      "test_name": "hardcoded_password_funcarg",
+      "issue_severity": "LOW",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/auth.py",
+      "line_number": 45,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 48,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 67,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 86,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 196,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 208,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 225,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 236,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 259,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 283,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 313,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 314,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/correlate.py",
+      "line_number": 407,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/db.py",
+      "line_number": 320,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/db.py",
+      "line_number": 320,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/detection.py",
+      "line_number": 284,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/incidents.py",
+      "line_number": 37,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/incidents.py",
+      "line_number": 185,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/incidents.py",
+      "line_number": 194,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/incidents.py",
+      "line_number": 197,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/maskcheck.py",
+      "line_number": 40,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/maskcheck.py",
+      "line_number": 145,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/maskcheck.py",
+      "line_number": 163,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/maskcheck.py",
+      "line_number": 181,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/masking.py",
+      "line_number": 102,
+      "test_id": "B101",
+      "test_name": "assert_used",
+      "issue_severity": "LOW",
+      "issue_confidence": "HIGH"
+    },
+    {
+      "filename": "soc/product_inbox.py",
+      "line_number": 218,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/products.py",
+      "line_number": 256,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/invest.py",
+      "line_number": 135,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/invest.py",
+      "line_number": 390,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/ops.py",
+      "line_number": 45,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/ops.py",
+      "line_number": 177,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/products.py",
+      "line_number": 126,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/products.py",
+      "line_number": 146,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/respond.py",
+      "line_number": 53,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/routes/system.py",
+      "line_number": 143,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 180,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 183,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 262,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 300,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 317,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 328,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 351,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 369,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 373,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 383,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 397,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 408,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 435,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 440,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 537,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 567,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 567,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 567,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 637,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "MEDIUM"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 712,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 782,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 798,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 804,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 876,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 880,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/store.py",
+      "line_number": 882,
+      "test_id": "B608",
+      "test_name": "hardcoded_sql_expressions",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "LOW"
+    },
+    {
+      "filename": "soc/webcore.py",
+      "line_number": 378,
+      "test_id": "B704",
+      "test_name": "markupsafe_markup_xss",
+      "issue_severity": "MEDIUM",
+      "issue_confidence": "HIGH"
+    }
+  ]
+}
