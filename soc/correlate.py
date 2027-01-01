@@ -60,7 +60,7 @@ def _sparse_key(a):
 
 
 def _irregular(c, a, members, lo, at):
-    if any(m["rule_id"]!="5710" or not m["user"] for m in members) or not detection.sparse(members):
+    if not detection.sparse(members):
         return False
     _,cond,args = _sparse_key(a)
     return not c.execute(f"SELECT 1 FROM ev.events WHERE {cond} AND test=0 AND kind='alert' "
@@ -95,7 +95,7 @@ RULES = [
      "members": "rule_level>=7 AND ifnull(rule_groups,'') NOT LIKE '%,sca,%'"},
     {"id": "auth_sparse", "name": "비정기적인 미등록 계정 시도 · 조사 후보", "window":86400,
      "threshold":3, "fresh":True, "desc":"한 자산·출발지에서 24시간 안에 없는 계정 3개 이상, 간격 불규칙, 성공 관측 없음",
-     "match": lambda a: a["rule_id"]=="5710" and is_fail(a) and all(a[k] for k in ("src_ip","user","agent_id","agent_name")),
+     "match": lambda a: a["rule_id"] in detection.SSH_FAILURES and is_fail(a) and all(a[k] for k in ("src_ip","user","agent_id","agent_name")),
      "key":_sparse_key, "members":_fail_sql, "ok":_irregular},
 ]
 AUTH = [r["id"] for r in RULES if r["id"].startswith("auth_")]      # 같은 출발지의 인증 계열은 한 공격이다
@@ -127,9 +127,19 @@ def evaluate(c, a, stale=None, seen=None):
             key, cond, params = r["key"](a)
             if not key or r.get("fresh") and _taken(c, a, r):
                 continue
-            got = _judge(c, r, a, a, key, cond, params, stale)
-            for b in _later(c, r, a, cond, params, r["members"],24 if r["id"]=="auth_sparse" else None) if got is None and seen is not None and a["ts"] < seen else ():
-                got = got or _judge(c, r, a, b, key, cond, params, stale)
+            late = seen is not None and a["ts"] < seen
+            if late and r["id"] == "auth_sparse":
+                # Judge the full known sequence before accepting a shorter prefix.
+                # A 24th later failure already takes us outside the sparse range.
+                after = _later(c, r, a, cond, params, r["members"], 24)
+                got = _judge(c, r, a, after[-1] if after else a, key, cond, params, stale)
+            else:
+                got = _judge(c, r, a, a, key, cond, params, stale)
+                if late and got is None:
+                    for b in _later(c, r, a, cond, params, r["members"]):
+                        got = _judge(c, r, a, b, key, cond, params, stale)
+                        if got:
+                            break
         elif r.get("trigger") and seen is not None and a["ts"] < seen and is_fail(a):      # 성공이 먼저 오고 그 앞의 실패가 늦게 왔다
             key, cond, params = r["key"](a)
             got = None

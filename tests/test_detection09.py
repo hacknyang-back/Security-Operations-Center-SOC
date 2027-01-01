@@ -295,3 +295,15 @@ def test_web_connection_never_reuses_another_root(tmp_path,monkeypatch):
         assert not c.execute('SELECT 1 FROM incidents').fetchone()
         incidents.create(c,'local','manual','test')
     c.close()
+
+
+@pytest.mark.parametrize('order',[(0,1,2,3,4),(0,4,1,3,2)])
+def test_sparse_keeps_known_account_failures_in_the_same_series(lab,order):
+    c,add=lab
+    labels=['5710','5710','5710','5760','5716']
+    times=[0,68,119,177,246]
+    uids=[add(i,labels[i],str(i),times[i],
+              rule={'id':labels[i],'level':5,'groups':['authentication_failed']}) for i in order]
+    correlate.run_once(c)
+    assert [r[0] for r in c.execute("SELECT corr_rule FROM incidents")]==['auth_sparse']
+    assert {r[0] for r in c.execute('SELECT event_uid FROM evidence')}==set(uids)

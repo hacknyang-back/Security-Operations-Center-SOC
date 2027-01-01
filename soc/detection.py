@@ -239,6 +239,9 @@ def apply(c,rows):
             db.rollback(c)
 
 
+SSH_FAILURES = ("5710", "5716", "5760")
+
+
 def assess(rows):
     """A single-source sparse authentication hypothesis. Clear means no such link."""
     if not rows or any(not r.get('rule_id') for r in rows):
@@ -250,14 +253,18 @@ def assess(rows):
         return 'hold'
     if len(sources)!=1:
         return 'clear'
-    if any(r['rule_id']!='5710' or not r.get('user') for r in rows):
+    if any(not r.get('user') or r.get('ts') is None for r in rows):
         return 'hold'
     return 'investigate' if sparse(rows) else 'hold'
 
 
 def sparse(rows):
     """A review signal, never proof of compromise. The caller isolates one asset and source."""
-    if not 3<=len(rows)<=24 or len({r['user'] for r in rows if r['user']})<3:
+    if not 3<=len(rows)<=24 or any(r['rule_id'] not in SSH_FAILURES or not r['user'] for r in rows):
+        return False
+    # Count unknown accounts only for the threshold, but measure spacing on the
+    # entire failure sequence. Otherwise a subset of a scheduled job looks irregular.
+    if len({r['user'] for r in rows if r['rule_id']=='5710'})<3:
         return False
     stamps=sorted(r['ts'] for r in rows)
     gaps=[b-a for a,b in zip(stamps,stamps[1:])]
