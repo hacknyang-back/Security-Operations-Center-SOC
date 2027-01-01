@@ -1,10 +1,11 @@
-"""python -m scripts.product_soak [--seconds 3600]. 임시 DB·합성 자료·루프백 HTTPS만 쓴다."""
+"""python -m scripts.product_soak [--seconds 3600] [--continuous]. 임시 DB·합성 자료·루프백 HTTPS만 쓴다."""
 import argparse
 import json
 import os
 import re
 import secrets
 import time
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -56,7 +57,20 @@ def append(root, i, expected):
             expected.add((kind,str(i)))
 
 
-def run(folder, duration):
+def stream(root, start, count, stop, generated):
+    """다른 시험 파일과 별개로 같은 폴더에 100ms마다 한 줄씩 쓴다."""
+    with (root/'eve/hot.jsonl').open('ab',buffering=0) as f:
+        for i in range(count):
+            if stop.wait(max(0,start+i/10-time.monotonic())):
+                return
+            sid = 100000+i
+            row = dict(EVE,timestamp=datetime.now(timezone.utc).isoformat(),
+                       alert=dict(EVE['alert'],signature_id=sid))
+            f.write(raw(row)+b'\n')
+            generated.add(('eve','SID '+str(sid)))
+
+
+def run(folder, duration, continuous=False):
     tree = Tree('soak','.',folder,19479)
     root = Path(tree.dir)
     c, feeds = prepare(tree)
@@ -64,7 +78,9 @@ def run(folder, duration):
     auth.create_user(c,'observer',password,'admin')
     with open(tree.cfg,'a') as cfg:
         cfg.write('product_inboxes: '+json.dumps(feeds)+'\n')
-    expected = set()
+    expected, generated = set(), set()
+    count = max(0,(duration-15)*10) if continuous else 0
+    writer,stop = None,threading.Event()
     try:
         tree.start('web')
         proc = tree.proc['web']
@@ -73,6 +89,9 @@ def run(folder, duration):
             page = client.get(URL)
             token = re.search('<meta name="csrf" content="([^"]+)"',page.text)[1]
             start = time.monotonic()
+            if count:
+                writer = threading.Thread(target=stream,args=(root,start,count,stop,generated))
+                writer.start()
             tick = pauses = 0
             last = (start,tree.usage()['web'][0])
             while True:
@@ -99,7 +118,7 @@ def run(folder, duration):
                     print(json.dumps(dict(seconds=round(elapsed,3),pid=proc.pid,pss=round(pss,2),peak=round(rss,2),
                         cpu_pct=round(100*(cpu-last[1])/(current-last[0]),3) if tick else None,cpu_seconds=cpu,
                         handles=len(os.listdir(f'/proc/{proc.pid}/fd')),db=(root/'soc.db').stat().st_size,
-                        wal=(root/'soc.db-wal').stat().st_size,events=len(delays),expected=len(expected),
+                        wal=(root/'soc.db-wal').stat().st_size,events=len(delays),expected=len(expected)+len(generated),
                         dup=duplicates or 0,errors=errors or 0,pauses=pauses,
                         p95_ms=delays[int(.95*len(delays))] if delays else None,max_ms=max(delays,default=0),
                         https_ms=round(page.elapsed.total_seconds()*1000,2))),flush=True)
@@ -107,10 +126,17 @@ def run(folder, duration):
                 if elapsed>=duration:
                     break
                 tick += 1
+        if writer:
+            writer.join(1)
+            assert not writer.is_alive() and len(generated)==count
+            expected.update(generated)
         observed = [tuple(r) for r in c.execute('SELECT kind,coalesce(external_id,detail) FROM product_events')]
         assert set(observed)==expected and len(observed)==len(expected), (expected-set(observed),len(observed))
         assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
     finally:
+        stop.set()
+        if writer:
+            writer.join()
         children = list(tree.proc.values())
         tree.stop()
         c.close()
@@ -123,6 +149,7 @@ def run(folder, duration):
 if __name__=='__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--seconds',default=3600,type=int)
+    parser.add_argument('--continuous',action='store_true')
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        run(tmp,args.seconds)
+        run(tmp,args.seconds,args.continuous)
