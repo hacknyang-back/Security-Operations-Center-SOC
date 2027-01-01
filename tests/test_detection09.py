@@ -192,3 +192,22 @@ def test_designer_roundtrip_and_reorder():
             order[1],order[2]=order[2],order[1]
             with pytest.raises(ValueError):
                 designer.edit(body,pb['id'],order,when)
+
+
+def test_irregular_unknown_sample_from_a_regular_hourly_sequence(lab):
+    c,add=lab
+    for i in range(25):
+        add(i,'5710' if i in (0,1,4,11,13,23) else '5716',str(i),i*60)
+    correlate.run_once(c)
+    assert [r[0] for r in c.execute("SELECT corr_rule FROM incidents")]==['auth_slow']
+    assert c.execute("SELECT count(*) FROM evidence").fetchone()[0]==25
+
+
+@pytest.mark.parametrize("times,expected",[(list(range(160,182)),"auth_bruteforce"),(list(range(200,1300,50)),"auth_slow")])
+def test_sparse_becomes_volume_without_a_second_incident(lab,times,expected):
+    c,add=lab
+    for i,m in enumerate([0,45,151]+times):
+        add(i,'5710',str(i),m)
+    correlate.run_once(c)
+    assert [r[0] for r in c.execute("SELECT corr_rule FROM incidents")]==[expected]
+    assert c.execute("SELECT count(*) FROM evidence").fetchone()[0]==25

@@ -60,7 +60,7 @@ def _sparse_key(a):
 
 
 def _irregular(c, a, members, lo, at):
-    if not detection.sparse(members):
+    if any(m["rule_id"]!="5710" or not m["user"] for m in members) or not detection.sparse(members):
         return False
     _,cond,args = _sparse_key(a)
     return not c.execute(f"SELECT 1 FROM ev.events WHERE {cond} AND test=0 AND kind='alert' "
@@ -96,7 +96,7 @@ RULES = [
     {"id": "auth_sparse", "name": "비정기적인 미등록 계정 시도 · 조사 후보", "window":86400,
      "threshold":3, "fresh":True, "desc":"한 자산·출발지에서 24시간 안에 없는 계정 3개 이상, 간격 불규칙, 성공 관측 없음",
      "match": lambda a: a["rule_id"]=="5710" and is_fail(a) and all(a[k] for k in ("src_ip","user","agent_id","agent_name")),
-     "key":_sparse_key, "members":"rule_id='5710' AND user IS NOT NULL AND "+_fail_sql, "ok":_irregular},
+     "key":_sparse_key, "members":_fail_sql, "ok":_irregular},
 ]
 AUTH = [r["id"] for r in RULES if r["id"].startswith("auth_")]      # 같은 출발지의 인증 계열은 한 공격이다
 _AUTH_IN = "corr_rule IN (" + ",".join(f"'{x}'" for x in AUTH) + ")"
@@ -128,7 +128,7 @@ def evaluate(c, a, stale=None, seen=None):
             if not key or r.get("fresh") and _taken(c, a, r):
                 continue
             got = _judge(c, r, a, a, key, cond, params, stale)
-            for b in _later(c, r, a, cond, params, r["members"]) if got is None and seen is not None and a["ts"] < seen else ():
+            for b in _later(c, r, a, cond, params, r["members"],24 if r["id"]=="auth_sparse" else None) if got is None and seen is not None and a["ts"] < seen else ():
                 got = got or _judge(c, r, a, b, key, cond, params, stale)
         elif r.get("trigger") and seen is not None and a["ts"] < seen and is_fail(a):      # 성공이 먼저 오고 그 앞의 실패가 늦게 왔다
             key, cond, params = r["key"](a)
@@ -144,7 +144,10 @@ def evaluate(c, a, stale=None, seen=None):
 
 def _taken(c, a, r):
     """앞의 다른 규칙이 이미 사건에 넣은 경보인가. 창이 하루인 규칙이 그런 경보마다 하루치를 읽지 않게 먼저 본다."""
-    return c.execute("SELECT 1 FROM alert_state s JOIN incidents i ON i.id=s.incident_id WHERE s.uid=? AND i.corr_rule IS NOT ?", (a["uid"], r["id"])).fetchone()
+    return c.execute("""SELECT 1 FROM alert_state s JOIN incidents i ON i.id=s.incident_id
+                      WHERE s.uid=? AND i.corr_rule IS NOT ? AND NOT
+                      (?='auth_slow' AND i.corr_rule IS 'auth_sparse' AND i.status IN ('new','investigating'))""",
+                     (a["uid"],r["id"],r["id"])).fetchone()
 
 
 def _later(c, r, a, cond, params, members, limit=None):
@@ -171,6 +174,16 @@ def _judge(c, r, a, end, key, cond, params, stale):
     # 억제된 경보는 근거에서 뺀다. 200건을 고른 뒤에 빼면 억제된 것이 쏟아질 때 진짜 근거가 밀려난다. 아직 처리하지 않은 뒤쪽 줄(id)도 세지 않는다: 억제할 것인지 아직 모른다
     own = c.execute("SELECT id FROM incidents WHERE corr_rule=? AND corr_key=? AND status!='closed' AND ifnull(last_event_ts,created)>=?"
                     " AND ifnull(first_event_ts,created)<=? ORDER BY id DESC LIMIT 1", (r["id"], key, lo, at + r["window"] * 1000)).fetchone()
+    # A sparse review may later cross the ordinary volume threshold. Keep its evidence
+    # eligible on the same asset and upgrade that one open incident in place.
+    candidate = None
+    if not own and r["id"] in ("auth_slow","auth_bruteforce","auth_fail_then_success") and a["src_ip"]:
+        sparse_key = _sparse_key(a)[0]
+        candidate = c.execute("""SELECT id FROM incidents WHERE corr_rule='auth_sparse' AND corr_key=?
+                     AND status IN ('new','investigating') AND last_event_ts>=? AND first_event_ts<=?
+                     ORDER BY id DESC LIMIT 1""",(sparse_key,max(at-86400000,(closed or 0)+1),at)).fetchone()
+        if candidate:
+            own=candidate
     taken = f"OR (s.incident_id IS NOT NULL AND s.incident_id IS NOT {own['id'] if own else 'NULL'})" if r.get("fresh") else ""
     within, args = (f"FROM ev.events e WHERE kind='alert' AND test=0 AND ts BETWEEN ? AND ? AND id<=? AND {cond} AND {r['members']}"
                     f" AND NOT EXISTS (SELECT 1 FROM alert_state s WHERE s.uid=e.uid AND (s.suppressed_by IS NOT NULL {taken}))",
@@ -188,6 +201,10 @@ def _judge(c, r, a, end, key, cond, params, stale):
         n = len({m[kind] for m in members})
     if n < r["threshold"] or r.get("ok") and not r["ok"](c, a, members, lo, at):
         return None
+    if candidate:
+        c.execute("UPDATE incidents SET corr_rule=?,corr_key=?,title=? WHERE id=?",
+                  (r["id"],key,incidents.mask(_title(r,key))[0],candidate["id"]))
+        incidents.tl(c,candidate["id"],"analysis","correlation",r["name"],"automation")
     uids = [m["uid"] for m in members] + [a["uid"], end["uid"]]
     join = None if own or not auth_rule else c.execute(      # 같은 출발지의 인증 계열 사건이 열려 있으면 거기에 잇는다. 사람이 '격리됨'으로 둔 것은 건드리지 않는다: 그 뒤의 일은 새로 알려야 한다
         f"SELECT id, corr_rule FROM incidents WHERE {_AUTH_IN} AND corr_key=? AND status IN ('new','investigating') AND ifnull(last_event_ts,created)>=?"
