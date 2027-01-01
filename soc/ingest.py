@@ -17,7 +17,7 @@ import sqlite3
 import time
 import zlib
 
-from . import config, db, maskcheck
+from . import alert_hours, config, db, maskcheck
 from .normalize import INSERT_SQL, normalize
 
 log = logging.getLogger("hnsoc.ingest")
@@ -35,8 +35,12 @@ UNREADABLE = (OSError, EOFError, zlib.error)  # 없는 파일·권한, 잘린 gz
 def head_hash_of(f):
     """파일 정체성: 첫 줄의 sha256 (rename·gzip 후에도 유지됨). 첫 줄이 아직 완성되지 않았으면 None. 첫 줄이 끝없이 길면 앞 HEAD_MAX 바이트로 정한다."""
     f.seek(0)
-    head = f.readline(HEAD_MAX)  # read()는 뒤가 잘린 gzip에서 앞부분까지 못 읽는다
-    return hashlib.sha256(head[:-1] if head.endswith(b"\n") else head).hexdigest()[:16] if head.endswith(b"\n") or len(head) == HEAD_MAX else None
+    return head_hash_bytes(f.readline(HEAD_MAX))  # 잘린 gzip도 가능한 첫 줄까지 읽는다
+
+
+def head_hash_bytes(data):
+    first, newline, _ = data[:HEAD_MAX].partition(b"\n")
+    return hashlib.sha256(first).hexdigest()[:16] if newline or len(first) == HEAD_MAX else None
 
 
 def blank(b):
@@ -260,10 +264,14 @@ class Tail:
         if self.missed:
             return self._poll_missed()
         want, back = self.max_read, len(self.mark)
+        # A skipped oversized line can leave exactly the same NUL tail after
+        # copytruncate. Verify its first line as well, without buffered seeks.
+        ambiguous = back and blank(self.mark)
         while True:
             # 읽은 자리는 줄을 읽은 뒤에 견준다: 먼저 견주면 그 사이에 잘린 것을 모른다. 한 번에 읽어 나누지 않는 것은 8 MB를 한 벌 더 두지 않으려는 것이다
             data = os.pread(self.f.fileno(), want, self.offset)      # f.read()는 버퍼에 남은 잘리기 전의 내용을 돌려줄 수 있다
-            if os.pread(self.f.fileno(), back, self.offset - back) != self.mark:      # 같은 파일(inode)인데 읽은 자리의 내용이 다르다: 잘렸거나(copytruncate) 새로 쓰였다
+            if (os.pread(self.f.fileno(), back, self.offset - back) != self.mark or
+                    ambiguous and self.head and head_hash_bytes(os.pread(self.f.fileno(), HEAD_MAX, 0)) != self.head):      # 같은 파일(inode)인데 읽은 자리의 내용이 다르다: 잘렸거나(copytruncate) 새로 쓰였다
                 self._error(self.offset, "file truncated or rewritten; reading again from 0, lines written before that may be lost", "")
                 self.offset, self.mark, self.head = 0, b"", None
                 old, self.f = self.f, open(os.dup(self.f.fileno()), "rb")      # 버퍼를 버린다: 그대로 두면 첫 줄(파일의 정체)을 잘리기 전의 것으로 읽는다
@@ -273,11 +281,15 @@ class Tail:
                 break
             want = min(want * 2, MAX_LINE)  # max_read보다 긴 한 줄: 줄 끝이 보일 때까지만 확장
         before, start = self.total, self.offset
+        if start == 0:
+            # While draining older files, the new file may have been rewritten
+            # without changing inode. Bind the UID to the bytes we actually read.
+            self.head = head_hash_bytes(data)
         if len(data) >= MAX_LINE and b"\n" not in data:
             self._skip(len(data))
         elif data:
-            if self.head is None:
-                self.head = head_hash_of(self.f)
+            if self.head is None and start:
+                self.head = head_hash_bytes(os.pread(self.f.fileno(), HEAD_MAX, 0))
             try:
                 self.offset = self._ingest_chunk(data, self.offset, self.head, again=self.again.get(self.path))
             finally:      # 도중에 DB 오류가 나도 저장된 데까지는 나아갔다
@@ -331,6 +343,7 @@ class Tail:
                 said = {(r[0], r[1]) for r in self.c.execute("SELECT offset, line FROM ingest_errors WHERE line!='' AND ts>=? AND path=? AND offset BETWEEN ? AND ?",
                                                              (again, self.path, errs[0][2], errs[-1][2]))}
                 errs = [e for e in errs if (e[2], e[4]) not in said]
+            before = self.total, self.errors, self.last_event_ts, self.last_ingest_at
             self.c.execute("BEGIN IMMEDIATE")
             try:
                 inserted = self.c.executemany(INSERT_SQL, rows).rowcount if rows else 0
@@ -342,8 +355,10 @@ class Tail:
                     self.c.executemany("INSERT INTO ingest_errors(ts,path,offset,error,line) VALUES (?,?,?,?,?)", errs)
                 self.total += inserted
                 self.errors += len(errs)
-                if rows:
-                    self.last_event_ts = rows[-1][2]
+                if inserted:
+                    # 마지막 줄이 재반입이면 이번 트랜잭션에서 실제 추가한 마지막 행을 쓴다.
+                    self.last_event_ts = rows[-1][2] if inserted == len(rows) else self.c.execute(
+                        "SELECT ts FROM events ORDER BY id DESC LIMIT 1").fetchone()[0]
                     self.last_ingest_at = now
                 self._save_checkpoint(inode or self.inode, base + pos, file_id, data[max(0, pos - MARK):pos])
                 self._status_row(lag=None)
@@ -351,8 +366,7 @@ class Tail:
                 if inode is None:
                     self.offset = base + pos
             except BaseException:
-                self.total -= inserted
-                self.errors -= len(errs)
+                self.total, self.errors, self.last_event_ts, self.last_ingest_at = before
                 db.rollback(self.c)
                 raise
             if pos == start:
@@ -453,6 +467,7 @@ def run(cfg=None, once=False):
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
     signal.signal(signal.SIGINT, lambda *_: stop.append(1))
     last_status = last_ret = time.monotonic()
+    next_hours = 0
     counts = [0] * len(tails)
     log.info("ingest started: %s", [t.path for t in tails])
     while not stop:
@@ -497,6 +512,17 @@ def run(cfg=None, once=False):
                         raise
             except sqlite3.OperationalError as e:
                 log.error("mask check: %s", e)
+        if now >= next_hours and (n == 0 or now - last_status < 0.1):
+            try:
+                if once and n == 0:
+                    while alert_hours.fill(c, db.now_ms()):
+                        pass
+                elif not once and not left:
+                    left = alert_hours.fill(c, db.now_ms(), 1 if n else 12)
+                    if not left:
+                        next_hours = now + 30
+            except sqlite3.OperationalError as e:
+                log.error("alert hours: %s", e)
         if once:
             if n == 0:
                 break

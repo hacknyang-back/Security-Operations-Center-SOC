@@ -65,7 +65,7 @@ PY
       for n in soc.db events.db; do
         [ -f "$d/$n" ] || continue
         for s in "" -wal -shm; do if [ -e "$data/$n$s" ]; then mv "$data/$n$s" "$keep/"; fi; done   # 현재 상태는 지우지 않고 옮겨 둔다
-        chmod 0640 "$d/$n"; mv "$d/$n" "$data/$n"
+        chmod 0600 "$d/$n"; mv "$d/$n" "$data/$n"
       done
       if [ -d "$d/playbooks" ]; then
         mkdir -p "$data/playbooks"

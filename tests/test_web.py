@@ -1122,6 +1122,11 @@ FAULTS = ["반입기가 멈춤", "반입이 밀림", "파일을 열지 못함", 
 @pytest.mark.parametrize("fault", FAULTS)
 def test_a_broken_part_is_never_shown_as_all_clear(calm, fault, monkeypatch):
     s, w, ev, status = calm
+    if fault == "상관분석이 멈춤":
+        # 실제 앱의 5초 주기 작업자가 화면 확인 도중 장애를 해소하지 않도록 한다.
+        from soc import auth, correlate
+        monkeypatch.setattr(correlate, "run_once", lambda *a, **k: 0)
+        cursor = auth.setting(s["db"], "corr_cursor")
     broken(fault, w, ev, status, s)
     page, text = overview(s)
     assert "수집 이상 없음" not in text and UNSURE in text, fault
@@ -1132,6 +1137,19 @@ def test_a_broken_part_is_never_shown_as_all_clear(calm, fault, monkeypatch):
     foot = page[page.index('<footer class="hn-statusbar">'):]
     assert re.search(r'class="dot (warn|down)"', foot), fault      # 모든 화면의 아래 줄에서도 보인다
     assert "정상입니다" not in s["admin"].get(EMPTY[0]).text
+    if fault == "상관분석이 멈춤":
+        from soc import store
+        assert auth.setting(s["db"], "corr_cursor") == cursor
+        assert store.waiting_for_correlation(s["db"], cursor) is not None
+
+
+def test_correlation_warning_clears_after_actual_processing(calm):
+    from soc import auth, correlate, store
+    s, w, ev, status = calm
+    broken("상관분석이 멈춤", w, ev, status, s)
+    correlate.run_once(s["db"])
+    assert store.waiting_for_correlation(s["db"], auth.setting(s["db"], "corr_cursor")) is None
+    assert UNSURE not in s["admin"].get(EMPTY[0]).text
 
 
 def test_live_view_does_not_claim_zero_delay_when_ingest_is_dead(calm):
@@ -1335,3 +1353,465 @@ def test_unreadable_lines_neither_hide_a_gap_nor_go_unmentioned(calm):
         assert "ie_gap" in plan      # 모든 화면이 부른다
     finally:
         ev.execute("DELETE FROM ingest_errors")
+
+
+def test_readonly_import_and_manual_link(site):
+    from tests.test_products import LAC, raw
+    from soc import incidents
+    c = site['db']
+    a, v, analyst = (site[k] for k in ('admin','viewer','analyst'))
+    path = '/integrations/events'
+    files = {'file':('audit.json',raw({'items':[LAC]}),'application/json')}
+    values = lambda cl: {'kind':'lac','_csrf':cl.csrf}
+    assert v.post(path+'/preview',data=values(v),files=files).status_code==403
+    assert a.post(path+'/preview',data={'kind':'lac'},files=files).status_code==403
+    preview = a.post(path+'/preview',data=values(a),files=files)
+    assert preview.status_code == 200, preview.text[-1100:]
+    assert 'private-canary' not in preview.text
+    assert "name=\"token\"" in preview.text, preview.text[preview.text.index("<main"):][:1700]
+    token = re.search('name="token" type="hidden" value="([^"]+)"',preview.text)[1]
+    assert not c.execute('SELECT 1 FROM product_events').fetchone()
+    assert a.post(path+'/import',data=dict(values(a),token=token)).status_code==200
+    assert a.post(path+'/import',data=dict(values(a),token=token)).status_code==409
+    row = c.execute("SELECT * FROM product_events").fetchone()
+    assert not row['incident_id']
+    assert 'service.status' in v.get(path+'?product=LAC').text
+    assert 'service.status' not in v.get(path+'?product=FAC').text
+    assert row['fingerprint'] not in v.get(path).text
+    iid=incidents.create(c,'Example','manual','analyst1',is_test=1)
+    link=f"{path}/{row['id']}/link"
+    assert v.post(link,data=dict(values(v),incident=iid)).status_code==403
+    assert analyst.post(link,data=dict(values(analyst),incident=iid)).status_code==303
+    for tab in ('timeline','evidence'):
+        assert '연관 가능성' in v.get(f'/incidents/{iid}?tab={tab}').text
+    assert not c.execute('SELECT 1 FROM evidence WHERE incident_id=?',(iid,)).fetchone()
+
+
+def test_academy_role_and_record_boundaries(site):
+    from soc.academy import course, records
+
+    c, student, teacher = site['db'], site['viewer'], site['admin']
+    path = '/learn/academy'
+    assert site['anon'].get(path).status_code == 303
+    assert 'academy.js' not in student.get('/alerts').text
+    for link in {u['path'] for u in course(False)}:
+        assert student.get(link).status_code == 200
+
+    def post(client, op, **fields):
+        return client.post(path, json={'op':op, **fields}, headers={'X-CSRF-Token':client.csrf})
+
+    assert student.post(path, json={'op':'work'}).status_code == 403
+    assert post(student,'work', rev=0, fields=['password=private-canary']*60).status_code == 400
+    assert post(student,'work', rev=0, fields=['worksheet-only']*60).status_code == 200
+    owner = c.execute("SELECT id FROM users WHERE username='viewer1'").fetchone()[0]
+    code = records.work(c, owner)['code']
+    backup = student.get(path+'/export')
+    assert backup.headers['cache-control']=='no-store'
+    assert not any(value in backup.text for value in ('worksheet-only','viewer1',code,'private-canary'))
+    assert site['analyst'].get(path+'?code='+code).status_code == 403
+    assert post(student,'mark',code=code, revision=1, scores=[10]*10).status_code == 403
+    assert post(student,'work', rev=1, fields=['changed']*60).status_code == 200
+    assert post(teacher,'mark',code=code, revision=1, scores=[10]*10).status_code == 409
+    assert post(teacher,'mark',code=code, revision=2, scores=[8]*10).status_code == 200
+    assert student.get(path+'/export').json()['data']['project']
+    assert not student.get(path+'/export').json()['data']['units']
+    assert student.get('/settings').status_code == 403
+
+
+def _install_source(site, name, collect=True, **changes):
+    a, c = site['admin'], site['db']
+    data = dict(name=name, type='lac', collect='1' if collect else '', _csrf=a.csrf)
+    data.update(changes)
+    assert a.post('/integrations/connectors', data=data).status_code == 303
+    return c.execute('SELECT * FROM connectors WHERE name=?', (name,)).fetchone()
+
+
+def _lac_preview(site, cid, target='demo1'):
+    from tests.test_products import raw, LAC
+    a = site['admin']
+    response = a.post('/integrations/events/preview',
+                      data=dict(kind='lac', connector=cid, _csrf=a.csrf),
+                      files={'file':('audit.json', raw({'items':[dict(LAC,id=1,target=target)]}), 'application/json')})
+    assert response.status_code == 200
+    return re.search('name="token" type="hidden" value="([^"]+)"',response.text)[1]
+
+
+def _confirm(site, token):
+    a = site['admin']
+    return a.post('/integrations/events/import',data=dict(token=token, _csrf=a.csrf))
+
+
+def test_connector_reused_id_is_a_different_installation(site):
+    a, c = site['admin'], site['db']
+    first = _install_source(site,'lab')
+    cid = first['id']
+    assert _confirm(site, _lac_preview(site,cid)).status_code == 200
+    assert a.post(f'/integrations/connectors/{cid}/delete',data={'_csrf':a.csrf}).status_code == 303
+    second = _install_source(site,'lab')
+    assert second['id'] == cid
+    for _ in range(2):
+        assert _confirm(site, _lac_preview(site,cid,'demo2')).status_code == 200
+    nodes = c.execute("SELECT node FROM product_events WHERE external_id='1' AND product='LAC' ORDER BY id")
+    assert [r[0] for r in nodes] == ['demo1','demo2']
+    assert second['source_key'] != first['source_key']
+
+
+@pytest.mark.parametrize('change',['disable','delete','replace','type'])
+def test_preview_invalidated_on_source_change(site, change):
+    a = site['admin']
+    name = 'race-' + change
+    cid = _install_source(site,name)['id']
+    token = _lac_preview(site,cid)
+    if change in ('replace','delete'):
+        assert a.post(f'/integrations/connectors/{cid}/delete',data={'_csrf':a.csrf}).status_code == 303
+        if change == 'replace':
+            _install_source(site,name)
+    else:
+        _install_source(site,name,change!='disable',type='audit')
+    assert _confirm(site,token).status_code == 409
+
+
+def test_preview_scope_and_edit(site, monkeypatch):
+    import sqlite3
+    from soc import products
+    from soc.routes import respond
+    c = site['db']
+    source = _install_source(site,'initial')
+    key = source['source_key']
+    old = _lac_preview(site,key,'first-tab')
+    token = _lac_preview(site,key,'last-tab')
+    assert _confirm(site, old).status_code == 409
+    with monkeypatch.context() as m:
+        def full(*args):
+            raise sqlite3.OperationalError('database or disk is full')
+        m.setattr(products,'save',full)
+        assert _confirm(site,token).status_code == 503
+    assert _confirm(site,token).status_code == 200
+    assert _confirm(site,token).status_code == 409
+    token = _lac_preview(site,key,'last-tab')
+    monkeypatch.setattr(respond,'url_allowed',lambda url:None)
+    edited = _install_source(site,'renamed',source_key=key,revision=source['revision'],base_url='https://fixture.invalid')
+    assert edited['source_key'] == key
+    assert _confirm(site,token).status_code == 409
+    assert _confirm(site,_lac_preview(site,key,'last-tab')).status_code == 200
+    assert c.execute("SELECT count(*) FROM product_events WHERE source_key=?", (key,)).fetchone()[0]==1
+    expired = _lac_preview(site,key,'expired')
+    c.execute('UPDATE product_preview SET expires=1 WHERE token=?',(expired,))
+    assert _confirm(site,expired).status_code == 409
+
+
+def test_inbox_flow(site,tmp_path,monkeypatch):
+    from soc import product_inbox, webcore, db, incidents
+    from tests.test_products import raw,LAC
+    a,v,c=site['admin'],site['viewer'],site['db']
+    key=_install_source(site,'inbox-lab')['source_key']
+    path='/integrations/events'
+    conflict=dict(_csrf=a.csrf,name='inbox-lab',type='ksc',create_only='1')
+    assert a.post('/integrations/connectors',data=conflict).status_code==409
+    cfg=[dict(source_key=key,kind='lac',directory=str(tmp_path),enabled=True)]
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',cfg)
+    assert '수집 대기' in v.get(path).text
+    w=product_inbox.Collector(c,webcore.cfg)
+    def control(user,op,gen):
+        return user.post(path+'/control',data=dict(_csrf=user.csrf,operation=op,feed=w.feeds[0].id,generation=gen)).status_code
+    assert control(v,'pause',0)==403
+    assert control(a,'pause',0)==303
+    assert control(a,'pause',0)==409
+    (tmp_path/'audit.json').write_bytes(raw({'items':[dict(LAC,target='inbox-node',ts=(db.now_ms()-10000)/1000)]}))
+    w.cycle()
+    w.cycle()
+    assert 'inbox-node' not in v.get(path).text
+    assert 'value="resume"' in a.get(path).text
+    assert control(a,'resume',1)==303
+    w.cycle()
+    w.cycle()
+    assert 'inbox-node' in v.get(path+'?method=auto&source='+key+'&period=24h').text
+    assert 'inbox-node' not in v.get(path+'?method=manual&period=7d').text
+    assert 'value="pause"' not in v.get(path).text
+    iid=incidents.create(c,'Compare','manual','admin',is_test=1)
+    uid=c.execute('SELECT uid FROM ev.events LIMIT 1').fetchone()[0]
+    incidents.add_evidence(c,iid,[uid],'admin')
+    c.execute("UPDATE product_events SET incident_id=? WHERE node='inbox-node'",(iid,))
+    for review in ('unknown','counter'):
+        assert a.post(f'/incidents/{iid}/update',data=dict(op='note',body='fixture',review=review,_csrf=a.csrf)).status_code==303
+    page=v.get(f'/incidents/{iid}?tab=timeline&order=collected').text
+    for value in ['미확인 사항','반증 근거','Wazuh','inbox-node','반입 순서']:
+        assert value in page
+    assert page.index('Wazuh ·')<page.index('inbox-node')
+
+
+def test_mismatched_installation_product(site):
+    from tests.test_products import LAC,raw
+    key=_install_source(site,'different-product',type='ksc')['source_key']
+    a=site['admin']
+    assert a.post('/integrations/events/preview',data=dict(kind='lac',connector=key,_csrf=a.csrf),
+                  files={'file':('audit.json',raw({'items':[LAC]}),'application/json')}).status_code==400
+
+
+def test_preview_restart_owner_and_permission(site):
+    """새 Python 프로세스의 실제 앱에서 같은 계정만 미리보기를 한 번 소비한다."""
+    import subprocess
+    import sys
+    from soc import auth,web,webcore
+    from fastapi.testclient import TestClient
+    c=site['db']
+    path='/integrations/events/import'
+    source=_install_source(site,'restart-source')
+    auth.create_user(c,'previewer',PW,'admin')
+    b=TestClient(web.app,base_url='https://testserver',follow_redirects=False)
+    assert b.post('/login',data=dict(username='previewer',password=PW)).status_code==303
+    b.csrf=c.execute("SELECT csrf FROM sessions WHERE user_id=(SELECT id FROM users WHERE username='previewer')").fetchone()[0]
+    token=_lac_preview({'admin':b},source['source_key'],'restart-target')
+    assert _confirm(site,token).status_code==409
+    c.execute("UPDATE users SET role='viewer' WHERE username='previewer'")
+    assert b.post(path,data=dict(_csrf=b.csrf,token=token)).status_code==403
+    c.execute("UPDATE users SET role='admin' WHERE username='previewer'")
+    edit=dict(source_key=source['source_key'],revision=source['revision'],name='restart-source',type='LAC',collect='1')
+    a=site['admin']
+    assert a.post('/integrations/connectors',data=dict(edit,_csrf=a.csrf)).status_code==303
+    assert b.post(path,data=dict(_csrf=b.csrf,token=token)).status_code==409
+    token=_lac_preview({'admin':b},source['source_key'],'restart-target')
+    code="""
+import re,sys
+from fastapi.testclient import TestClient
+from soc import web
+from tests.test_web import PW
+with TestClient(web.app,base_url='https://testserver',follow_redirects=False) as client:
+    assert client.post('/login',data=dict(username='previewer',password=PW)).status_code==303
+    csrf=re.search('<meta name="csrf" content="([^"]+)"',client.get('/integrations/events').text)[1]
+    assert client.post('/integrations/events/import',data=dict(_csrf=csrf,token=sys.argv[1])).status_code==200
+"""
+    subprocess.run([sys.executable,'-c',code,token],check=True,
+                   env=dict(os.environ,HNSOC_CONFIG=webcore.cfg['config_path']))
+    assert b.post(path,data=dict(_csrf=b.csrf,token=token)).status_code==409
+    assert c.execute("SELECT count(*) FROM product_events WHERE node='restart-target'").fetchone()[0]==1
+    b.close()
+
+
+def test_inbox_progress_fields_and_stall(site,tmp_path,monkeypatch):
+    from soc import product_inbox, webcore, db
+    from tests.test_products import EVE, raw
+    c=site['db']
+    key=_install_source(site,'watcher',type='fac')['source_key']
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',[
+        dict(source_key=key,kind='eve',directory=str(tmp_path),enabled=True)])
+    w=product_inbox.Collector(c,webcore.cfg)
+    path='/integrations/events'
+    f=tmp_path/'hot.jsonl'
+    now=db.now_ms()
+    f.write_bytes(raw(EVE)+b'\n'+b'{')
+    w.cycle(now-95000)
+    w.cycle(now)
+    a=site['viewer'].get(path).text
+    assert '처리 정체' in a and '1 B' in a and '최근 처리 지연' in a
+    assert 'hot.jsonl' not in a and 'private-canary' not in a
+    assert c.execute('SELECT fresh FROM product_progress WHERE feed=?',(w.feeds[0].id,)).fetchone()[0]==now-95000
+    with f.open('ab') as out:
+        out.write(b'bad\n'+raw(EVE)+b'\n')
+    w.cycle(now+3000)
+    b=site['viewer'].get(path).text
+    assert '처리 정체' not in b
+    row=c.execute('SELECT fresh,advanced FROM product_progress WHERE feed=?',(w.feeds[0].id,)).fetchone()
+    assert tuple(row)==(now-95000,now+3000)
+
+
+def test_pause_not_a_stall(site,tmp_path,monkeypatch):
+    from soc import product_inbox,webcore,db
+    from soc.routes.products import watchers
+    c=site['db']
+    key=_install_source(site,'paused-input',type='fac')['source_key']
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',[
+        dict(source_key=key,kind='eve',directory=str(tmp_path),enabled=True)])
+    w=product_inbox.Collector(c,webcore.cfg)
+    f=tmp_path/'in.jsonl'
+    f.write_bytes(b'{')
+    now=db.now_ms()
+    w.cycle(now)
+    a=site['admin']
+    for gen,op,delta in [(0,'pause',3000),(1,'resume',203000)]:
+        monkeypatch.setattr(db,'now_ms',lambda: now+delta)
+        assert a.post('/integrations/events/control',data=dict(_csrf=a.csrf,
+            feed=w.feeds[0].id,generation=gen,operation=op)).status_code==303
+    product_inbox.Collector(c,webcore.cfg).cycle(now+203000)
+    view=next(watchers(c,now+203000))
+    assert not view['stalled'] and view['age']<=3000
+    assert view['phase']=='partial'
+    assert '처리 정체' not in a.get('/integrations/events').text
+    assert next(watchers(c,now+300000))['phase']=='unknown'
+
+
+def test_pressure_is_not_a_stall(site,tmp_path,monkeypatch):
+    from soc import product_inbox,webcore,db
+    from soc.routes.products import watchers
+    from tests.test_product_inbox import line
+    c=site['db']
+    key=_install_source(site,'growing-input',type='fac')['source_key']
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',[
+        dict(source_key=key,kind='eve',directory=str(tmp_path),enabled=True)])
+    monkeypatch.setattr(product_inbox,'CHUNKS',1)
+    worker=product_inbox.Collector(c,webcore.cfg)
+    now=db.now_ms()
+    for i in range(7):
+        with (tmp_path/'private-canary.jsonl').open('ab') as f:
+            f.writelines(line(i*400+j+1) for j in range(400))
+        worker.cycle(now-96000+i*16000)
+    view=next(watchers(c,now))
+    assert view['phase']=='overloaded' and not view['stalled'] and view['age']==96000
+    page=site['viewer'].get('/integrations/events').text
+    assert '처리량 부족' in page and '처리 정체' not in page and 'private-canary' not in page
+    worker.cycle(now+3000)
+    assert next(watchers(c,now+3000))['phase']=='recovering'
+    for i in range(6):
+        worker.cycle(now+6000+i*3000)
+    assert next(watchers(c,now+22000))['phase']=='duplicates'
+
+
+# STEP 09 · share the application and session fixture.
+from soc import db, detection
+
+
+def submit(client,url,**data):
+    return client.post(url,data={"_csrf":client.csrf,**data})
+
+
+def hidden(page,*keys):
+    return {key:re.search('name="'+key+'" value="([^"]+)"',page.text)[1] for key in keys}
+
+
+def test_rule_permissions_preview_and_restore(site):
+    a,v,t=site['admin'],site['viewer'],site['analyst']
+    assert v.get('/sigma').status_code==200
+    assert v.get('/sigma?incident=1').status_code==403
+    assert submit(v,'/sigma/replay',mode='history',body=detection.DEFAULT).status_code==403
+    assert submit(v,'/sigma/activate').status_code==403
+    assert submit(t,'/sigma/activate').status_code==403
+    assert a.post('/sigma/activate').status_code==403
+    assert submit(a,'/sigma/replay',body=detection.DEFAULT.replace('rule.id','Unknown')).status_code==400
+    r=submit(a,'/sigma/replay',body=detection.DEFAULT,mode='sample')
+    assert r.status_code==200 and 'comparison' in r.text
+    args=hidden(r,'ticket','expiry','expected')
+    assert submit(a,'/sigma/activate',body=detection.BROAD,**args).status_code==409
+    assert submit(a,'/sigma/activate',body=detection.DEFAULT,**args).status_code==303
+    assert submit(a,'/sigma/activate',body=detection.DEFAULT,**args).status_code==409
+    assert submit(t,'/sigma/replay',body=detection.DEFAULT,mode='incident',iid=1).status_code==200
+    assert submit(a,'/sigma/pause',revision=1).status_code==303
+    assert a.get('/sigma?revision=1').status_code==200
+
+
+def test_offline_feed_roles(site):
+    a,v,t=site['admin'],site['viewer'],site['analyst']
+    assert v.get('/intel').status_code==403
+    assert submit(t,'/intel').status_code==403
+    now=db.now_ms()
+    raw=json.dumps(dict(format='soc-intel/1',source='offline',issued=now,expires=now+60000,
+               basis='reviewed',items=[dict(type='ip',value='192.0.2.10',state='active')]))
+    assert submit(a,'/intel',body=raw).status_code==303
+    assert submit(a,'/intel',body=raw).status_code==400
+    assert '192.0.2.10' in t.get('/intel').text
+
+
+def test_editor_preview_roles_conflict_and_history(site):
+    from soc import designer, soar, webcore
+    a,v,t=site['admin'],site['viewer'],site['analyst']
+    c=site['db']
+    assert v.get('/playbook-designer').status_code==403
+    assert submit(t,'/playbook-designer/save').status_code==403
+    pb=soar.load_playbooks(webcore.cfg)['pb-block-ip']
+    body=designer.source(pb)
+    count=c.execute('select count(*) from playbook_runs').fetchone()[0]
+    assert a.get('/playbook-designer?incident=1').status_code==200
+    def preview(text):
+        response=submit(a,'/playbook-designer',body=text,agent_id='000',src_ip='192.0.2.10',iid=1)
+        assert response.status_code==200
+        assert '보호 대상' in response.text
+        return response
+    assert 'id="save-preview"' not in preview(body).text
+    new=body.replace('pb-block-ip','pb-copy')
+    args=hidden(preview(new),'ticket','expiry')
+    assert submit(a,'/playbook-designer/save',body=body,**args).status_code==409
+    assert submit(a,'/playbook-designer/save',body=new,**args).status_code==303
+    assert submit(a,'/playbook-designer/save',body=new,**args).status_code==409
+    updated=new.replace('window_minutes: 15','window_minutes: 21')
+    assert submit(a,'/playbook-designer/save',body=updated,**hidden(preview(updated),'ticket','expiry')).status_code==303
+    rev=c.execute("SELECT revision FROM playbook_history WHERE name='pb-copy'").fetchone()[0]
+    assert 'window_minutes: 15' in a.get('/playbook-designer?revision='+str(rev)).text
+    assert submit(a,'/playbook-designer/save',body=new,**hidden(preview(new),'ticket','expiry')).status_code==303
+    assert c.execute('select count(*) from playbook_runs').fetchone()[0]==count
+
+
+def test_live_match_opens_only_the_record_evaluated(site):
+    import hashlib
+    a,v,c=site['admin'],site['viewer'],site['db']
+    row=c.execute("SELECT * FROM ev.events WHERE kind='alert' LIMIT 1").fetchone()
+    digest=hashlib.sha256(row['raw'].encode()).hexdigest()
+    url=f"/api/events/m:{row['id']}:"
+    assert a.get(url+digest).json()['uid']==row['uid']
+    assert v.get(url+digest).status_code==404
+    assert a.get(url+'0'*64).status_code==404
+
+
+def test_disconnected_source_links_and_english_reasons(site,monkeypatch):
+    from soc import webcore
+    admin=site['admin']
+    with monkeypatch.context() as m:
+        m.setitem(webcore.state,'wazuh',None)
+        page=admin.get('/sources').text
+        assert 'href="/agents/000"' not in page
+        assert '확인 불가' in page
+    admin.cookies.set('lang','en')
+    try:
+        for path in ('/agents','/rules','/health','/incidents/1'):
+            page=admin.get(path)
+            assert page.status_code==200
+            for label in ('Wazuh API 계정(ro)','MITRE 전술 +','최고 규칙 레벨 +','반복 +'):
+                assert label not in page.text
+    finally:
+        admin.cookies.delete('lang')
+
+
+@pytest.mark.parametrize("field", ["cursor", "incident", "event"])
+def test_product_identifier_bounds(site, field):
+    a = site["admin"]
+    path = "/integrations/events"
+    outside = 1 << 63
+    if field == "cursor":
+        reply = a.get(path, params={"cursor": f"{outside},1"})
+    else:
+        eid = outside if field == "event" else 1
+        iid = outside if field == "incident" else 1
+        reply = a.post(f"{path}/{eid}/link", data={"_csrf": a.csrf, "incident": str(iid)})
+    assert reply.status_code == 400
+
+
+def test_cve_disconnected_keeps_host_not_broken_link(site, monkeypatch):
+    from soc import store, webcore
+    monkeypatch.setitem(webcore.state, "wazuh", None)
+    row = dict(cve="CVE-2099-0002", affected=[("000", "old-manager")],
+               cleared=[("919", "old-agent")], n=2, last=1, sources={})
+    monkeypatch.setattr(store, "cves", lambda *_: [row])
+    page = site["viewer"].get("/cve").text
+    assert "old-manager" in page and "old-agent" in page
+    assert "/agents/000" not in page and "/agents/919" not in page
+
+
+def test_builtin_playbook_conflict_explains_remedy(site):
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "playbooks/pb-enrich-notify.yaml").read_text()
+    a = site["admin"]
+    r = a.post("/playbooks/save", data={"_csrf": a.csrf, "source": source})
+    assert r.status_code == 400 and "기본 제공" in r.text and "id" in r.text
+
+
+def test_dpkg_alert_explains_package_state_without_declaring_compromise():
+    from soc.humanize import say
+    msg = say(dict(rule_groups=",syslog,dpkg,", agent_name="lab", rule_desc="Dpkg (Debian Package) half configured"))
+    assert "lab" in msg and "패키지" in msg and "half configured" in msg
+
+
+def test_promote_rejects_incident_id_outside_sqlite_range(site):
+    actor = site["analyst"]
+    before = site["db"].execute("SELECT count(*) FROM incidents").fetchone()[0]
+    for iid in ("9223372036854775808", "9" * 4500):
+        r = actor.post("/explorer/promote", data={"_csrf": actor.csrf, "incident_id": iid, "uid": "synthetic"})
+        assert r.status_code == 400
+    assert site["db"].execute("SELECT count(*) FROM incidents").fetchone()[0] == before

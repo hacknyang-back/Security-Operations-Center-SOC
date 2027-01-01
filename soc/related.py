@@ -118,8 +118,18 @@ class _Search:
     def __init__(self, c, iid, window_ms, limit):
         self.c, self.iid, self.window, self.limit = c, iid, window_ms, limit
         self.found, self.used = {}, collections.Counter()
+        self.generic = c.execute(
+            "SELECT 1 FROM incidents WHERE id=? AND corr_rule='high_severity'", (iid,)).fetchone()
 
     def look(self, why, cond, params, spans, extra=""):
+        if self.generic and why in (INBOUND, ONWARD):
+            # Do not reconstruct the competing login chain that live correlation
+            # kept separate. The same UID on a replaced DB is not proof.
+            cond += """ AND NOT EXISTS (
+                SELECT 1 FROM evidence v JOIN incidents i ON i.id=v.incident_id
+                WHERE v.event_ts=e.ts AND v.event_uid=e.uid AND v.snapshot=e.raw
+                  AND i.corr_rule='auth_fail_then_success' AND v.actor_type='automation'
+                  AND i.is_test=0 AND i.status!='closed')"""
         rows = []
         for lo, hi in _merge(spans):
             self.used[why] += 1

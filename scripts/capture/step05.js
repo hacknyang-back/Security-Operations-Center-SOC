@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { base, session } = require('./lib');
 const out = process.argv[2];
-const only = (process.argv[3] || 'authz,sess,csrf,tls,body,inj,path,ssrf,xss,data,soar,ai,trust,login,off').split(',');
+const only = (process.argv[3] || 'authz,sess,csrf,tls,body,inj,path,ssrf,xss,soar,ai,trust,login,data,off').split(',');
 const ROOT = __dirname + '/../..';
 const U = new URL(base);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -83,29 +83,37 @@ async function account(admin, name) {
 
 // ---- 경로 목록: 소스에서 읽는다(경로가 늘면 점검도 따라 늘도록) ----
 function routes() {
-  const files = ['soc/web.py', ...fs.readdirSync(ROOT + '/soc/routes').filter(f => f.endsWith('.py')).map(f => 'soc/routes/' + f)];
-  const list = [];
-  for (const f of files) {
-    const src = fs.readFileSync(`${ROOT}/${f}`, 'utf8');
-    for (const m of src.matchAll(/@(?:router|app)\.(get|post)\("([^"]+)"[^\n]*\n(?:async )?def \w+\(([^\n]*)/g)) {
-      const n = m[3].match(/need\(("?)(\w*)\1\)/);
-      list.push({ method: m[1].toUpperCase(), path: m[2], perm: n ? (n[2] || 'read') : null });
-    }
-  }
-  return list;
+  return JSON.parse(sh('python3', [ROOT + '/scripts/security/route_inventory.py']));
 }
 const RANK = { viewer: 0, analyst: 1, admin: 2 }, NEEDS = { read: 0, triage: 1, respond: 1, admin: 2 };
 // 바뀌면 안 되는 것의 지문: 감사·세션을 뺀 모든 표의 내용 해시(값은 찍지 않는다)
 const fingerprint = () => {
-  // corr_cursor는 상관분석이 10초마다 옮기는 읽기 위치라 뺀다
-  const cols = { users: 'id, username, role, responder, disabled, must_change, pw_hash', settings: "* FROM settings WHERE key!='corr_cursor' --" };
-  return db('soc', "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('audit','sessions') ORDER BY 1")
+  // 수집 중 움직이는 커서와 마지막 경보 시각은 원본 이벤트와 따로 검산한다.
+  const progress = one("SELECT (SELECT value FROM settings WHERE key='corr_cursor') AS cursor, (SELECT value FROM settings WHERE key='corr_seen_ts') AS seen");
+  const cols = { users: 'id, username, role, responder, disabled, must_change, pw_hash', settings: "* FROM settings WHERE key NOT IN ('corr_cursor','corr_seen_ts') ORDER BY key --" };
+  const hashes = db('soc', "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('audit','sessions') ORDER BY 1")
     .map(t => t.name + ':' + crypto.createHash('sha256').update(sh('sudo', ['-n', 'python3', __dirname + '/dbq.py', 'soc', `SELECT ${cols[t.name] || '*'} FROM ${t.name}`.replace(/--.*/, '')])).digest('hex').slice(0, 12));
+  return {hashes, progress};
 };
-const changed = (a, b) => a.filter((x, i) => x !== b[i]).map(x => x.split(':')[0]).join(',');
+const changed = ({hashes:a,progress:start}, {hashes:b,progress:end}) => {
+  const delta = new Set([...a.filter(x => !b.includes(x)), ...b.filter(x => !a.includes(x))]
+    .map(x => x.split(':')[0]));
+  if (start.seen !== end.seen || start.cursor !== end.cursor) {
+    const values = [start.cursor,end.cursor,start.seen,end.seen].map(Number);
+    const [from,to,oldTS,newTS] = values;
+    const actual = db('events', "SELECT max(id) AS last, max(CASE WHEN kind='alert' THEN ts END) AS latest FROM events WHERE id>? AND id<=?", from, to)[0];
+    if (!values.every(Number.isSafeInteger) || to <= from || actual.last !== to ||
+        Math.max(oldTS, actual.latest || 0) !== newTS) delta.add('correlation progress');
+  }
+  return [...delta].join(',');
+};
 
 const steps = {
   async authz(S) {
+    // First authorized visit initializes the Academy table, trigger and local key.
+    const course = await get(S.viewer, '/learn/academy');
+    note('권한', '교육 화면 초기화와 제출 테이블 확인', course.status === 200 &&
+      one("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='academy_work'").n === 1, course.status);
     const list = routes();
     note('권한', '소스에서 읽은 경로 수', list.length >= 70, list.length);
     const open = list.filter(r => !r.perm).map(r => `${r.method} ${r.path}`);
@@ -146,19 +154,26 @@ const steps = {
     const den = db('soc', "SELECT actor, target FROM audit WHERE action='denied' AND id>?", denied0), written = new Set(den.map(r => `${r.actor} ${pathOf.get(r.target)}`));
     const missing = [...refused].filter(x => !written.has(x));
     note('권한', '거부된 계정과 경로마다 감사 기록(denied)이 남고, 거부된 요청보다 많지 않음', refused.size > 0 && missing.length === 0 && den.length <= n403, missing.join(', ') || `403 ${n403}건, 계정·경로 ${refused.size}가지, 기록 ${den.length}건`);
-    note('권한', '거부된 요청 뒤 감사·세션 외 모든 표의 내용이 그대로', changed(before, fingerprint()) === '', changed(before, fingerprint()));
+    const deniedChanges = changed(before, fingerprint());
+    note('권한', '거부된 요청 뒤 감사·세션 외 모든 표의 내용이 그대로', deniedChanges === '', deniedChanges);
 
+    const eventId = db('events', "SELECT id FROM events WHERE uid=?", ids.uid)[0].id;
+    const hidden = await get(S.viewer, '/api/events/' + ids.uid);
+    note('권한', 'viewer에게 원본 해시 기반 식별자로는 로그 존재 여부를 알리지 않음', hidden.status === 404, hidden.status);
     // 3) 허용된 역할의 GET은 실제로 열린다(권한 검사가 과하게 막지 않는지, 500이 없는지)
     for (const role of ['viewer', 'analyst', 'admin']) {
       const wrong = [];
       const mine = targets.filter(t => t.method === 'GET' && NEEDS[t.perm] <= RANK[role]);
       for (const t of mine) {
-        const r = await get(S[role], t.url);
-        if (r.status !== 200) wrong.push(`${t.url}=${r.status}`);
+        const path = role === 'viewer' && t.path === '/api/events/{uid}' ? '/api/events/n:' + eventId : t.url;
+        const r = await get(S[role], path);
+        if (r.status !== 200) wrong.push(`${t.path}=${r.status}`);
       }
       note('권한', `${role}: 허용된 화면·API ${mine.length}개가 200`, wrong.length === 0, wrong.join(' '));
     }
 
+    const beforeOriginal = fingerprint();
+    note('권한', '화면 조회 뒤에도 감사·세션 외 모든 표의 내용이 그대로', changed(before, beforeOriginal) === '', changed(before, beforeOriginal));
     // 4) 경로 안에서 따로 검사하는 권한: 원본 보기, 대응 승인
     for (const [what, url] of [['이벤트 원본 보기', `/api/events/${ids.uid}?original=1`], ['증거 원본 보기', `/api/evidence/${ids.eid}?original=1`]]) {
       const v = await get(S.viewer, url), a = await get(S.analyst, url);
@@ -175,7 +190,7 @@ const steps = {
     note('권한', 'responder 플래그 없는 analyst의 억제 규칙 승인은 403', sup.status === 403, sup.status);
     const mid = fingerprint();
     // (4)의 앞에서 다시 찍는다: 그 사이 허용된 GET과 반입기가 바꾼 것을 빼고 본다
-    note('권한', '원본 보기·승인 시도 뒤에도 표의 내용이 그대로', changed(before, mid) === '', changed(before, mid));
+    note('권한', '원본 보기·승인 시도 뒤에도 표의 내용이 그대로', changed(beforeOriginal, mid) === '', changed(beforeOriginal, mid));
   },
 
   async sess(S, pws) {
@@ -244,7 +259,8 @@ const steps = {
       for (const r of posts) { const x = await f(r); if (x.status !== 403) wrong.push(`${url(r)}=${x.status}`); }
       note('CSRF', `${k}: 관리자 세션의 POST ${posts.length}종 모두 403`, wrong.length === 0, wrong.join(' '));
     }
-    note('CSRF', '거부된 요청 뒤 표의 내용이 그대로(보존 기간·사용자·사건 상태)', changed(before, fingerprint()) === '', changed(before, fingerprint()));
+    const csrfChanges = changed(before, fingerprint());
+    note('CSRF', '거부된 요청 뒤 표의 내용이 그대로(보존 기간·사용자·사건 상태)', csrfChanges === '', csrfChanges);
     const still = await get(S.admin, '/api/health');
     note('CSRF', '토큰 없는 로그아웃 요청으로 세션이 끊기지 않음', still.status === 200, still.status);
     const x1 = await req('POST', '/login', { form: { username: 's5-nouser', password: 'x' }, headers: { origin: 'https://evil.example' }, localAddress: '127.0.0.8' });
@@ -279,7 +295,9 @@ const steps = {
     note('로그인', '잠금 중의 시도가 실제 출발지 주소마다 한 번씩 감사 기록에 남음', aud.join(',') === '127.0.0.3,127.0.0.4', aud.join(','));
     const kept = await get(S.viewer, '/api/health');
     note('로그인', '잠금은 이미 열린 세션을 끊지 않음', kept.status === 200, kept.status);
-    const long = await from('127.0.0.6', 'x'.repeat(5000), 'y'.repeat(100000));
+    const oversized = await from('127.0.0.6', 'x'.repeat(5000), 'y'.repeat(100000));
+    note('로그인', '8 KiB를 넘긴 로그인 본문은 해석하기 전에 거부(413)', oversized.status === 413, oversized.status);
+    const long = await from('127.0.0.6', 'x'.repeat(5000), 'y'.repeat(3000));
     note('로그인', '아주 긴 아이디·비밀번호도 500 없이 401', long.status === 401, long.status);
     if (process.env.S5_WAIT_UNLOCK !== '0') {
       await sleep(Math.max(0, 305000 - (Date.now() - t0)));
@@ -349,6 +367,10 @@ const steps = {
 
   // 모든 GET 경로에 고약한 값을 넣는다: 500·SQL 오류 문구·값이 그대로 실려 나오는 일이 없어야 한다
   async inj(S) {
+    // 단순 개수로는 삭제와 새 테이블 생성이 상쇄된다. 두 DB의 객체 이름과 정의까지 비교한다.
+    const schema = () => JSON.stringify(['soc', 'events'].map(name =>
+      db(name, "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name")));
+    const schemaBefore = schema();
     const src = fs.readFileSync(ROOT + '/soc/routes/siem.py', 'utf8');
     const keys = [...src.match(/FILTER_KEYS = \(([^)]+)\)/)[1].matchAll(/"(\w+)"/g)].map(m => m[1]);
     const extra = ['tab', 'original', 'incident', 'id', 'status', 'days', 'cursor', 'limit', 'page', 'sort', 'order', 'lang', 'msg'];
@@ -387,7 +409,7 @@ const steps = {
     const lim = JSON.parse((await get(S.viewer, '/api/search?range=7d&limit=1000000')).body);
     note('입력', '한 번에 받는 행 수는 500으로 제한', tot(lim) <= 500, tot(lim));
     const tables = db('soc', "SELECT count(*) n FROM sqlite_master WHERE type='table'")[0].n, ev = db('events', "SELECT count(*) n FROM sqlite_master WHERE name='events'")[0].n;
-    note('입력', '주입 시도 뒤 표가 그대로 있음', tables === 17 && ev === 1, `${tables}/${ev}`);
+    note('입력', '주입 시도 뒤 표가 그대로 있음', tables === 34 && ev === 1 && schemaBefore === schema(), `${tables}/${ev}`);
   },
 
   async path(S) {

@@ -1,7 +1,9 @@
 {% extends "base.html" %}{% import "_macros.html" as m with context %}
 {% block title %}{{ _('학습 센터') }}{% endblock %}
 {% block main %}
+<a class="btn" href="/sigma">Sigma · {{ _('탐지 실험실') }}</a>
 <h1>{{ _('학습 센터') }}</h1>
+<p><a class="btn primary" href="/learn/academy">SOC Academy · 24 {{ _("단원") }}</a> <a class="btn" href="/learn/academy?demo=1">{{ _("강사 시연") }}</a></p>
 {{ m.chain([(_('원본 로그'), _('auth.log · Windows 이벤트 …')), ('Wazuh Agent', _('수집·전달')), ('Wazuh Manager', _('디코더 → 규칙 → 경보')), ('hnsoc-ingest', _('JSON tail → SQLite')), ('HackNyang SOC', _('검색 · 상관분석 · 사건 · 대응 · AI'))], _('이 제품의 모든 화면은 위 흐름의 어느 단계 데이터를 보여 주는지 화면 위쪽 띠에 적어 둡니다.')) }}
 <div class="doc">
 <h2>{{ _('로그가 사건이 되기까지') }}</h2>

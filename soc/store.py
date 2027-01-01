@@ -10,8 +10,9 @@ import sqlite3
 import threading
 import time
 import unicodedata
+import zlib
 
-from . import maskcheck
+from . import alert_hours as ah, maskcheck
 from .db import rollback
 
 RANGES = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000}
@@ -299,6 +300,39 @@ def _rare_level(c, f):
     return _run(c, f"SELECT count(*) FROM (SELECT 1 FROM ev.events e WHERE {w} LIMIT ?)", p + [COMMON_HITS + 1])[0][0] <= COMMON_HITS
 
 
+def search_page(c, f, limit=100, cursor=None):
+    """목록만 필요할 때 최근 후보의 FTS 구간부터 확인한다. 후보가 부족하면 기존 검색을 그대로 쓴다."""
+    q = fts_query(f.get("q"))
+    if q and set(f) <= {"from", "to", "range", "kind", "q", "test"} and not c.in_transaction and 1 <= limit <= 100:
+        c.execute("BEGIN")
+        try:
+            w, args = where({k:v for k,v in f.items() if k != "q"})
+            if cursor:
+                try:
+                    ts, index = map(int, cursor.split(","))
+                except ValueError:
+                    raise QueryError("bad cursor")
+                w += " AND (e.ts,e.id)<(?,?)"
+                args.extend((ts,index))
+            ids = [r[0] for r in _run(c, f"SELECT e.id FROM ev.events e WHERE {w} ORDER BY e.ts DESC,e.id DESC LIMIT 512", args)]
+            spans = []
+            for i in sorted(ids):
+                if not spans or i > spans[-1][1]+32:
+                    spans.append([i,i])
+                else:
+                    spans[-1][1] = i
+            if 0 < len(spans) <= 8:
+                hits = {r[0] for a,b in spans for r in _run(c, "SELECT rowid FROM ev.events_fts WHERE events_fts MATCH ? AND rowid BETWEEN ? AND ?", (q,a,b))}
+                selected = [i for i in ids if i in hits][:limit+1]
+                if len(selected)>limit:
+                    rows = _run(c, f"SELECT {COLS} FROM ev.events WHERE id IN ({','.join('?'*limit)}) ORDER BY ts DESC,id DESC", selected[:-1])
+                    return rows, f"{rows[-1]['ts']},{rows[-1]['id']}"
+        finally:
+            rollback(c)
+    with matched(c, f) as g:
+        return search(c, g, limit, cursor)
+
+
 def search(c, f, limit=100, cursor=None):
     """반환: (rows, next_cursor). cursor = 'ts,id' (이전 페이지의 마지막 행)."""
     try:
@@ -555,17 +589,25 @@ def sources(c, now=None):
     24시간 창 안의 온전한 시간은 시간별 집계(source_hours)에서, 창의 앞쪽 끝이 잘라 낸 한 시간 조각만 로그에서 센다. 숫자는 sources_scan과 같다."""
     now = now or int(time.time() * 1000)
     t24, t1 = now - 86400_000, now - 3600_000
-    h24, h1 = -(-t24 // 3600_000), -(-t1 // 3600_000)   # 창 안에 통째로 드는 첫 시간
+    # Only the 1h boundary can reuse a whole bucket when the excluded
+    # prefix is empty. At 24h, retention may have removed that prefix from
+    # events while leaving its counts in the summary until the next hour.
+    # Probe and read in one statement so a late insert cannot race the check.
+    h24 = -(-t24 // 3600_000)
+    floor, part = divmod(t1, 3600_000)
     try:
         return c.execute(
+            "WITH bounds(h1) AS (SELECT CASE WHEN EXISTS("
+            "SELECT 1 FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<? AND test=0) THEN ? ELSE ? END) "
             "SELECT nullif(agent_id,x'') agent_id, agent_name, nullif(location,x'') location, decoder, max(last_ts) last_ts,"
             " sum(n) n24, sum(n>0) hours, sum(n1h) n1h, sum(alerts) alerts FROM ("
-            "SELECT agent_id, location, agent_name, decoder, last_ts, n, iif(hour>=?,n,0) n1h, alerts FROM ev.source_hours WHERE hour>=?"
+            "SELECT agent_id, location, agent_name, decoder, last_ts, n, iif(hour>=(SELECT h1 FROM bounds),n,0) n1h, alerts FROM ev.source_hours WHERE hour>=?"
             " UNION ALL SELECT ifnull(agent_id,x''), ifnull(location,x''), agent_name, decoder, max(ts), count(*), 0, sum(kind='alert')"
             " FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<? AND test=0 GROUP BY agent_id, location"
             " UNION ALL SELECT ifnull(agent_id,x''), ifnull(location,x''), NULL, NULL, 0, 0, count(*), 0"
-            " FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<? AND test=0 GROUP BY agent_id, location"
-            ") GROUP BY 1, 3 ORDER BY 1, n24 DESC", (h1, h24, t24, h24 * 3600_000, t1, h1 * 3600_000)).fetchall()
+            " FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<(SELECT h1*3600000 FROM bounds) AND test=0 GROUP BY agent_id, location"
+            ") GROUP BY 1, 3 ORDER BY 1, n24 DESC",
+            (floor * 3600_000, t1, floor + bool(part), floor, h24, t24, h24 * 3600_000, t1)).fetchall()
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e):
             raise
@@ -686,6 +728,63 @@ def alerts(c, f, limit=100, cursor=None):
 
 
 def alert_groups(c, f, limit=200):
+    # 알지 못하는 조건도 원본 경로로 보낸다. viewer 검색, 노드·분류 필터를 우회하지 않는다.
+    if set(f) <= {"range", "from", "to", "masked_only", "status"} and f.get("status", "open") in ("open", "new", "all"):
+        w, p = _alert_where(f)
+        lo, hi = p[:2]
+        if lo >= 0 and 2 * ah.HOUR <= hi-lo <= ah.KEEP * ah.HOUR:
+            own = not c.in_transaction
+            if own:
+                c.execute("BEGIN")
+            try:
+                rows = _hour_groups(c, w, p, limit)
+                if rows is not None:
+                    return rows
+            finally:
+                if own:
+                    rollback(c)
+    return alert_groups_scan(c, f, limit)
+
+
+def _hour_groups(c, w, p, limit):
+    lo, hi = p[:2]
+    start, end = lo // ah.HOUR, hi // ah.HOUR
+    # 작은 DB는 압축 해제 비용보다 원본 조회가 싸다. 행을 세지 않고 기본키 상한으로 가른다.
+    if not c.execute("SELECT 1 FROM ev.events WHERE id>=20000 LIMIT 1").fetchone():
+        return None
+    if not c.execute("SELECT 1 FROM ev.sqlite_master WHERE name='alert_hours'").fetchone():
+        return None
+    # 분류 상태는 별도 DB에 있다. 한 건이라도 분류한 시간은 현재 상태와 원본을 함께 읽는다.
+    if c.execute("SELECT 1 FROM alert_state LIMIT 1 OFFSET 5000").fetchone():
+        return None
+    dirty = {r[0] for r in c.execute(
+        "SELECT DISTINCT e.ts/3600000 FROM alert_state s CROSS JOIN ev.events e ON e.uid=s.uid WHERE e.ts BETWEEN ? AND ?", (lo, hi))}
+    cached = {}
+    size = 0
+    for h, data, check in c.execute("SELECT hour,payload,digest FROM ev.alert_hours WHERE hour>? AND hour<?", (start,end)):
+        if data is None:  # 집계 한도를 넘긴 시간
+            return None
+        if h in dirty or not isinstance(data, bytes) or check != ah.digest(h, data):
+            continue
+        size += len(data)
+        if size > 8 << 20:
+            return None
+        cached[h] = data
+    if end-start+1-len(cached) > 12 or not cached:
+        return None
+    raw = ah.GROUP.format(source="ev.events e INDEXED BY ev_kind_ts LEFT JOIN alert_state s ON s.uid=e.uid",
+                          linked="sum(s.incident_id IS NOT NULL)", condition=w)
+
+    def chunks():
+        for h in range(start, end+1):
+            if h in cached:
+                yield json.loads(zlib.decompress(cached[h]))
+            else:
+                yield ah.parts(c, raw, [max(lo,h*ah.HOUR), min(hi,(h+1)*ah.HOUR-1), *p[2:]])
+    return ah.combine(chunks(), limit)
+
+
+def alert_groups_scan(c, f, limit=200):
     """중복 묶음: 같은 규칙·자산의 경보를 한 줄로. 에이전트 없는 Syslog 장비는 번호가 모두 000이라 이름으로도 가른다."""
     w, p = _alert_where(f)
     return _run(c, f"SELECT e.rule_id, e.rule_level, e.rule_desc, e.agent_id, e.agent_name, count(*) n, max(e.ts) last_ts,"

@@ -10,6 +10,8 @@ User=hnsoc
 Group=hnsoc
 WorkingDirectory=/opt/hacknyang-soc
 Environment=HNSOC_CONFIG=/etc/hacknyang-soc/soc.yaml PYTHONUNBUFFERED=1 HOME=/var/lib/hacknyang-soc
+# Keep temporary SQLite sort files within the service data directory.
+Environment=SQLITE_TMPDIR=/var/lib/hacknyang-soc
 # 비밀값(Wazuh API 계정, AI 토큰)은 이 파일에서만 읽는다. root:hnsoc 0640.
 EnvironmentFile=-/etc/hacknyang-soc/secrets.env
 ExecStart=/opt/hacknyang-soc/.venv/bin/python -m soc.web

@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% import "_macros.html" as m with context %}
 {% block title %}{{ _('경보 센터') }}{% endblock %}
 {% block main %}
+<p><a class="btn" href="/integrations/events">{{ _("제품군 이벤트") }} · FAC / LAC / KSC</a></p>
 <div class="page-head"><div><h1>{{ _('경보 센터') }}</h1><p class="lead">{{ _('규칙이 붙은 로그를 무슨 일이 있었는지 한 줄로 보여 줍니다. 행을 누르면 근거와 원본 로그가 열립니다.') }}</p></div></div>
 {{ m.chain([('Wazuh analysisd', _('규칙 일치 → alerts.json')), ('events.db', "kind='alert'"), ('soc.db alert_state', _('상태 · 담당자 · 사건 연결 · 억제')), (_('사건'), _('선택한 경보를 증거로 연결'))], _('기본 보기는 같은 규칙·자산의 경보를 한 줄로 묶습니다. 억제된 경보는 상태 필터에서 "억제됨"으로 볼 수 있습니다.')) }}
 <form class="filters" method="get" action="/alerts">

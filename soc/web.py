@@ -214,6 +214,18 @@ def startup():
         if hasattr(mod, "start"):
             mod.start(state)
     auth.audit(c, "system", "web.start", config.VERSION, actor_type="system")
+    if cfg.get("product_inboxes"):
+        from . import product_inbox
+        state["product_worker"] = product_inbox.start(cfg)
+
+
+@app.on_event("shutdown")
+def stop_product_inbox():
+    running = state.pop("product_worker", None)
+    if running:
+        stop, thread = running
+        stop.set()
+        thread.join(timeout=5)
 
 
 def main():

@@ -8,7 +8,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse, Response
 
-from .. import ai, config, humanize, incidents, soar, store
+from .. import ai, config, detection, humanize, incidents, soar, store
 from ..db import now_ms, rollback
 from ..masking import mask, mask_obj
 from ..webcore import Ctx, cfg, fmt_ts, need, render, state, templates
@@ -188,12 +188,43 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
                     "SELECT username FROM users WHERE disabled=0 AND role!='viewer' ORDER BY username")],
                 classifications=incidents.CLASSIFICATIONS, statuses=incidents.STATUSES)
     if tab == "overview":
+        if ctx.can("triage"):
+            last = c.execute("SELECT event_ts,snapshot,sha256 FROM evidence WHERE incident_id=? AND kind='alert' "
+                             "ORDER BY event_ts DESC,id DESC LIMIT 1",(iid,)).fetchone()
+            if last and incidents.evidence_ok(last):
+                raw = loads(last["snapshot"])
+                rule = raw.get("rule") or {}
+                data["observed_at"] = last["event_ts"]
+                data["observation"] = mask(humanize.observation(
+                    dict(fields(raw),rule_id=rule.get("id"),rule_desc=str(rule.get("description") or "")),
+                    ctx.lang))[0]
+            data["initial"]=c.execute("SELECT * FROM first_risk WHERE iid=?",(iid,)).fetchone()
+            data["present"]=incidents.score(c,iid,persist=False)
+            data["signals"]=detection.evidence_matches(c,iid)
         r = c.execute("SELECT * FROM ai_analyses WHERE incident_id=? ORDER BY id DESC LIMIT 1", (iid,)).fetchone()
         data["last_ai"] = dict(r, res=json.loads(r["result"]) if r["result"] else None) if r else None
         data["ai"] = ai.settings(c)
     elif tab == "timeline":
-        data["timeline"], data["page"], data["pages"] = _page(incidents.timeline(c, iid), ctx.request.query_params.get("page"), last=True)
+        timeline = incidents.timeline(c, iid)
+        # 보존 기간이 지나 원본이 사라졌거나 UID가 재사용됐으면 반입 시각을 추정하지 않는다.
+        arrivals = dict(c.execute("""SELECT v.id,e.ingested_at FROM evidence v JOIN ev.events e
+                              ON e.uid=v.event_uid AND e.ts=v.event_ts AND e.raw=v.snapshot
+                              WHERE v.incident_id=?""", (iid,)))
+        for item in timeline:
+            if item["type"] == "observed":
+                item["collected"] = arrivals.get(item["evidence_id"])
+        timeline.extend(dict(ts=r["occurred"], collected=r["collected"], type="external",
+                             actor=r["product"], eid=r["id"], installation=(r["source_key"] or "")[:8],
+                             body=f"{r['node']} · {r['detail']} · {r['result']}") for r in c.execute(
+            "SELECT occurred,collected,product,id,node,source_key,detail,result FROM product_events WHERE incident_id=?", (iid,)))
+        data["by_receipt"] = ctx.request.query_params.get("order") == "collected"
+        if data["by_receipt"]:
+            timeline.sort(key=lambda t: (t.get("collected",t["ts"]) is None, t.get("collected",t["ts"])))
+        else:
+            timeline.sort(key=lambda t: t["ts"])
+        data["timeline"], data["page"], data["pages"] = _page(timeline, ctx.request.query_params.get("page"), last=True)
     elif tab == "evidence":
+        data["products"] = c.execute("SELECT id,product FROM product_events WHERE incident_id=? ORDER BY occurred", (iid,)).fetchall()
         data["ev_rows"], data["page"], data["pages"] = _page(ev, ctx.request.query_params.get("page"))
         data["iocs"] = c.execute("SELECT * FROM iocs WHERE incident_id=? ORDER BY id", (iid,)).fetchall()
     elif tab == "ai":
@@ -231,7 +262,10 @@ def incident_update(iid: int, ctx: Ctx = Depends(need("triage"))):
             if not ctx.f("body"):
                 raise ValueError("메모 내용이 필요합니다")
             # 사람이 쓴 메모: '분석 의견'과 '기록'을 구분해 타임라인에 남긴다
-            incidents.tl(c, iid, "analysis" if ctx.f("opinion") else "note", ctx.name, ctx.f("body")[:4000])
+            review = ctx.f("review")
+            ref = "assessment:" + review if review in ("unknown","counter") else None
+            opinion = ref or review == "opinion" or ctx.f("opinion")
+            incidents.tl(c, iid, "analysis" if opinion else "note", ctx.name, ctx.f("body")[:4000], ref=ref)
             ctx.audit("incident.note", iid)
         elif op == "title":
             if not ctx.f("title"):
@@ -278,8 +312,8 @@ def api_evidence(eid: int, ctx: Ctx = Depends(need())):
             **{k: f[k] for k in ("agent_id", "agent_name", "src_ip", "dst_ip", "user", "decoder", "program", "location",
                                  "message", "orig_ts")},
             "mitre": rule.get("mitre"), "note": e["note"] if full else mask(e["note"] or "")[0], "added_by": e["added_by"]}
-    d["say"] = "" if ctx.lang == "en" else humanize.say(
-        {**d, "rule_groups": "," + ",".join(g for g in rule.get("groups") or [] if isinstance(g, str)) + ","})
+    d["say"] = humanize.observation(
+        {**d, "rule_groups": "," + ",".join(g for g in rule.get("groups") or [] if isinstance(g, str)) + ","},ctx.lang)
     return d
 
 
@@ -341,6 +375,7 @@ def cve_page(ctx: Ctx = Depends(need())):
     w = state["wazuh"]
     rows = store.cves(ctx.db, now_ms() - store.RANGES[rng] * 1000)
     return render(ctx, "cve.html", rows=rows, rng=rng, total_agents=len(w.agents) if w else 0,
+                  registered={a["id"] for a in w.agents} if w else set(),
                   hosts=sorted({h for r in rows for h in r["affected"]}))
 
 

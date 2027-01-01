@@ -144,3 +144,34 @@ def test_retention_shorter_than_the_window_recounts(env):
     assert (s["n24"], s["alerts"]) == (1, 1)
     ev.executemany(INSERT_SQL, [row("e", now)])
     assert fast(c) and same(c, now)[0]["n24"] == 2
+
+
+def test_hour_crossing_no_scan_before_first_event(env):
+    """A burst just before the hour is still entirely inside the moving window."""
+    ev, c, _ = env
+    now = 500000 * HOUR + 600_000
+    start = now - HOUR
+    ev.execute("BEGIN")
+    ev.executemany(INSERT_SQL, (row(str(i), start + i) for i in range(4000)))
+    ev.execute("COMMIT")
+    spent = []
+    c.set_progress_handler(lambda: spent.append(1), 1000)
+    try:
+        result = store.sources(c, now)
+    finally:
+        c.set_progress_handler(None, 0)
+    assert norm(result) == norm(store.sources_scan(c, now))
+    assert len(spent) < 10  # only the index probes and the hourly summary
+    ev.execute(INSERT_SQL, row("late", start - 1))
+    same(c, now)
+    same(c, now + 1)
+
+
+def test_retention_prefix_does_not_resurrect_deleted_rows(env):
+    ev, c, _ = env
+    now = 500000 * HOUR + 600_000
+    ev.executemany(INSERT_SQL, [row("expired", now-DAY-1), row("inside", now-DAY)])
+    ev.execute("DELETE FROM events WHERE ts<?", (now-DAY,))
+    # The partial 24h bucket still counts the expired row until hourly pruning.
+    source, = same(c, now)
+    assert source["n24"] == 1

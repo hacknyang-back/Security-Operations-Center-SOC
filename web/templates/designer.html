@@ -1,0 +1,52 @@
+{% extends 'base.html' %}{% set en=lang=='en' %}
+{% block title %}{{ _('드래그 편집기') }}{% endblock %}
+{% block main %}
+<div class="page-head"><div><p class="meta">SENTINEL · SOAR</p><h1>{{ _('플레이북 편집기') }}</h1></div>
+<a href="/playbooks">{{ _('플레이북') }} · YAML</a></div>
+<nav class="tabs">{% for id,book in books.items() %}<a href="/playbook-designer?id={{ id|urlencode }}&incident={{ iid }}">{{ id }}</a>{% endfor %}</nav>
+<p>{{ _('미리보기는 실행하지 않습니다. 기본 제공 정의는 새 ID로 복사해 저장하세요.') }}</p>
+<div class="cols2"><section class="panel">
+<form method="post" class="stack" id="order-editor">{{ csrf_field }}
+<textarea hidden name="body">{{ body }}</textarea>
+<label>ID<input name="name" required value="{{ pb.id }}"></label>
+<input type="hidden" name="order" value="{{ range(pb.steps|length)|list|tojson }}">
+<p class="hint">{{ _('드래그하거나 화살표 버튼으로 이동하세요. 조건은 JSON 객체로 작성하며 비우면 항상 실행합니다.') }}</p>
+<ol id="designer-steps">
+{% for step in pb.steps %}<li draggable="true" data-index="{{ loop.index0 }}" class="panel">
+<div class="row"><b>{{ step.id }}</b><button type="button" data-move="-1" aria-label="{{ _('위로') }} {{ step.id }}">↑</button>
+<button type="button" data-move="1" aria-label="{{ _('아래로') }} {{ step.id }}">↓</button></div>
+{% if step.action %}<code>{{ step.action }}</code><p>{{ _(actions[step.action].title) }}</p>
+{% else %}<span class="lab warn">{{ _('사람의 승인 (responder)') }}</span>{% endif %}
+<label>when <input name="when{{ loop.index0 }}" value="{{ step.when|pretty if step.when is defined else '' }}" placeholder='{"incident.severity":"high"}'></label></li>{% endfor %}
+</ol>
+<div class="row"><label>{{ _('사건') }} <input type="number" name="iid" min="1" value="{{ iid or '' }}"></label>
+{% for key in ['agent_id','src_ip'] %}<label>{{ key }} <input name="{{ key }}" maxlength="64" value="{{ target[key] }}"></label>{% endfor %}</div>
+<button class="primary" name="op" value="edit">{{ _('순서 검증과 미리보기') }}</button></form></section>
+<div><section class="panel">
+<h2>{{ _('YAML 가져오기와 편집') }}</h2>
+<form method="post" class="stack">{{ csrf_field }}
+<input type="hidden" name="iid" value="{{ iid }}">
+{% for key in ['agent_id','src_ip'] %}<input type="hidden" name="{{ key }}" value="{{ target[key] }}">{% endfor %}
+<label>YAML <input type="file" accept=".yml,.yaml" data-load="design-input"><textarea name="body" id="design-input" rows="16" required spellcheck="false">{{ body }}</textarea></label>
+<button name="op" value="yaml">{{ _('YAML 검증 후 단계 불러오기') }}</button></form>
+{% if history %}<details><summary>{{ _('이전 정의 복귀') }}</summary>
+{% for r in history %}<p><a href="/playbook-designer?revision={{ r.revision }}">#{{ r.revision }} · {{ r.name }} · {{ r.created|ts }}</a></p>{% endfor %}</details>{% endif %}</section>
+{% if preview %}<section class="panel" id="preview"><h2>{{ _('실행 전 미리보기') }}</h2>
+<p>{{ _('대상') }} · #{{ iid or '?' }} · {{ target.agent_id or '?' }} · {{ target.src_ip or '?' }}</p>
+{% for row in preview %}<h3>{{ loop.index }} · {{ row.id }}</h3>
+{% if row.enabled==none %}<p>{{ _('조건 확인 불가') }}</p>{% elif not row.enabled %}<p>{{ _('조건 불일치 · 건너뜀') }}</p>{% endif %}
+{% if row.action %}{% set action=actions[row.action] %}
+<p>{{ _(action.effect) }} · {{ action.permission }}</p>
+{% if row.error %}<p class="flash warn">{{ row.error }}</p>{% else %}<pre>{{ row.params|pretty }}</pre>{% endif %}
+<p class="hint">{{ _(action.verify_desc) }} · {{ _(action.rollback_desc) }}</p>
+{% else %}<strong>{{ _('사람의 승인 (responder)') }}</strong>{% endif %}{% endfor %}
+<p class="flash warn">{{ _('실패 시 중단합니다. 결과 미확인 시 재실행하지 말고 실제 상태를 확인하세요. 조건은 실행 시 달라질 수 있습니다.') }}</p>
+<details open><summary>{{ _('변경점') }}</summary><pre>{{ diff or '—' }}</pre></details>
+{% if ticket %}<form action="/playbook-designer/save" method="post">{{ csrf_field }}
+<input type="hidden" name="ticket" value="{{ ticket }}"><input type="hidden" name="expiry" value="{{ expiry }}">
+<textarea hidden name="body">{{ body }}</textarea>
+{% if (pb.trigger or {}).get('on')=='incident_created' %}<p class="flash warn">{{ _('저장하면 이후 발생하는 사건에 자동 트리거가 적용됩니다') }}</p>{% endif %}
+<button class="primary" id="save-preview">{{ _('미리 본 정의 저장') }}</button></form>{% endif %}</section>{% endif %}</div></div>
+<script src="/static/observation.js?v={{ asset }}" defer></script>
+<script src="/static/designer.js?v={{ asset }}" defer></script>
+{% endblock %}

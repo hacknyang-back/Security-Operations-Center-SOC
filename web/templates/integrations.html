@@ -1,9 +1,10 @@
 {% extends "base.html" %}{% import "_macros.html" as m with context %}
 {% block title %}{{ _('제품 연동') }}{% endblock %}
 {% block main %}
+<p><a class="btn" href="/integrations/events">{{ _("제품군 이벤트") }} · FAC / LAC / KSC</a></p>
 <h1>{{ _('제품 연동') }}</h1>
 {{ m.chain([(_('기본 대응 경로'), 'Wazuh Active Response'), ('Wazuh Server API', _('대응 전용 RBAC 계정')), (_('선택 Connector'), _('수집과 대응을 분리해 등록'))], _('SOC는 다른 HackNyang 제품 없이 동작합니다. 외부 제품은 선택 Connector이며, 실제 API·권한·작업 범위를 검증하기 전에는 대응을 켜지 않습니다.')) }}
-<h2>Wazuh Active Response {{ m.label('연결됨' if w and w.configured('ar') and w.status != 'down' else 'NOT CONNECTED', 'ok' if w and w.configured('ar') and w.status != 'down' else 'not-connected') }}</h2>
+<h2>Wazuh Active Response {{ m.label('unknown' if w and w.configured('ar') else 'NOT CONNECTED') }}</h2>
 {{ m.kv([('API', w.url if w else '-'), (_('인증서 검증'), _('고정(pin)된 자체 서명 인증서')), (_('관측 계정(RO)'), _('설정됨') if w and w.configured('ro') else _('미설정')), (_('대응 계정(AR)'), _('설정됨') if w and w.configured('ar') else _('미설정')), (_('차단 명령'), ar_command), (_('보호 에이전트'), protected.agents|join(', ')), (_('보호 주소'), (protected.ips + protected.cidrs)|join(', '))]) }}
 {% if can('admin') %}<form method="post" action="/integrations/wazuh-test">{{ csrf_field }}<button>{{ _('대응 계정 연결 테스트 (대응을 실행하지 않음)') }}</button></form>{% endif %}
 <h2>{{ _('Action 계약') }}</h2>
@@ -12,10 +13,19 @@
 <p class="hint">{{ _('플레이북으로 실행할 수 없는 것') }}: {% for x in forbidden %}{{ _(x) }}{{ ' · ' if not loop.last }}{% endfor %}</p>
 <h2>{{ _('외부 Connector (선택)') }}</h2>
 <table class="grid"><thead><tr><th>{{ _('이름') }}</th><th>{{ _('유형') }}</th><th>URL</th><th>{{ _('수집') }}</th><th>{{ _('대응') }}</th><th>{{ _('상태') }}</th><th>{{ _('마지막 테스트') }}</th><th></th></tr></thead>
-<tr><td>FAC Aegis</td><td class="keep">firewall</td><td>-</td><td>-</td><td>-</td><td>{{ m.label('NOT CONNECTED') }}</td><td>{{ _('연결 정보 미제공. aegis.policy.apply/rollback은 실제 API 검증 후에만 등록') }}</td><td></td></tr>
-<tr><td>KSC Scout</td><td class="keep">scanner</td><td>-</td><td>-</td><td>-</td><td>{{ m.label('PLANNED') }}</td><td>{{ _('후속 계약 대상') }}</td><td></td></tr>
-{% for cn in connectors %}<tr><td>{{ cn.name }}</td><td class="keep">{{ cn.type }}</td><td><code>{{ cn.base_url|masked }}</code></td><td>{{ _('예') if cn.collect else '-' }}</td><td>{{ _('검증 전 비활성') }}</td><td>{{ m.label(cn.status) }}</td><td>{{ cn.last_test|ts if cn.last_test else '-' }} {{ _(cn.detail or '') }}</td>
-<td class="inline">{% if can('admin') %}<form method="post" action="/integrations/connectors/{{ cn.id }}/test">{{ csrf_field }}<button>{{ _('연결 테스트') }}</button></form><form method="post" action="/integrations/connectors/{{ cn.id }}/delete">{{ csrf_field }}<button>{{ _('삭제') }}</button></form>{% endif %}</td></tr>{% endfor %}</table>
-{% if can('admin') %}<form method="post" action="/integrations/connectors" class="row">{{ csrf_field }}<input name="name" required placeholder="{{ _('이름') }}"><input name="type" required placeholder="{{ _('유형 (firewall, ids …)') }}"><input name="base_url" placeholder="https://…" size="34"><label class="chk"><input type="checkbox" name="collect" value="1"> {{ _('수집 소스') }}</label><button>{{ _('Connector 등록') }}</button></form>
+<tr><td>FAC Aegis</td><td class="keep">firewall</td><td>-</td><td><a href="/integrations/events">EVE / nftables</a></td><td>-</td><td>{{ m.label('NOT CONNECTED') }}</td><td>{{ _('연결 정보 미제공. aegis.policy.apply/rollback은 실제 API 검증 후에만 등록') }}</td><td></td></tr>
+<tr><td>LAC Prompt</td><td>audit</td><td>-</td><td>JSON</td><td>-</td><td>{{ m.label("NOT CONNECTED") }}</td><td colspan="2">GET /api/audit</td></tr>
+<tr><td>KSC Scout</td><td class="keep">scanner</td><td>-</td><td>-</td><td>-</td><td>{{ m.label('NOT CONNECTED') }}</td><td><a href="/integrations/events">JSON / CSV</a></td><td></td></tr>
+{% for cn in connectors %}<tr><td>{{ cn.name|masked }}{% if can('admin') %}<details><summary>{{ _("설치본 편집") }}</summary>
+<code>{{ cn.source_key }}</code>
+<form method="post" action="/integrations/connectors" class="stack">{{ csrf_field }}
+<input type="hidden" name="source_key" value="{{ cn.source_key }}"><input type="hidden" name="revision" value="{{ cn.revision }}">
+<label>{{ _('이름') }}<input name="name" required value="{{ cn.name|masked }}"></label>
+<label>{{ _('유형') }}<input name="type" required value="{{ cn.type|masked }}"></label>
+<label>URL<input name="base_url" value="{{ (cn.base_url or '')|masked }}"></label>
+<label><input type="checkbox" name="collect" value="1" {{ 'checked' if cn.collect }}>{{ _('수집 소스') }}</label>
+<button>{{ _("설치본 저장") }}</button></form></details>{% endif %}</td><td class="keep">{{ cn.type|masked }}</td><td><code>{{ cn.base_url|masked }}</code></td><td>{{ _('예') if cn.collect else '-' }}</td><td>{{ _('검증 전 비활성') }}</td><td>{{ m.label(cn.status) }}</td><td>{{ cn.last_test|ts if cn.last_test else '-' }} {{ _(cn.detail or '') }}</td>
+<td class="inline">{% if can('admin') %}<form method="post" action="/integrations/connectors/{{ cn.id }}/test">{{ csrf_field }}<input type="hidden" name="source_key" value="{{ cn.source_key }}"><button>{{ _('연결 테스트') }}</button></form><form method="post" action="/integrations/connectors/{{ cn.id }}/delete">{{ csrf_field }}<input type="hidden" name="source_key" value="{{ cn.source_key }}"><button>{{ _('삭제') }}</button></form>{% endif %}</td></tr>{% endfor %}</table>
+{% if can('admin') %}<form method="post" action="/integrations/connectors" class="row">{{ csrf_field }}<input type="hidden" name="create_only" value="1"><input name="name" required placeholder="{{ _('이름') }}"><input name="type" required placeholder="{{ _('유형 (firewall, ids …)') }}"><input name="base_url" placeholder="https://…" size="34"><label class="chk"><input type="checkbox" name="collect" value="1"> {{ _('수집 소스') }}</label><button>{{ _('Connector 등록') }}</button></form>
 <p class="hint">{{ _('URL은 https이고 호스트가 허용 목록에 있어야 합니다(SSRF 방지)') }}: <code>{{ allowed|join(', ') or _('(비어 있음 — soc.yaml connectors.allowed_hosts)') }}</code>. {{ _('계약: docs/CONNECTOR_CONTRACT.md') }}</p>{% endif %}
 {% endblock %}

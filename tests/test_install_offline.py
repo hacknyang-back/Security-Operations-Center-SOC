@@ -51,3 +51,12 @@ def test_update_passes_the_configured_address(tmp_path):
         r = subprocess.run(["bash", "-c", f'set -euo pipefail; ETC={etc}\n{line}\necho ${{bind:+--bind "$bind"}}'], capture_output=True, text=True)
         assert (r.returncode, r.stdout.strip()) == (0, want), r.stderr
     assert '--no-start ${bind:+--bind "$bind"}' in (ROOT / "scripts/soc-ctl").read_text()
+
+
+@pytest.mark.parametrize("service", ["ingest", "web"])
+def test_sqlite_scratch_stays_in_private_state_directory(service):
+    unit = (ROOT / f"deploy/systemd/hnsoc-{service}.service").read_text().splitlines()
+    assert "Environment=SQLITE_TMPDIR=/var/lib/hacknyang-soc" in unit
+    assert "ReadWritePaths=/var/lib/hacknyang-soc" in unit
+    assert "UMask=0077" in unit
+    assert "PrivateTmp=yes" in unit

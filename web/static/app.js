@@ -17,8 +17,15 @@
   const kindName = k => k === 'alert' ? T('경보') : T('이벤트');
 
   // 화면 갱신과 상세가 함께 쓰는 조회. 세션이 끝났으면 오류 글자 대신 로그인으로 보낸다.
-  async function getJSON(url) {
-    const r = await fetch(url);
+  const pending = new Map();
+  function getJSON(url) {
+    if (!pending.has(url)) pending.set(url, readJSON(url).finally(() => pending.delete(url)));
+    return pending.get(url);
+  }
+  async function readJSON(url) {
+    let r;
+    try { r = await fetch(url, {signal: AbortSignal.timeout(30000)}); }
+    catch (e) { throw new Error(e.name === 'TimeoutError' ? T('응답 시간 초과') : T('연결 실패')); }
     if (r.status === 401) { location.href = '/login'; throw new Error(T('세션이 끝났습니다')); }
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
@@ -283,9 +290,10 @@
       if (n < 8) continue;
       const count = el('span', { class: 'hint' }, `${n}`);
       const box = el('input', { type: 'search', class: 'tfilter', placeholder: T('이 표에서 찾기'), 'aria-label': T('이 표에서 찾기') });
+      const labels = Array.from(t.tBodies).flatMap(tb => Array.from(tb.rows, r => [r, r.innerText.toLowerCase()]));
       box.addEventListener('input', () => {
         const q = box.value.trim().toLowerCase(); let shown = 0;
-        for (const tb of t.tBodies) for (const r of tb.rows) { r.hidden = !!q && !r.innerText.toLowerCase().includes(q); shown += !r.hidden; }
+        for (const [r, text] of labels) { r.hidden = !!q && !text.includes(q); shown += !r.hidden; }
         count.textContent = q ? `${shown} / ${n}` : `${n}`;
       });
       t.before(el('div', { class: 'tfind' }, box, count));
@@ -297,37 +305,51 @@
   initBars(document);
 
   // ---- 진행 중인 화면(대응 실행, AI 분석)은 스스로 갱신한다. 입력 중이거나 탭이 가려져 있으면 건너뛴다 ----
+  let failures = 0;
   (function poll() {
     const mark = $('main [data-refresh]');
     if (!mark) return;
     setTimeout(async () => {
-      const busy = document.hidden || (document.activeElement && document.activeElement.matches('main input, main textarea, main select'))
+      const busy = () => document.hidden || (document.activeElement && document.activeElement.matches('main input, main textarea, main select'))
         || $$('main form :is(input:not([type=hidden]), textarea, select)').some(i => i.options ? i.selectedIndex !== Math.max(0, [...i.options].findIndex(o => o.defaultSelected)) : /^(checkbox|radio)$/.test(i.type) ? i.checked !== i.defaultChecked : i.value !== i.defaultValue);   // 적어 둔 사유를 지우지 않는다
-      if (!busy) {
+      if (!busy()) {
         try {
-          const r = await fetch(location.href);
+          const r = await fetch(location.href, {signal: AbortSignal.timeout(30000)});
           if (r.redirected && new URL(r.url).pathname === '/login') { location.href = '/login'; return; }
           const next = r.ok && new DOMParser().parseFromString(await r.text(), 'text/html').querySelector('main');
-          if (next) { $('main').replaceWith(next); initTables(next); initBars(next); }
-        } catch (err) { /* 다음 주기에 다시 시도 */ }
+          failures = next ? 0 : Math.min(4, failures + 1);
+          if (next && !busy() && mark.isConnected) { $('main').replaceWith(next); initTables(next); initBars(next); }
+        } catch (err) { failures = Math.min(4, failures + 1); }
       }
       poll();
-    }, (+mark.dataset.refresh || 3) * 1000);
+    }, (+mark.dataset.refresh || 3) * 1000 * 2**failures);
   })();
 
   // ---- 실시간 이벤트 모니터: 주기 조회 + 일시정지 ----
   const live = $('#live');
   if (live) {
-    let paused = false, last = 0, turn = 0;
+    let paused = false, last = 0, turn = 0, timer;
+    function schedule(delay) {
+      clearTimeout(timer);
+      if (!paused && !document.hidden) timer = setTimeout(tick, delay);
+    }
+    function reset() {
+      turn++;
+      failures = 0;
+      schedule(150);
+    }
+    document.addEventListener('visibilitychange', reset);
+    window.addEventListener('pagehide', () => { turn++; clearTimeout(timer); });
     const tbody = $('tbody', live), stat = $('#live-stat'), btn = $('#live-pause');
-    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? btn.dataset.resume : btn.dataset.pause; });
+    btn.addEventListener('click', () => { paused = !paused; reset(); btn.textContent = paused ? btn.dataset.resume : btn.dataset.pause; });
     async function tick() {
       if (!paused && !document.hidden) {
         const mine = turn;
         try {
           const q = new URLSearchParams(new FormData($('#live-form'))); q.set('after', last);
           const d = await getJSON('/api/live?' + q);
-          if (mine !== turn) { setTimeout(tick, 0); return; }   // 기다리는 동안 조건이 바뀌었다: 옛 조건의 행을 섞지 않는다
+          if (mine !== turn || paused || document.hidden) return;   // 기다리는 동안 조건이 바뀌었다: 옛 조건의 행을 섞지 않는다
+          failures = 0;
           if (d.skipped) tbody.prepend(el('tr', { class: 'gap' }, el('td', { colspan: 5 }, `${d.skipped.toLocaleString()} ${T('건은 한 번에 다 보여 줄 수 없어 건너뛰었습니다. 전체는 로그 탐색에서 봅니다.')}`)));
           for (const r of d.rows) {
             tbody.prepend(el('tr', { 'data-uid': r.uid, tabindex: 0 }, el('td', { class: 'num' }, fmt(r.ts)),
@@ -341,11 +363,16 @@
           last = d.last;
           stat.setAttribute('aria-live', 'off');               // 3초마다 바뀌는 숫자는 소리 내어 읽지 않는다. 실패만 알린다
           stat.textContent = `${T('반입 지연')} ${d.lag_s == null ? '-' : d.lag_s + T('초')} · ${T('반입 대기')} ${d.lag_bytes} B · ${fmt(Date.now()).slice(11)}`;
-        } catch (err) { stat.setAttribute('aria-live', 'polite'); stat.textContent = T('조회 실패') + ': ' + err.message; }
+        } catch (err) {
+          if (mine !== turn) return;
+          failures = Math.min(4, failures + 1);
+          stat.setAttribute('aria-live', 'polite'); stat.textContent = T('조회 실패') + ': ' + err.message; }
       }
-      setTimeout(tick, 3000);
+      schedule(3000 * 2**failures);
     }
-    $('#live-form').addEventListener('change', () => { turn++; last = 0; tbody.replaceChildren(); });
+    const changed = () => { last = 0; tbody.replaceChildren(); reset(); };
+    $('#live-form').addEventListener('input', changed);
+    $('#live-form').addEventListener('submit', e => { e.preventDefault(); changed(); });
     tick();
   }
   window.hnsoc = { csrf };

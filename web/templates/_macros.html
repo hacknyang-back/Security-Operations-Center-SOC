@@ -48,3 +48,16 @@
 {% macro empty(title, hint) %}<div class="empty"><h3>{{ title }}</h3><p>{{ hint }}</p>{{ caller() if caller }}</div>{% endmacro %}
 
 {% macro kv(pairs) %}<dl class="kv">{% for k, v in pairs %}<dt>{{ k }}</dt><dd>{{ v if v is not none and v != '' else '-' }}</dd>{% endfor %}</dl>{% endmacro %}
+
+{% macro reader_status(r) %}
+{% if not 0 <= now - (r.updated or 0) < 15000 %}{{ label('down', 'failed') }}
+{% elif r.state != 'ok' %}{{ label('failed') }}
+{% elif not r.last_ingest_at or not 0 <= now - r.last_ingest_at <= 3600000 %}{{ label('unknown') }}
+{% else %}{{ label('ok') }}{% endif %}
+{% endmacro %}
+
+{% macro absent_paths(rows) %}
+{% for kind,file in [('alert','alerts.json'),('event','archives.json')] %}
+{% if kind not in rows|map(attribute='kind')|list %}<p><code>{{ file }}</code> · {{ label('unknown') }}</p>{% endif %}
+{% endfor %}
+{% endmacro %}

@@ -4,7 +4,7 @@
   <p><strong>Security Operations Center · SIEM + SOAR + AI Analysis</strong></p>
   <p>실제 Wazuh Manager 위에서, RAM 4 GiB VM 한 대로 로그 수집부터 탐지·사건 조사·승인 대응·AI 분석까지 한 콘솔에서 하는 보안 관제 콘솔 겸 실습 환경</p>
   <p>
-    <img src="https://img.shields.io/badge/version-v1.4.0_Lab_Edition-E6218F" alt="v1.4.0 Lab Edition">
+    <img src="https://img.shields.io/badge/version-v1.5.0_Lab_Edition-E6218F" alt="v1.5.0 Lab Edition">
     <img src="https://img.shields.io/badge/Ubuntu-22.04_LTS-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 LTS">
     <img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
     <img src="https://img.shields.io/badge/FastAPI-server_rendered-009688?logo=fastapi&logoColor=white" alt="FastAPI, 서버 렌더링">
@@ -20,10 +20,32 @@
 
 HackNyang SOC Sentinel(센티넬)은 Wazuh 에이전트·Syslog·JSON 파일로 들어온 로그를 **실제 Wazuh Manager**가 탐지하게 하고, 그 결과를 SQLite에 반입해 검색·상관분석·사건 조사·대응 화면으로 보여 줍니다. Wazuh Indexer와 Dashboard는 설치하지 않습니다. 다른 HackNyang 제품(FAC Aegis, LAC 등) 없이 단독으로 동작하며, 그 제품들은 선택 연동 대상입니다.
 
+## v1.5.0 Lab Edition
+
+[릴리스와 SHA256SUMS](https://github.com/hacknyang-back/Security-Operations-Center-SOC/releases/tag/v1.5.0) · [설치](#빠른-시작) · [검사 결과](VERIFICATION.md)
+
+로그인 이동과 분산 인증 시도의 증거를 분리했습니다. 같은 정답으로 채점한 3,000개 합성 이야기에서 혼합 3건, 분할 2건과 증거 누락 52건이 모두 해소됐습니다. 별도의 500개 이야기에서는 공격 574개 중 573개를 찾았고 오탐 49건이 남았습니다. 실제 업무에서는 수집 공백과 승인된 정기 작업을 함께 확인하세요.
+
+**탐지·검색 → Sigma 규칙 변환**에서 예약 작업 실패와 미등록 계정 시도를 비교하세요. 먼저 오탐을 예상하고 예시를 재생한 뒤, 사건 상세의 **사건 재생**에서 같은 규칙으로 보존된 증거를 확인할 수 있습니다. 미분류 사건과 자료 부족은 따로 표시합니다. 원본 접근과 실제 업무 권한은 Academy 레벨과 무관합니다.
+
+- [규칙과 재생 방법](docs/RULES.md) · [오프라인 지표 및 자산별 확인 자료](docs/CONNECTOR_CONTRACT.md) · [대응 순서 편집과 검토](docs/PLAYBOOKS.md)
+- [실측과 미실시 항목](VERIFICATION.md) · [정식 발행 전 확인](docs/TO_VERIFY.md) · [변경 내역](CHANGELOG.md)
+
+**사건 센터에서 조사하기**
+집중된 실패와 장시간 분산된 실패를 구분해 엽니다. 먼저 대상 자산·계정과 사건의 첫 시각을 확인한 뒤, 타임라인에서 발생 순서와 반입 순서를 비교하세요. 증거에서 로그인 성공의 출발 노드와 직전 계정을 대조합니다. 관리자 작업, 주소 공유, 수집 중단 가능성이 남으면 판단을 보류하세요.
+
+**제품 연동에서 밀림 확인하기**
+자동 반입은 기본적으로 꺼져 있습니다. 관리자가 전용 폴더를 등록하면 마지막 확인과 마지막 신규 저장을 따로 표시합니다. 처리 중에도 대기가 늘면 수집 중단 여부와 함께 입력 속도·여유 공간을 확인하세요. 한 파일이 계속 커지는 환경에서는 생산자가 완성된 파일을 나누어 게시하는 편이 유리합니다. SOC는 원본을 자르거나 이동하지 않습니다.
+
+**로그 회전과 보관**
+새 파일의 첫 줄과 마지막 처리 위치를 확인합니다. 생산자의 로그 회전 설정에서 읽기 전에 원본이 삭제되지 않도록 보관 기간을 확보하세요. 수집 오류가 있으면 마지막 반입 시각과 원본의 첫 시각을 대조해 공백을 확인하세요.
+
+STEP 08 파일 수집과 24단원 Academy도 이 판에 포함됩니다. 실제 제품 간 통신, 외부 피드 자동 갱신과 실장비 확인은 남아 있습니다. 기존 v1.4.0에서 올릴 때는 먼저 백업하세요.
+
 > [!NOTE]
 > **v1.1.0 Lab Edition은 안정 기준선(Stable Baseline)입니다.** 기능 검증과 보안 검증을 마친 독립형 제품이고, 화면은 HackNyang 공통 디자인 체계 위에 있으며(그때는 HADS 1.0.0, 지금은 HSF 1.3.0), 의존성은 버전과 해시로 고정돼 있습니다. 제품군 연동과 AI 에이전트 연동(로드맵 08·10)은 이 기준선 위에서 진행합니다. 아래 수치는 실습망의 VM 3대에서 잰 값이고, 운영 환경을 보증하지 않습니다.
 >
-> **지금 판은 v1.4.0입니다.** 새 기능 없이 정확성을 높였습니다. 정답을 먼저 적어 둔 공격 3,202개로 채점하니 놓친 공격이 731 → 169개, 잘못 울린 사건이 1,750 → 243건으로 줄었습니다. 만들어 낸 Wazuh 경보로 사건을 묶는 몫만 잰 것이라 **실제 탐지율은 아닙니다.** 로그가 끊기거나 빠졌으면 "이상 없음"이라고 하지 않고, 차단이 풀린 것을 확인하지 못하면 그렇게 말합니다. 로그 100만 건에서 흔한 단어 검색은 두 배쯤 빨라졌습니다.
+> **v1.4.0 당시의 결과입니다.** 새 기능 없이 정확성을 높였습니다. 정답을 먼저 적어 둔 공격 3,202개로 채점하니 놓친 공격이 731 → 169개, 잘못 울린 사건이 1,750 → 243건으로 줄었습니다. 만들어 낸 Wazuh 경보로 사건을 묶는 몫만 잰 것이라 **실제 탐지율은 아닙니다.** 로그가 끊기거나 빠졌으면 "이상 없음"이라고 하지 않고, 차단이 풀린 것을 확인하지 못하면 그렇게 말합니다. 로그 100만 건에서 흔한 단어 검색은 두 배쯤 빨라졌습니다.
 >
 > 무엇을 지키는지는 [규칙](docs/RULES.md), 채점표와 속도, 느려진 것은 [숫자](docs/PERFORMANCE_v1.4.0.md), 어떤 약점을 어떻게 찾아 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md), 어디까지 확인했는지는 [VERIFICATION](VERIFICATION.md)에 있습니다. 올린 뒤 `sudo soc-ctl status`와 `sudo soc-ctl verify`로 확인하고, 문제가 있으면 `sudo soc-ctl rollback`으로 되돌리세요. **달라지는 것**은 [CHANGELOG](CHANGELOG.md)에 있습니다.
 
@@ -57,7 +79,10 @@ Wazuh Dashboard나 다른 SIEM처럼 경보를 모아 보여 줍니다. 다른 �
 | 계정·감사 | 역할(viewer·analyst·admin)과 승인 권한, 마스킹, 고치거나 지울 수 없는 감사 기록 | 자체 | 확인 |
 | 운영 | 설치·업데이트·백업·복구·비밀번호 재설정(`soc-ctl`), 엔진 상태, 데이터 소스 상태 | systemd | 확인 |
 | 학습 | 학습 센터, 실습 랩(Scenario 01A·01B·03) | 자체 | 확인 (Scenario 02는 일부) |
-| 준비 중 | Sigma 규칙 변환, 위협 인텔 피드, 취약점 탐지, 플레이북 드래그 편집기, 외부 제품 Connector | | 계획 |
+| 개발 브랜치 · SOC Academy | 학습 센터 → 24단원 · 조건별 평가 · 종합 프로젝트 | 교육용 예시 | 기존 실습 진도와 계정 권한은 별도 |
+| 개발 브랜치 · 제품군 이벤트 | 제품 연동 → FAC·LAC·KSC 수동 미리보기·반입, 전용 폴더 자동 수집(기본 꺼짐), 연속 로그의 완결 행 반입·대기 증가·처리량 부족·정체·복구 확인, 사건별 시간 비교 | [지원 계약](docs/CONNECTOR_CONTRACT.md) | 합성 파일로 확인, 제품 간 통신 미실행 |
+| 개발판 | 제한형 Sigma 변환·사건 재생, 오프라인 위협 지표·자산 취약점 연계, 플레이북 편집기, FAC·LAC·KSC 파일 반입 | | 후보판 |
+| 추가 검증 | 실제 장비, 외부 제품 간 통신, 공급원 자동 갱신 | | 미완료 |
 
 기능 67행의 상태와 증거 위치는 [기능 인벤토리](docs/FEATURE_INVENTORY.md)에 있습니다(56행 `VERIFIED`).
 
@@ -138,6 +163,7 @@ flowchart LR
 | 증거 보강·보안 점검 (v1.2.0) | 2026-12-25 | 격리된 시험 환경의 실제 Wazuh와 sshd에서 같은 공격을 두 판에 해 봄: 상관없는 노드의 기록이 사건에 섞인 것 v1.1.2는 14건, v1.2.0은 0건. A → B → C로 옮겨 간 로그인이 한 사건에 붙고 배포 서버의 로그인은 붙지 않음. 자동 테스트 435건. 설치본에서는 확인하지 않음([기록](VERIFICATION.md)) |
 | 디자인 네 개·남은 약점 (v1.3.0) | 2026-12-25 | **설치본에서 확인**: 우분투 22.04에 실제 Wazuh Manager와 v1.2.0을 깔고 v1.3.0으로 올림 → 없어지거나 달라진 행 0, 되돌리기와 백업·복구 통과. 네 디자인 × 라이트·다크 × 1366·390px을 Chromium과 Firefox로 304장. 로그 100만 건에서 viewer의 7일 검색 1초 안(예전 로그를 확인하는 약 2분 뒤). 자동 테스트 598건. 에이전트를 붙인 다른 컴퓨터, Safari, 실제 AI는 확인하지 않음([기록](VERIFICATION.md)) |
 | 정확성·정직함 (v1.4.0) | 2026-12-27 | **설치본에서 확인**: 실제 Wazuh를 깐 우분투에서 새 설치, v1.3.1 → v1.4.0(없어지거나 달라진 행 0), 일부러 실패시킨 뒤 되돌리기. 진짜 에이전트의 방화벽에 차단을 걸고 콘솔 강제 종료, 에이전트 멈춤, 동시 승인. 이야기 3,000개 채점과 장애를 겹친 40분 시험. 실습망의 SOC VM, 서로 다른 컴퓨터의 노드, 실제 AI는 확인하지 않음([기록](VERIFICATION.md)) |
+| STEP 08·09와 Academy (v1.5.0) | 2027-01-01 | Ubuntu 두 판에서 965개씩 통과. 격리 Ubuntu의 실제 Wazuh에서 새 설치·업데이트·복원·복귀 확인. 세 브라우저 24단원과 LV8. [부하와 한계](VERIFICATION.md) |
 
 **검증하지 않은 것**: 실제 외부 센서(Suricata·방화벽 장비), Sysmon 이벤트 수집(설치 부담만 측정), 외부 제품 연동, Anthropic API·OpenAI 호환 Provider, 서로 다른 컴퓨터에 둔 노드 5~10대, 재부팅 뒤 복원, 3노드 부하 한계, 방화벽이 꺼진 Windows에서의 차단 판정, 수동 침투 테스트·외부 감사.
 
@@ -147,7 +173,8 @@ flowchart LR
 
 보안 검사 결과를 점수 하나로 요약하지 않고, **무엇을 검사했고 무엇을 고쳤으며 무엇을 검사하지 못했는지** 공개합니다. 이 기록은 안전을 보장하는 인증이 아닙니다.
 
-- **검사 범위(176항목)**: 접근(권한·세션·로그인·CSRF) 45, 입력 검증 18, 실행 중 콘솔에 보낸 요청 20, 비밀값 23, 의존성 2, 소스 점검 15, 악성코드·파일 목록 6, 네트워크 7, 서비스 권한 10, 무결성 7, SOC 특화 23(데이터 6·SOAR 10·AI 7).
+- **v1.5.0 [보안 검사](docs/SECURITY_CHECKS.md)** 190개 중 PASS 182, 수정 후 통과 1, 미확인 7, FAIL 0입니다. 기본 러너에서 실패한 방화벽 검사는 수신 기본 차단을 적용한 일회용 GitHub 호스팅 러너에서 다시 실행했습니다. 설치 프로그램은 호스트 방화벽 정책을 바꾸지 않습니다.
+- **v1.1.0 당시의 검사 범위(176항목)**: 접근(권한·세션·로그인·CSRF) 45, 입력 검증 18, 실행 중 콘솔에 보낸 요청 20, 비밀값 23, 의존성 2, 소스 점검 15, 악성코드·파일 목록 6, 네트워크 7, 서비스 권한 10, 무결성 7, SOC 특화 23(데이터 6·SOAR 10·AI 7).
 - **판정(2026-12-15, 커밋 `0ba90ab`의 v1.1.0 설치본에서 전 항목 재실행)**: PASS 152, 수정함 17, FAIL 0, 미확인 7. pip-audit는 설치된 패키지 33개에서 알려진 취약점 0, bandit는 HIGH 0(MEDIUM 21건은 전수 판정), gitleaks는 전체 커밋 이력에서 유출 0이었습니다.
 - **고친 것**: 검증 도구가 비밀번호를 sudo 로그에 남기던 것(값 교체로 무효화), 차단 대상 검사 우회(`0`·`00`·`all`·IPv4 매핑 주소), 요청 본문 크기 제한 없음, 저장 뒤 바깥 주소로 이동, 숫자 자리의 잘못된 값에 500, systemd 격리 부족, 고칠 수 있던 감사 기록, 꺼져 있던 호스트 방화벽, 범위로만 적혀 있던 의존성(버전과 sha256 해시로 고정), 검증 도구가 root로 `/tmp`의 고정 경로에 쓰던 임시 파일(v1.1.0 재점검).
 - **SOC 특화 확인**: 로그에 심은 지시문이 AI 분석을 거쳐 대응을 일으키지 못함(문구 1종, Provider 1개로 확인). 승인 뒤 실행 대상을 바꾸면 실행이 거부됨. viewer는 원본 로그를 볼 수 없고 원본 열람은 감사 기록에 남음.
@@ -185,6 +212,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | **12-25** 디자인 네 개·남은 약점 (v1.3.0) | 공통 디자인 체계 HSF 1.3.0으로 클래식(기본)·Ember·아레나·한 화면, viewer의 느린 검색과 필터로 맞히기, 자기 승인, 느린 연결 등 수정, [개발 기록](docs/DEVELOPMENT_LOG.md) | 자동 테스트 435 → 598건. 실제 Wazuh를 깐 우분투에서 설치본 v1.2.0 → v1.3.0, Chromium과 Firefox ([기록](VERIFICATION.md)) |
 | **12-26** 마스코트 (v1.3.1) | Sentinel 그림을 홈페이지의 고양이로 바꿈. 기능 변화 없음 | 자동 테스트, 시험 서버의 화면 확인. 설치본 확인은 안 함 |
 | **12-27** 정확성·정직함 (v1.4.0) | 새 기능 없이 [지키는 규칙](docs/RULES.md)을 적고, 정답을 먼저 적은 이야기로 채점하고, 장애를 겹쳐 깨 보며 고침. 흔한 단어 검색 두 배 | 놓친 공격 731 → 169, 잘못 울린 사건 1,750 → 243([숫자](docs/PERFORMANCE_v1.4.0.md)), 실제 Wazuh와 설치본 ([기록](VERIFICATION.md)) |
+| **01-01** 관제와 교육 (v1.5.0) | 제품 파일 수집과 대기 진단, 탐지 규칙 비교, 위험도 근거와 플레이북 미리보기 | [검증 기록](VERIFICATION.md)과 [개발 기록](docs/DEVELOPMENT_LOG.md) |
 
 개발 중 단계 이름과 실제 작업이 어긋난 적이 있습니다. "STEP 02"와 "STEP 03"이라는 이름으로 한 일은 각각 화면 동작 검증과 수집 범위 확장이었고, 지시서의 STEP 03(UI/UX 재설계)은 STEP 05 뒤에 했습니다. 위 표와 아래 로드맵은 지시서의 단계 이름을 기준으로 적었습니다. 날짜별 기록은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
 
@@ -192,7 +220,7 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 
 **STEP 01~13 · 완료 7 / 13 (54%)**
 
-`■■■■■■■□□□□□□`  01~07 완료 · 08~13 예정 (다음: 08 제품군 연동)
+01~07 완료 · 08 파일 연동 구현 · 09 탐지·재생 제공 · 10~13 후속
 
 | 단계 | 작업 | 상태 |
 | --- | --- | --- |
@@ -203,8 +231,8 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 | 05 | Security Assurance & Trust Center | Completed |
 | 06 | Stable Baseline Release (v1.1.0) | Completed (v1.0.0은 게시하지 않고 v1.1.0을 기준선으로 함) |
 | 07 | GitHub 공개 & README | Completed (06보다 먼저 수행) |
-| 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | Planned |
-| 09 | Detection Engineering (Sigma, 위협 인텔, 취약점 탐지, 드래그 편집기) | Planned |
+| 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | 수동·자동 파일 반입 구현, 실제 장비 간 연동 미검증 |
+| 09 | Detection Engineering (Sigma, 위협 인텔, 자산별 취약점 연계, 시각 편집기) | 제한형 Sigma와 오프라인 자료 연계, 실시간 평가와 사건 재생 구현 |
 | 10 | AI Agent Boarding (+ 10-A AI 보안 회귀) | Planned |
 | 11 | Soak & Scale (8시간 연속, 보존 실삭제, 노드 5~10대) | Planned (일부를 12-24에 격리 환경에서 확인) |
 | 12 | Red Team / Blue Team 통합 실증 | Planned |
@@ -256,11 +284,28 @@ HackNyang SOC Sentinel은 2026-12-10에 개발 지시서(v1.3)에서 시작했�
 
 Ubuntu 22.04, RAM 4 GiB, 2 vCPU 이상에서 실행합니다([시스템 요구 사항](#시스템-요구-사항)). 아래 절차는 Ubuntu 22.04.5에서 실행해 확인했고, 2026-12-14에는 제품이 없는 새 VM에서 저장소만 가지고 약 5분 만에 점검까지 통과했습니다.
 
-### 1. 설치
+### 기존 설치에서 올리기
+
+v1.4.0을 사용 중이면 [v1.5.0 배포 파일](https://github.com/hacknyang-back/Security-Operations-Center-SOC/releases/tag/v1.5.0) 두 개를 빈 폴더에 받으세요. 먼저 백업 공간을 확인하고 오류가 나면 다음 명령으로 진행하지 마세요.
 
 ```bash
-git clone https://github.com/hacknyang-back/SOC-SIEM-SOAR-AI-Analysis.git
-cd SOC-SIEM-SOAR-AI-Analysis
+sha256sum -c SHA256SUMS
+tar xzf hacknyang-soc-sentinel-1.5.0.tar.gz
+cd hacknyang-soc-sentinel-1.5.0
+sudo soc-ctl backup --with-events
+sudo soc-ctl update "$PWD"
+sudo soc-ctl verify
+sudo bash scripts/verify_install.sh
+```
+
+올린 뒤 다시 로그인해 사건과 증거, 연결된 노드, 수집 시각과 권한을 확인하세요. `sudo soc-ctl rollback`은 직전 코드로 돌립니다. DB와 설정 복구는 별도 절차입니다. 로그 반입기와 콘솔의 SQLite 임시 파일을 서비스 전용 폴더에 두므로 해당 디스크의 여유 공간을 확인하세요.
+
+### 1. 새 설치
+
+```bash
+# 릴리스에서 tar.gz와 SHA256SUMS를 같은 폴더에 내려받은 뒤
+sha256sum -c SHA256SUMS && tar xzf hacknyang-soc-sentinel-1.5.0.tar.gz
+cd hacknyang-soc-sentinel-1.5.0
 
 # 1) Wazuh Manager 4.14.x (공식 저장소, Manager만)
 sudo apt-get install -y gnupg apt-transport-https curl

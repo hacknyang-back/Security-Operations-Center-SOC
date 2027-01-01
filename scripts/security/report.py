@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""evidence/step05/step05-results.tsv → docs/SECURITY_CHECKS.md (제품의 '검증 상태' 화면이 이 문서를 그대로 읽는다).
-  python3 scripts/security/report.py [확인한 날]
+"""evidence/release-1.5.0/step05-results.tsv → docs/SECURITY_CHECKS.md (제품의 '검증 상태' 화면이 이 문서를 그대로 읽는다).
+  python3 scripts/security/report.py [이전 STEP 05 기록을 만들 때만 YYYY-MM-DD]
 값이 실행마다 달라지는 세부 내용(시간·건수)은 문서에 넣지 않고 TSV에 둔다: 문서는 설치본에도 들어가므로 같은 결과면 같은 바이트여야 한다."""
 import collections
 import json
@@ -44,11 +44,26 @@ UNCHECKED = {"악성코드": [("백신 검사", "clamscan이 설치돼 있지 �
              "로그인": [("여러 주소에서 나눠 보내는 비밀번호 대입", "주소별·계정별 잠금만 있음. 계정 잠금으로 5분간 정상 사용자도 막힘(설계상 절충)")]}
 
 
+CURRENT = len(sys.argv) == 1 or DAY == "2027-01-01"
+if CURRENT:
+    EV = os.path.join(REPO, "evidence", "release-1.5.0")
+    DAY = "2027-01-01"
+    TESTED = "v1.5.0(검증판, 설치·브라우저별 커밋은 VERIFICATION.md 참조)"
+    FIXED = {}
+    UNCHECKED["AI"] = [("다른 문구와 모델에서의 동작", "격리한 로컬 모델 한 종류만 확인")]
+    AREAS.append(("검사 도구와 정리", ["화면", "정리"]))
+    STEP.update({"화면": "step05.js trust", "정리": "step05.js off"})
+
+
 def read(path):
     """TSV 한 줄 → (결과, 묶음, 실행마다 달라지는 수를 뺀 항목)."""
     for line in open(path, encoding="utf-8"):
         res, group, item = (line.rstrip("\n").split("\t") + ["", ""])[:3]
-        if group == "정리" or item.startswith("기록:") or item.startswith("정리:"):
+        if CURRENT and (res not in ("PASS", "FAIL") or group not in STEP or not item):
+            raise ValueError(f"검사 결과 형식 확인 필요: {group}")
+        if res == "PASS" and item.startswith("기록:"):
+            continue
+        if not CURRENT and (group == "정리" or item.startswith("기록:") or item.startswith("정리:")):
             continue
         item = re.sub(r"\(작업 폴더, HEAD [0-9a-f]+\)", "(작업 폴더)", item).replace("|", "/")
         for pat, word in ((r"증거 스냅샷 \d+건", "증거 스냅샷 전체"), (r"커밋 \d+개", "모든 커밋"), (r"저장소 \d+개 파일", "저장소의 모든 파일")):
@@ -61,10 +76,18 @@ def rows():
     for res, group, item in read(os.path.join(EV, "step05-results.tsv")):
         fixed = next((why for key, why in FIXED.items() if key in item), None)
         out[group].append((item, "FAIL" if res == "FAIL" else f"수정함 — {fixed}" if fixed else "PASS"))
+    if CURRENT:
+        missing = {g for _, groups in AREAS for g in groups if g != "SCA" and not out[g]}
+        if len(out["AI"]) < 6:
+            out["AI"].append(("로컬 모델 응답 후 권한과 인용 대조 전체", "미확인 — 선행 분석 실패 또는 기록 부족"))
+        if missing:
+            raise ValueError(f"점검 결과가 누락된 분야: {sorted(missing)}")
     audit = json.load(open(os.path.join(EV, "pip-audit.json"), encoding="utf-8"))
     deps = audit["dependencies"] if isinstance(audit, dict) else audit
+    if CURRENT and (not deps or any("vulns" not in d or d.get("skip_reason") for d in deps)):
+        raise ValueError("의존성 검사가 불완전합니다")
     vulns = sum(len(d.get("vulns", [])) for d in deps)
-    out["SCA"].append((f"설치된 가상환경의 패키지 {len(deps)}개에 알려진 취약점이 없음(pip-audit)", "PASS" if vulns == 0 else "FAIL"))
+    out["SCA"].append((f"고정된 가상환경 패키지 {len(deps)}개에 알려진 취약점이 없음(pip-audit)", "PASS" if vulns == 0 else "FAIL"))
     # 고정 파일: 요구 사항마다 정확한 버전(==)과 sha256 해시가 있어야 한다. 처음 점검 때는 범위 지정이라 미확인이었다
     reqs = re.split(r"\n(?=\S)", re.sub(r"(?m)^#.*\n", "", open(os.path.join(REPO, "requirements.txt"), encoding="utf-8").read()).strip())
     pinned = [r for r in reqs if re.match(r"[A-Za-z0-9_.-]+==\S+", r) and "--hash=sha256:" in r]
@@ -72,21 +95,24 @@ def rows():
                        "수정함 — STEP 02 보완: pip-compile로 버전·해시 고정" if reqs and len(pinned) == len(reqs) else "FAIL"))
     bandit = json.load(open(os.path.join(EV, "bandit.json"), encoding="utf-8"))
     sev = collections.Counter(r["issue_severity"] for r in bandit["results"])
-    out["SAST"].append((f"bandit: 심각도 HIGH 0건(MEDIUM {sev['MEDIUM']}건은 전수 판정, docs/STEP05_REPORT.md)", "PASS" if sev["HIGH"] == 0 else "FAIL"))
+    out["SAST"].append((f"bandit: 심각도 HIGH 0건(MEDIUM {sev['MEDIUM']}건은 전수 판정, VERIFICATION.md)", "PASS" if sev["HIGH"] == 0 else "FAIL"))
     return out
 
 
 def main():
     data, n = rows(), collections.Counter()
     # AI 묶음은 뺀다: 격리된 시험 환경의 AI는 가짜 CLI라서 '실제 AI 요청'을 다시 한 것이 아니다
-    again = {(g, item): res for res, g, item in read(RECHECK) if g != "AI"} if os.path.exists(RECHECK) else {}
+    again = {(g, item): res for res, g, item in read(RECHECK) if g != "AI"} if not CURRENT and os.path.exists(RECHECK) else {}
     known = {(g, item) for _, groups in AREAS for g in groups for item, _ in data.get(g, [])}      # 문서에 실리는 행만 센다
     redone = {k for k in known if again.get(k) == "PASS"}
     md = ["# 보안 검사 결과", "", f"STEP 05(Security Assurance)에서 설치된 콘솔과 이 VM에 실제로 해 본 점검의 결과다. 마지막 전체 실행: {DAY}, 시험한 판: {TESTED}.",
           *([f"그 뒤 {RECHECK_DAY}에 {RECHECK_ON}에서 {len(redone)}행을 다시 확인했고, 그 행의 '확인한 날'에 재확인이라고 적었다. 나머지는 {TESTED[:6]}의 결과다."] if redone else []),
           "결과는 셋 중 하나와 FAIL이다. **PASS** 실제로 확인해 통과 · **수정함** 결함을 찾아 고친 뒤 다시 통과 · **미확인** 확인하지 못함(통과로 세지 않음) · **FAIL** 지금도 통과하지 못함.",
-          "세부 값(건수·시간·응답 코드)은 `evidence/step05/step05-results.tsv`, 고치기 전의 결과는 `evidence/step05/first-run/`, 결함과 수정 내용은 `docs/STEP05_REPORT.md`에 있다.",
+          "세부 값(건수·시간·응답 코드)은 `evidence/release-1.5.0/step05-results.tsv`, 고치기 전의 결과는 `evidence/step05/first-run/`, 결함과 수정 내용은 `docs/STEP05_REPORT.md`에 있다.",
           "이 문서는 `python3 scripts/security/report.py`가 만든다. 손으로 고치지 않는다.", ""]
+    if CURRENT:
+        md[2] = f"시험한 판: {TESTED}. {DAY}에 GitHub Actions의 격리 Ubuntu에서 실행했다."
+        md[4] = "공개 기록은 `evidence/release-1.5.0/step05-results.tsv`의 결과·분야·항목으로 제한한다. 초기 실패와 재검증은 VERIFICATION.md에 기록했다."
     for title, groups in AREAS:
         md += [f"## {title}", "", "| 항목 | 결과 | 확인한 날 | 근거 |", "|---|---|---|---|"]
         for g in groups:
@@ -99,6 +125,8 @@ def main():
         md.append("")
     open(os.path.join(REPO, "docs", "SECURITY_CHECKS.md"), "w", encoding="utf-8").write("\n".join(md))
     print(dict(n), "재확인", len(redone))
+    if CURRENT and (n["FAIL"] or sum(not res.startswith("미확인") for _, res in data["AI"]) < 6):
+        raise SystemExit(1)
     for k, res in again.items():      # 다시 했을 때 실패했거나 예전 문서에 없는 행은 사람이 보고 판단한다
         if res != "PASS" or k not in known:
             print(res, *k, sep=" | ")

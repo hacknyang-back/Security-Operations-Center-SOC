@@ -15,8 +15,27 @@
 {% if inc.status == 'closed' %}<p class="flash">{{ _('종료됨') }}: <b>{{ inc.classification }}</b> — <span data-raw>{{ inc.close_reason }}</span> ({{ inc.closed_at|ts }})</p>{% endif %}
 <nav class="tabs">{% for k, t in [('overview', _('개요')), ('timeline', _('타임라인')), ('evidence', _('증거·IOC') ~ ' (' ~ ev|length ~ ')'), ('ai', _('AI 분석')), ('response', _('대응'))] %}<a href="/incidents/{{ inc.id }}?tab={{ k }}" {{ 'aria-current=page' if tab == k }}>{{ t }}</a>{% endfor %}</nav>
 
-{% macro pager() %}{% if pages > 1 %}<p class="pager row">{% for n, t in [(1, _('처음')), (page - 1, _('이전 쪽')), (page + 1, _('다음 쪽')), (pages, _('마지막'))] if 1 <= n <= pages and n != page %}<a class="btn" href="/incidents/{{ inc.id }}?tab={{ tab }}&page={{ n }}">{{ t }}</a>{% endfor %}<span class="hint num">{{ page }} / {{ pages }}</span></p>{% endif %}{% endmacro %}
+{% macro pager() %}{% if pages > 1 %}<p class="pager row">{% for n, t in [(1, _('처음')), (page - 1, _('이전 쪽')), (page + 1, _('다음 쪽')), (pages, _('마지막'))] if 1 <= n <= pages and n != page %}<a class="btn" href="/incidents/{{ inc.id }}?tab={{ tab }}&page={{ n }}{% if by_receipt %}&order=collected{% endif %}">{{ t }}</a>{% endfor %}<span class="hint num">{{ page }} / {{ pages }}</span></p>{% endif %}{% endmacro %}
 {% if tab == 'overview' %}
+{% if can('triage') %}{% set en=lang=='en' %}
+<section class="panel">
+<h2>{{ _('관측 근거와 우선순위') }}</h2>
+<p>{{ _('관측') }} · {{ observation or (host|masked) or '?' }} · {{ (observed_at or inc.last_event_ts)|ts }} · {{ ev|length }} {{ _('건') }}</p>
+<p>{{ _('판단 근거') }} · {{ inc.corr_rule or inc.source }} {% for d in signals %} / SOC #{{ d.id }} {{ d.family }} {{ d.reason }}{% endfor %}</p>
+{% if inc.corr_rule=='auth_distributed' %}
+<p>{{ _('여러 출발지에서 한 계정에 실패가 이어졌습니다. 같은 사람이라는 증거는 없습니다. 계정 공유, 예약 작업, 성공 로그의 수집 공백을 확인하세요.') }}</p>
+{% elif inc.corr_rule=='auth_sparse' %}
+<p>{{ _('미등록 계정이 여럿이고 시도 간격이 불규칙합니다. 예약 작업의 계정이 바뀌었을 수도 있습니다. 작업 소유자와 일정을 대조하세요.') }}</p>
+{% else %}<p>{{ _('일치만으로 실제 영향은 확인할 수 없습니다. 원본의 처리 결과와 수집 공백을 확인하세요.') }}</p>{% endif %}
+<p>{{ _('이전판 저장 점수') if initial and initial.version=='legacy' else _('첫 판정') }} {{ initial.score if initial else '?' }} {% if initial %}· {{ initial.at|ts if initial.at else '—' }} · {{ initial.version }}{% endif %}
+→ {{ _('현재 재계산') }} <b>{{ present[0] }}</b> · SOC-09.1</p>
+{% if initial %}<details><summary>{{ _('저장된 가점 근거') }}</summary>{% for k,n,w in initial.factors|fromjson %}<p>{{ _(k) }} +{{ n }} · {{ _(w)|masked }}</p>{% endfor %}</details>{% endif %}
+<details><summary>{{ _('현재 가점 근거') }}</summary>
+{% for k,n,w in present[1] %}<p>{{ _(k) }} +{{ n }} · {{ _(w)|masked }}</p>{% endfor %}
+<p>{{ _('위협 지표와 확인된 취약점은 각각 최대 10점입니다. 점수는 확률이 아닙니다.') }}</p></details>
+<div class="row"><a class="btn primary" href="/sigma?incident={{ inc.id }}">{{ _('사건 재생') }}</a><a href="/intel">{{ _('위협 인텔 피드') }}</a>
+<a href="/playbook-designer?incident={{ inc.id }}">{{ _('대응 미리보기') }}</a></div></section>
+{% endif %}
 <section class="panel"><div class="panel-head">{{ m.ic('gauge') }}<h2>{{ _('시스템 판정') }}</h2><span class="tag">{{ _('규칙 기반 · AI 미사용') }}</span></div>
 <div class="verdict">{{ m.gauge(inc.risk_score, inc.risk_score, _('위험 점수'), sev=inc.severity) }}<div><span class="grade">{{ _('위험 점수') }} {{ inc.risk_score }} · {{ _(names[inc.severity]) }}</span><span class="hint">{{ _('치명 90 이상 · 높음 65 · 중간 40') }}</span></div></div>
 {% if risk %}{# 0~100 자 위에 구성 요소 가점을 이어 붙이고 등급 기준(40·65·90)을 눈금으로 표시한다 #}
@@ -37,15 +56,28 @@
 {% else %}<p class="hint">{{ _('아직 AI 분석이 없습니다.') }}</p>{% endif %}</section>
 
 {% elif tab == 'timeline' %}
+{% set en=lang=='en' %}
+<nav class="tabs">
+<a href="?tab=timeline" {{ 'aria-current=page' if not by_receipt }}>{{ "Occurrence order" if en else "발생 순서" }}</a>
+<a href="?tab=timeline&order=collected" {{ 'aria-current=page' if by_receipt }}>{{ "Import order" if en else "반입 순서" }}</a>
+<a href="/learn/academy?unit=14">{{ "Learn to compare evidence" if en else "증거 비교 학습" }}</a></nav>
+<p class="hint">{{ "Wazuh uses manager time. Notes retain their entry time. Unknown import times sort last in import order. Shared names, addresses or timing do not establish a link." if en else "Wazuh는 Manager 시각, 메모는 기록 시각을 사용합니다. 반입 순서에서 시각 미상은 마지막에 둡니다. 이름·주소·시각만으로 연관성을 확정할 수 없습니다." }}</p>
 <p class="tl-key"><span class="observed"><i></i>{{ _('관측 사실(엔진이 기록한 이벤트)') }}</span><span class="analysis"><i></i>{{ _('분석 의견(사람·AI·상관분석)') }}</span><span class="response"><i></i>{{ _('대응') }}</span></p>
 {{ pager() }}{% if timeline %}<ol class="tl">{% for t in timeline %}<li class="{{ t.type }}">
-<time>{{ t.ts|ts }}</time>{% if t.type == 'observed' %}<span class="kind {{ t.actor }}">{{ _('경보') if t.actor == 'alert' else _('이벤트') }}</span> <button type="button" class="cite" data-evidence="{{ t.evidence_id }}">E{{ t.evidence_id }}</button> <span data-raw>{{ t.body|masked }}</span>
-{% else %}<span class="who">{{ t.actor }} ({{ t.actor_type }}){% if t.type == 'analysis' %} · {{ _('의견') }}{% endif %}</span><br><span data-raw>{{ t.body }}</span>{% if t.ref and t.ref.startswith('run:') %} <a href="/runs/{{ t.ref[4:] }}">{{ _('실행 보기') }}</a>{% endif %}{% endif %}</li>{% endfor %}</ol>{{ pager() }}{% endif %}
+{% if t.type in ('external','observed') %}
+<div class="hint">{{ "Observed" if en else "발생" }} <time>{{ t.ts|ts }}</time> · {{ "Imported" if en else "반입" }} <time>{{ t.collected|ts if t.collected else ("Unknown" if en else "확인 불가") }}</time></div>
+{% else %}<time>{{ t.ts|ts }}</time>{% endif %}{% if t.type == 'external' %}<a href="/integrations/events?id={{ t.eid }}">{{ t.actor }} #{{ t.eid }} · {{ _("연관 가능성") }}</a> {{ t.installation }} {{ t.body|masked }}
+{% elif t.type == 'observed' %}Wazuh · <span class="kind {{ t.actor }}">{{ _('경보') if t.actor == 'alert' else _('이벤트') }}</span> <button type="button" class="cite" data-evidence="{{ t.evidence_id }}">E{{ t.evidence_id }}</button> <span data-raw>{{ t.body|masked }}</span>
+{% else %}<span class="who">{{ t.actor }} ({{ t.actor_type }}){% if t.type == 'analysis' %} · {% if t.ref=='assessment:unknown' %}{{ "Unverified" if en else "미확인 사항" }}{% elif t.ref=='assessment:counter' %}{{ "Counterevidence" if en else "반증 근거" }}{% else %}{{ _('의견') }}{% endif %}{% endif %}</span><br><span data-raw>{{ t.body }}</span>{% if t.ref and t.ref.startswith('run:') %} <a href="/runs/{{ t.ref[4:] }}">{{ _('실행 보기') }}</a>{% endif %}{% endif %}</li>{% endfor %}</ol>{{ pager() }}{% endif %}
 {% if can('triage') %}<form method="post" action="/incidents/{{ inc.id }}/update" class="stack">{{ csrf_field }}<input type="hidden" name="op" value="note">
 <label>{{ _('메모 추가') }} <textarea name="body" required maxlength="4000"></textarea></label>
-<div class="row"><label class="chk"><input type="checkbox" name="opinion" value="1"> {{ _('분석 의견으로 기록(관측 사실과 구분)') }}</label><button class="primary">{{ _('메모 추가') }}</button></div></form>{% endif %}
+<div class="row"><select name="review" aria-label="{{ _('기록 구분') }}"><option value="note">{{ "Note" if en else "메모" }}</option>
+<option value="opinion">{{ _('분석 의견으로 기록(관측 사실과 구분)') }}</option>
+<option value="unknown">{{ "Unverified" if en else "미확인 사항" }}</option>
+<option value="counter">{{ "Counterevidence" if en else "반증 근거" }}</option></select><button class="primary">{{ _('메모 추가') }}</button></div></form>{% endif %}
 
 {% elif tab == 'evidence' %}
+{% if products %}<p>{{ _("제품군 이벤트") }} · {{ _("연관 가능성") }} {% for r in products %}<a href="/integrations/events?id={{ r.id }}">{{ r.product }} #{{ r.id }}</a> {% endfor %}</p>{% endif %}
 {{ m.chain([('events.db', _('보존 기간 후 삭제될 수 있음')), ('soc.db evidence', _('원본 JSON 스냅샷 + SHA-256')), (_('마스킹 사본'), _('화면·보고서·AI 전송용'))], _('증거는 사건에 연결하는 순간 원본을 복사해 둡니다. 이벤트 보존 삭제가 증거를 지우지 않습니다. 해시는 저장 후 바뀌지 않았는지 확인하는 수단이며 원본의 진위를 보증하지는 않습니다.')) }}
 {% if ev %}{{ pager() }}<table class="grid rows-click"><thead><tr><th>ID</th><th>{{ _('시각') }}</th><th>{{ _('유형') }}</th><th>{{ _('요약') }}</th><th>{{ _('연결한 주체') }}</th>{% if can('triage') %}<th>SHA-256</th>{% endif %}</tr></thead>
 {% for e in ev_rows %}<tr data-evidence="{{ e.id }}" tabindex="0"><td class="num">E{{ e.id }}</td><td class="num">{{ e.event_ts|ts }}</td><td><span class="kind {{ e.kind }}">{{ _('경보') if e.kind == 'alert' else _('이벤트') }}</span></td><td class="msg">{{ e.summary|masked }}{% if e.note %}<span class="ident wrap">{{ _(e.note) }}</span>{% endif %}</td><td class="keep">{{ e.added_by }} <span class="hint">{{ e.actor_type }}</span></td>{% if can('triage') %}<td class="num" title="{{ e.sha256 }}">{{ e.sha256[:12] }}…</td>{% endif %}</tr>{% endfor %}</table>{{ pager() }}

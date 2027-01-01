@@ -1,0 +1,76 @@
+{% set labels={
+'manual':t("수동 반입","Manual import"),'legacy':t("이전 자료","Legacy"),'auto':t("자동 파일 수집","Automatic file collection"),
+'waiting':t("수집 대기","Waiting for files"),'watching':t("변경 대기","Waiting for changes"),
+'writing':t("파일 작성 중 · 완결 대기","Waiting for complete records"),'reading':t("읽는 중","Reading"),
+'read':t("읽기 실패 · 수신 폴더와 읽기 권한 확인","Read failed · Check directory and permissions"),
+'unsafe':t("열기 거부 · 링크가 아닌 일반 파일 필요","Rejected · Use regular files without links"),
+'disabled':t("수집 비활성 · 설치본 키와 수집 설정 확인","Disabled · Check installation key and collection setting"),
+'database':t("저장 실패 · DB 잠금과 여유 공간 확인","Save failed · Check database lock and free space"),
+'tail':t("정상 수집 · 처리 중 추가된 자료는 다음에 확인합니다.","Collecting · Appends during this check will be read next."),
+'partial':t("작성 중 · 완성된 행이나 문서를 기다립니다.","Writing · Waiting for a complete line or document."),
+'delayed':t("일시 지연 · 다음 확인에서 대기량이 줄어드는지 보세요.","Delayed · Check whether the backlog drops on the next check."),
+'growing':t("대기 증가 · 입력 속도와 파일 크기를 확인하세요.","Backlog growing · Check the input rate and file size."),
+'overloaded':t("처리량 부족 · 입력을 분산하거나 생산자의 파일 분할을 확인하세요.","Collection falling behind · Spread inputs or check file segmentation at the producer."),
+'recovering':t("복구 중 · 처리하면서 대기량이 감소하고 있습니다.","Recovering · The backlog is shrinking as records are processed."),
+'stalled':t("처리 정체 · 90초 이상 진전이 없습니다. 개행과 파일 작성 상태를 확인하세요.","Stalled · No progress for 90 seconds. Check line endings and the writer."),
+'paused':t("일시정지","Paused"),'unknown':t("수집기 확인 불가 · 실행 상태 확인","Worker unknown · Check process"),
+'received':t("신규 반입","New records"),'duplicates':t("신규 이벤트 없음","No new events"),
+'invalid':t("해석 오류","Parse error")} %}
+<h2>{{ labels.auto }}</h2>
+{% if not watchers %}<p class="hint">{{ t("비활성 · 관리자가 지정한 전용 수신 폴더가 없습니다.","Off · No dedicated inbox configured.") }}</p>{% endif %}
+{% for w in watchers %}
+<section class="panel">
+<b>{{ w.product }} · {{ w.name|masked }} · {{ w.key[:8] }} · {{ w.kind }}</b>
+<p class="{{ 'err' if w.phase in ('overloaded','stalled','database','read','unknown') else '' }}">
+<strong>{{ t("정상 수집","Collecting") if w.phase=='received' else labels.get(w.phase) or issues[w.phase][en] }}</strong> · {{ t("최근 확인","Last check") }} {{ w.row.checked|ts if w.row else '—' }}
+· {{ t("실패한 확인 횟수","Failed checks") }} {{ w.row.errors if w.row else 0 }}
+{% if w.row and w.row.retry %} · {{ t("다음 재시도","Next retry") }} {{ w.row.retry|ts }}{% endif %}</p>
+{% if w.row %}
+<p>{{ t("마지막 신규 이벤트 반입","Last new event import") }} {{ w.row.fresh|ts }}
+· {{ t("마지막 처리 위치 갱신","Last processing advance") }} {{ w.row.advanced|ts }}
+· {{ t("최근 처리 지연","Latest receipt lag") }}
+{% if w.row.lag is not none %}{{ (w.row.lag/1000)|round(3) }}s{% else %}—{% endif %}</p>
+{% if w.row.fresh is not none and w.row.lag is not none %}
+<p>{{ t("마지막 신규 묶음의 최근 발생","Latest occurrence in last new batch") }} {{ (w.row.fresh-w.row.lag)|ts }}
+· {{ t("발생 후 경과","Time since occurrence") }} {{ ((now_ms-w.row.fresh+w.row.lag)/1000)|int }}s</p>
+{% endif %}
+{% if w.sample and w.active %}
+<p>{{ t("이번 확인에서 신규 저장","New in this check") }} {{ w.sample.added }}
+{% if w.sample.interval_ms %}
+· {{ t("최근 처리 속도","Recent processing rate") }} {{ (w.sample.processed*1000/w.sample.interval_ms)|round(1) }} B/s
+· {{ (w.sample.added*1000/w.sample.interval_ms)|round(1) }} {{ t("신규 건/초","new events/s") }}
+{% endif %}</p>{% endif %}
+{% if w.row.paged %}<p class="hint">{{ t("폴더를 나누어 순환 확인 중 · 아직 확인하지 않은 파일이 있을 수 있습니다.","Checking folder in pages · Some files may still await inspection.") }}</p>{% endif %}
+{% if w.age is not none %}
+<p>{{ t("확인된 대기량","Observed backlog") }} {{ w.row.remaining|int }} B · {{ t("가장 오래 대기한 파일","Oldest pending file") }} {{ (w.age/1000)|int }}s
+· {{ t("대기 입력 수","Pending inputs") }} {{ w.pending }} {{ t("(최대 5개 표시)","(up to five shown)") }}</p>
+{% for item in w.inputs %}
+<p class="hint">{{ t("입력","Input") }} {{ item.ref }} · {{ item.remaining }} B
+{% if item.delta is not none and item.interval %} ({{ "%+d"|format(item.delta) }} B / {{ (item.interval/1000)|round(1) }}s){% endif %}
+· {{ t("관측 시각","Observed at") }} {{ item.observed|ts }}
+{% if w.active %} · {{ labels[item.phase] }}{% endif %}</p>
+{% endfor %}
+{% endif %}{% endif %}
+{% if can('admin') %}
+<form class="row" action="{{ root }}/control" method="post">{{ csrf_field }}
+<input type="hidden" name="feed" value="{{ w.id }}"><input type="hidden" name="generation" value="{{ w.row.generation if w.row else 0 }}">
+{% if w.row and w.row.paused %}<button name="operation" value="resume">{{ t("수집 재개","Resume") }}</button>
+{% else %}<button name="operation" value="pause">{{ labels.paused }}</button>
+{% if w.row and w.row.retry %}<button name="operation" value="retry">{{ t("다시 확인","Retry") }}</button>{% endif %}{% endif %}
+</form>{% endif %}</section>
+{% endfor %}
+<h2>{{ t("설치본별 반입 내역","Import history by installation") }}</h2>
+<table class="grid"><thead><tr><th>{{ t("출처 · 방식","Source · Method") }}</th><th>{{ t("마지막 성공 / 신규","Last success / new") }}</th><th>{{ t("최근 발생","Latest occurrence") }}</th><th>{{ t("신규 / 중복 / 오류","New / Duplicate / Failed") }}</th><th>{{ t("최근 결과","Latest result") }}</th></tr></thead>
+<tbody>{% for a in activity %}<tr>
+<td>{% if a.source_key %}<a href="{{ root }}?source={{ a.source_key }}&product={{ a.product }}">{{ (a.current_name or a.origin)|masked }} · {{ a.source_key[:8] }}</a>
+{% else %}{{ t("설치본 미확인","Unknown installation") }}{% endif %}<span class="ident">{{ a.product }} · {{ a.kind }} · {{ labels[a.method] }}</span></td>
+<td>{{ a.success|ts }}<br>{{ a.fresh|ts }}</td><td>{{ a.observed|ts }}</td><td>{{ a.n }} / {{ a.dup }} / {{ a.bad }}</td>
+<td>{{ labels[a.status] }}{% if a.reason %} · {{ issues[a.reason][en] }}{% endif %}
+{% if a.delayed %}<br>{{ t("수집 지연 또는 미수집 · 원본 시각 확인","Delayed or absent · Check source time") }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">{{ t("반입 기록 없음","No import history") }}</td></tr>{% endfor %}</tbody></table>
+<form class="row" method="get" action="{{ root }}">
+{% if filters.source %}<input type="hidden" name="source" value="{{ filters.source }}">{% endif %}
+<select name="product" aria-label="Product"><option value="">{{ t("전체 제품","All products") }}</option>{% for name in ['FAC','LAC','KSC'] %}<option {{ 'selected' if filters.product==name }}>{{ name }}</option>{% endfor %}</select>
+<select name="period" aria-label="Period"><option value="">{{ t("전체 발생 기간","All occurrences") }}</option>{% for period in ['24h','7d'] %}<option {{ 'selected' if filters.period==period }}>{{ period }}</option>{% endfor %}</select>
+<select name="method" aria-label="Method"><option value="">{{ t("모든 방식","All methods") }}</option>{% for k in ['manual','auto','legacy'] %}<option value="{{ k }}" {{ 'selected' if filters.method==k }}>{{ labels[k] }}</option>{% endfor %}</select>
+<button>{{ t("조회","Apply") }}</button></form>

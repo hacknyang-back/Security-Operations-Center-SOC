@@ -4,7 +4,7 @@
 <h1>{{ _('자산·에이전트') }}</h1>
 {{ m.chain([('Wazuh Agent', _('keepalive (1514/tcp)')), ('wazuh-remoted / wazuh-db', _('연결 상태 기록')), ('Wazuh Server API', 'GET /agents (15s)'), ('events.db', _('자산별 마지막 수집 시각'))],
    _('연결 상태는 Manager가 판단한 값이고, 마지막 수집은 SOC가 실제로 받은 마지막 이벤트 시각입니다. 둘이 다르면 "연결은 됐지만 조용한 노드"입니다.')) }}
-{% if not w or w.status == 'down' %}<p class="err">{{ _('Wazuh Server API에 연결할 수 없습니다') }}: {{ w.error if w else '' }}</p>{% endif %}
+{% if not w or w.status == 'down' %}<p class="err">{{ _('Wazuh Server API에 연결할 수 없습니다') }}: {{ _(w.error) if w else '' }}</p>{% endif %}
 {% if agents %}
 <table class="grid"><thead><tr><th>ID</th><th>{{ _('이름') }}</th><th>IP</th><th>{{ _('연결 상태') }}</th><th>OS</th><th>{{ _('에이전트 버전') }}</th><th>{{ _('마지막 keepalive') }}</th><th>{{ _('마지막 수집 이벤트') }}</th><th></th></tr></thead>
 {% for a in agents %}<tr><td class="num"><a href="/agents/{{ a.id }}">{{ a.id }}</a></td><td><a href="/agents/{{ a.id }}">{{ a.name }}</a>{% if a.id == '000' %} <span class="lab">Manager</span>{% endif %}</td><td class="num">{{ a.ip }}</td>

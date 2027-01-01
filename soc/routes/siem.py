@@ -39,9 +39,11 @@ def explorer(ctx: Ctx = Depends(need())):
     err, rows, nxt, hist, tops, total, sampled = None, [], None, None, {}, None, False
     t0 = time.perf_counter()
     try:
-        with store.matched(ctx.db, f) as g:
-            rows, nxt = store.search(ctx.db, g, 100, ctx.request.query_params.get("cursor"))
-            if not ctx.request.query_params.get("cursor"):
+        if cursor := ctx.request.query_params.get("cursor"):
+            rows, nxt = store.search_page(ctx.db, f, 100, cursor)
+        else:
+            with store.matched(ctx.db, f) as g:
+                rows, nxt = store.search(ctx.db, g, 100)
                 hist = store.histogram(ctx.db, g)
                 total = sum(b["alert"] + b["event"] for b in hist["buckets"])
                 tops, sampled = store.facets(ctx.db, g, ("agent_name", "rule_id", "src_ip", "user"))
@@ -57,8 +59,7 @@ def api_search(ctx: Ctx = Depends(need())):
     f = filters(ctx)
     t0 = time.perf_counter()
     try:
-        with store.matched(ctx.db, f) as g:
-            rows, nxt = store.search(ctx.db, g, int(ctx.request.query_params.get("limit", 100)), ctx.request.query_params.get("cursor"))
+        rows, nxt = store.search_page(ctx.db, f, int(ctx.request.query_params.get("limit", 100)), ctx.request.query_params.get("cursor"))
     except (store.QueryError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {"took_ms": spent_ms(ctx, t0), "next": nxt,
@@ -73,6 +74,12 @@ def api_event(uid: str, ctx: Ctx = Depends(need())):
         raise HTTPException(403, "원본 보기는 분석가 이상만 가능합니다")
     # 가린 사본만 보는 사람에게는 있다 없다도 답이다: 원문의 해시가 든 uid로는 찾아 주지 않는다
     r = store.get(ctx.db, uid) if full else store.by_id(ctx.db, int(uid[2:])) if re.fullmatch(r"n:[0-9]{1,18}", uid) else None
+    if full and (ref := re.fullmatch(r"m:([0-9]{1,18}):([0-9a-f]{64})", uid)):
+        import hashlib
+        r = store.by_id(ctx.db, int(ref[1]))
+        if not r or hashlib.sha256(r["raw"].encode()).hexdigest() != ref[2]:
+            raise HTTPException(404, "event changed")
+        uid = r["uid"]
     if not r:
         raise HTTPException(404, "이벤트가 없습니다(보존 기간이 지나 삭제되었을 수 있음)")
     d = {**dict(r), "uid": store.public_uid(r, full)}
@@ -88,7 +95,7 @@ def api_event(uid: str, ctx: Ctx = Depends(need())):
     if isinstance(d["raw"], str):
         d["raw"] = loads(d["raw"])
     d["mitre"] = json.loads(d["mitre"]) if d["mitre"] else None
-    d["say"] = "" if ctx.lang == "en" else mask(humanize.say(r))[0]
+    d["say"] = mask(humanize.observation(r,ctx.lang))[0]
     if r["kind"] == "alert":
         rel = store.related_event(ctx.db, r)
         d["related_event"] = store.public_uid(rel, full) if rel else None
@@ -223,7 +230,11 @@ async def promote(ctx: Ctx = Depends(need("triage"))):
         raise HTTPException(400, "이벤트를 하나 이상 선택하세요")
     iid = ctx.f("incident_id")
     if iid:
-        iid = int(iid) if iid.isascii() and iid.isdigit() else 0
+        # Keep the existing "no such case" response for names and zero.
+        digits = (iid.lstrip("0") or "0") if isinstance(iid, str) and iid.isascii() and iid.isdigit() else "0"
+        if len(digits) > 19 or int(digits) >= 1 << 63:
+            raise HTTPException(400, "incident_id")
+        iid = int(digits)
         if not ctx.db.execute("SELECT 1 FROM incidents WHERE id=?", (iid,)).fetchone():
             raise HTTPException(404, "사건이 없습니다")
     else:

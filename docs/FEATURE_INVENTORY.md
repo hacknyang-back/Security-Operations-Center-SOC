@@ -6,7 +6,7 @@
 - **IMPLEMENTED**: 코드와 자동 테스트(Fixture)만 있다. 실제 엔진으로는 아직 확인하지 않았다.
 - **PARTIAL** 일부만 동작 · **BLOCKED** 외부 조건 때문에 진행 불가 · **NOT TESTED** 만들었지만 실행해 보지 못함 · **PLANNED** 이번 단계 범위 밖 · **NOT CONNECTED** 연결 대상이 제공되지 않음
 
-현재 기준일: 2026-12-27(v1.4.0). VERIFIED는 STEP 01~06에서 실제 Wazuh Manager 4.14.11-1과 에이전트 2대(Linux db-02, Windows DESKTOP-EV2DGOM)로 확인한 항목이다. 12-23에는 격리된 시험 환경(같은 판의 Manager, Linux 에이전트 1대)에서 바뀐 부분을 다시 확인했다. Windows 에이전트와 systemd 설치는 이때 다시 하지 않았다(`VERIFICATION.md`). 12-24에는 같은 환경에서 8시간 연속 수집, 보존 기한 삭제, Linux 에이전트 10대를 확인했다. 12-25에는 Linux 에이전트 6대로 증거 보강, 노드 사이 이동, 차단, 로그인 제한을 다시 확인했다.
+개발판의 새 항목은 합성 자료와 로컬 브라우저 시험만 거쳤다. 아래 실제 장비 검증의 기준일은 2026-12-27(v1.4.0)이다. VERIFIED는 STEP 01~06에서 실제 Wazuh Manager 4.14.11-1과 에이전트 2대(Linux db-02, Windows DESKTOP-EV2DGOM)로 확인한 항목이다. 12-23에는 격리된 시험 환경(같은 판의 Manager, Linux 에이전트 1대)에서 바뀐 부분을 다시 확인했다. Windows 에이전트와 systemd 설치는 이때 다시 하지 않았다(`VERIFICATION.md`). 12-24에는 같은 환경에서 8시간 연속 수집, 보존 기한 삭제, Linux 에이전트 10대를 확인했다. 12-25에는 Linux 에이전트 6대로 증거 보강, 노드 사이 이동, 차단, 로그인 제한을 다시 확인했다.
 "자동 테스트"는 `tests/`(289건, Fixture·스텁), "실데이터 화면"은 설치된 콘솔을 실제 Wazuh 데이터로 연 것을 뜻한다. 화면이 열리는 것만 본 항목은 IMPLEMENTED로 둔다.
 
 ## 기반 (엔진·수집·저장)
@@ -46,9 +46,9 @@
 | 위협 헌팅(저장된 검색, Pivot, 사건 승격) | P1 | VERIFIED | 검색 저장·열기·삭제, Pivot, 사건 승격을 화면에서 실행하고 DB·감사 기록 확인(STEP 02 화면 점검(`evidence/step02/after`)) |
 | 경보 튜닝·억제(사유·승인자·만료, 억제된 경보 보존) | P0 | VERIFIED | 분석가가 만들면 승인 전에는 적용되지 않음 → 승인 → db-02의 새 5710 경보가 억제로 표시·적중 증가·신규 목록에서 빠짐 → 중지(`evidence/step02/after/ops-run.txt`). 권한 없는 승인 요청은 403 |
 | MITRE ATT&CK(관측된 매핑만) | P1 | VERIFIED | 화면의 전술·기법 29쌍과 기법별 경보 수 = 경보 원문에서 따로 집계한 값, 관측되지 않은 것은 없음(`evidence/step04/real`). 12-23에 기법을 그 기법이 속한 전술 아래에만 놓도록 바꾸고 Manager의 ATT&CK DB와 다시 대조(`evidence/improve-1222`) |
-| Sigma 규칙 변환 | P2 | PLANNED | 메뉴에 "준비 중"으로 표시. 변환·검증하지 않았으므로 실행 가능하다고 표시하지 않음 |
+| Sigma 규칙 변환 | P2 | IMPLEMENTED | Wazuh 경보 부분 규격, 증거 재생 및 판별 근거, 규칙 판본 관리 |
 | 취약점 (CVE) 화면: 우리 경보에 나온 CVE와 영향 호스트 | P1 | VERIFIED | 실데이터: SCA 점검이 인용한 CVE 4건, 영향 호스트 2대. CVSS·KEV·EPSS는 피드 미연결이라 표시 안 함 |
-| 취약점 탐지(패키지 ↔ CVE 대조) | P2 | PLANNED | Indexer 필요(Extended Edition 범위) |
+| 취약점 탐지(패키지 ↔ CVE 대조) | P2 | PARTIAL | 기존 Wazuh 결과와 승인된 파일만 연계한다. 자체 검사와 실장비 확인은 하지 않았다 |
 
 ## 조사
 | 기능 | 우선 | 상태 | 근거·비고 |
@@ -60,7 +60,8 @@
 | IOC | P1 | VERIFIED | 추가 → DB·감사 기록·화면 표시(STEP 02 화면 점검(`evidence/step02/after`)) |
 | 엔터티 관계(동시 발생 ≠ 인과) | P1 | VERIFIED | 열린 사건 6건의 증거 원문에서 따로 뽑은 호스트·IP·사용자 22개가 화면과 일치, 증거에 없는 것은 그리지 않음(`evidence/step04/real`). "인과 아님" 안내가 접힌 영역에만 있어 본문에 추가(STEP 04). 유형마다 24개까지 그리고 그리지 않은 수를 적는다(12-23) |
 | 워치리스트(오프라인 CSV 가져오기, 위험 점수 반영) | P1 | VERIFIED | 화면에서 추가 → 그 출발지의 실제 로그온 실패 사건에 가점 +20 → 삭제(`evidence/step04/real`). CSV 가져오기는 STEP 02 화면 점검. 자산·사용자 유형의 가점은 자동 테스트만 |
-| 외부 위협 인텔리전스 피드 자동 연동 | P2 | PLANNED | 메뉴에 "준비 중"으로 표시. |
+| 외부 위협 인텔리전스 피드 자동 연동 | P2 | PLANNED | 파일 갱신은 관리자가 직접 한다 |
+| 오프라인 위협 지표 | P2 | IMPLEMENTED | 주소·도메인·SHA-256, 만료와 철회, 상충 처리 |
 | 사건 보고서(HTML·Markdown, 마스킹) | P0 | VERIFIED | 실사건 보고서 `evidence/scenario01/01A-incident-1-report.*`. Markdown의 따옴표가 HTML 엔티티로 나오던 표시 문제는 STEP 02에서 수정(화면 점검 `scripts/capture/actions.js`가 실제 보고서로 확인) |
 
 ## AI 분석
@@ -82,7 +83,7 @@
 | 승인(responder 권한, 내용 해시 일치) | P0 | VERIFIED | 01B: 승인 전 미실행, 틀린 해시 거부(400), 맞는 해시로 승인 뒤 실행. 권한 없는 사용자 거부는 자동 테스트 |
 | 보호 대상(Manager 000·관리 경로) 서버 측 차단 | P0 | VERIFIED | 01B: 관리 주소·agent 000 요청 거부와 감사 기록. Wazuh RBAC에서도 000 거부 |
 | Wazuh Active Response 차단·자동 해제·독립 검증(규칙 651/652) | P0 | VERIFIED | 01B: db-02에서 실제 차단(연결 실패 확인)·관리 경로 유지·176초 뒤 자동 해제. `evidence/scenario01/01B-run.txt` |
-| 드래그 편집기 | P1 | PLANNED | 메뉴에 "준비 중"으로 표시. YAML 편집 + 검증 저장으로 대체 |
+| 드래그 편집기 | P1 | IMPLEMENTED | 조건·순서 변경, 승인 전 미리보기, YAML 저장 및 이전 판 복구 |
 | 외부 Connector 등록·연결 테스트(SSRF 허용 목록) | P0 | IMPLEMENTED | 등록·허용 목록 밖 주소 거부·연결 테스트·삭제는 STEP 02 화면 점검(`evidence/step02/after`). 실제 연결 대상 없음 |
 | FAC Aegis 연동(수집·정책 대응) | P1 | NOT CONNECTED | 연결 정보 미제공. 실제 API 검증 전에는 대응을 켜지 않음 |
 
@@ -102,4 +103,4 @@
 | 라이트/다크 테마, 디자인 토큰(CSS 변수) | P1 | VERIFIED | 41개 화면 × (1366·1920 × 라이트·다크 × 한국어·영어) 점검: 가로 넘침 0·콘솔 오류 0(STEP 02 화면 점검(`evidence/step02/after`)). 2026-12-23 선택 디자인 Ember 추가(기본은 Classic): 시험 환경에서 모든 메뉴를 라이트·다크 × 한국어·영어 × 1366·390 폭으로 열어 넘침·미번역 0, 글자 대비 4.5:1 이상(`scripts/capture/ux.js design`) |
 | 키보드 단축키(`/` `j` `k` `Enter` `x` `f` `[` `]` `g`+글자 `?`), 표 정렬·"이 표에서 찾기" | P1 | VERIFIED | STEP 02에서 추가. 행 이동·열기·선택·탭·화면 이동·정렬 방향·찾기 건수를 실제 키 입력으로 확인(STEP 02 화면 점검(`evidence/step02/after/ui-results.tsv`)) |
 | 진행 중 화면 자동 갱신(대응 실행 3초, 승인 대기 5초, AI 분석 3초) | P1 | VERIFIED | STEP 02에서 추가. 실제 차단의 자동 해제 뒤 새로 고침 없이 "성공"으로 바뀜(`evidence/step02/after/ops-run.txt`) |
-| 메뉴의 상태 표시(화면이 없는 기능 "준비 중", 연결되지 않은 연동 "미연결") | P1 | VERIFIED | STEP 02에서 추가. Sigma 변환·위협 인텔 피드·드래그 편집기는 링크 없이 보이고 죽은 링크 0(STEP 02 화면 점검(`evidence/step02/after/ui-results.tsv`), 화면 전수 점검) |
+| 메뉴의 상태 표시 | P1 | IMPLEMENTED | 외부 공급원 자동 갱신 미지원과 실제로 사용할 수 있는 파일 반입을 구별 |

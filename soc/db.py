@@ -153,6 +153,46 @@ CREATE TABLE IF NOT EXISTS ai_evaluations(
   id INTEGER PRIMARY KEY, analysis_id INTEGER NOT NULL, analyst TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK(verdict IN ('adopt','modify','reject')),
   human_classification TEXT, evidence_fit INTEGER, notes TEXT, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS product_events(
+  id INTEGER PRIMARY KEY, product TEXT NOT NULL, origin TEXT NOT NULL, kind TEXT NOT NULL,
+  external_id TEXT, occurred INTEGER NOT NULL, collected INTEGER NOT NULL,
+  node TEXT NOT NULL, severity TEXT NOT NULL, result TEXT NOT NULL, detail TEXT NOT NULL,
+  src TEXT, dst TEXT, fingerprint TEXT UNIQUE NOT NULL, incident_id INTEGER REFERENCES incidents(id));
+CREATE INDEX IF NOT EXISTS product_time ON product_events(product,occurred DESC,id DESC);
+CREATE INDEX IF NOT EXISTS product_recent ON product_events(occurred DESC,id DESC);
+CREATE INDEX IF NOT EXISTS product_link ON product_events(incident_id,occurred) WHERE incident_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS product_received ON product_events(product,collected);
+CREATE TABLE IF NOT EXISTS product_feeds(
+  feed TEXT PRIMARY KEY, source_key TEXT NOT NULL, kind TEXT NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0,
+  checked INTEGER, state TEXT NOT NULL DEFAULT 'waiting', reason TEXT, errors INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0, retry INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS product_progress(
+  feed TEXT PRIMARY KEY REFERENCES product_feeds(feed) ON DELETE CASCADE,
+  cursor TEXT NOT NULL DEFAULT '', paged INTEGER NOT NULL DEFAULT 0,
+  advanced INTEGER, fresh INTEGER, lag INTEGER);
+CREATE TABLE IF NOT EXISTS product_wait(
+  feed TEXT NOT NULL REFERENCES product_feeds(feed) ON DELETE CASCADE,
+  file_key TEXT NOT NULL, stamp TEXT, since INTEGER NOT NULL, remaining INTEGER NOT NULL,
+  PRIMARY KEY(feed,file_key));
+CREATE TABLE IF NOT EXISTS product_pressure(
+  feed TEXT NOT NULL, file_key TEXT NOT NULL, observed INTEGER NOT NULL, motion INTEGER NOT NULL,
+  delta INTEGER, interval_ms INTEGER, growth INTEGER NOT NULL, rising_since INTEGER,
+  phase TEXT NOT NULL, PRIMARY KEY(feed,file_key),
+  FOREIGN KEY(feed,file_key) REFERENCES product_wait(feed,file_key) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS product_window(
+  feed TEXT NOT NULL, file_key TEXT NOT NULL, samples TEXT NOT NULL,
+  PRIMARY KEY(feed,file_key),
+  FOREIGN KEY(feed,file_key) REFERENCES product_pressure(feed,file_key) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS product_sample(
+  feed TEXT PRIMARY KEY REFERENCES product_feeds(feed) ON DELETE CASCADE,
+  observed INTEGER NOT NULL, interval_ms INTEGER, processed INTEGER NOT NULL, added INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS product_offsets(
+  feed TEXT NOT NULL, file_key TEXT NOT NULL, stamp TEXT NOT NULL, position INTEGER NOT NULL,
+  digest BLOB NOT NULL, complete INTEGER NOT NULL, reason TEXT, PRIMARY KEY(feed,file_key));
+CREATE TABLE IF NOT EXISTS product_preview(
+  owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token TEXT NOT NULL, expires INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS connectors(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, type TEXT NOT NULL, base_url TEXT,
   collect INTEGER NOT NULL DEFAULT 0, respond INTEGER NOT NULL DEFAULT 0,
@@ -192,6 +232,9 @@ def init_events(path, tokenizer="unicode61"):
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(EVENTS_SCHEMA.replace("{tokenizer}", tokenizer))
     c.execute("INSERT OR IGNORE INTO meta VALUES('fts_tokenizer', ?)", (tokenizer,))
+    from . import alert_hours
+    c.executescript(alert_hours.SCHEMA)
+    alert_hours.verify(c)
     _init_source_hours(c)
     from . import maskcheck
     maskcheck.init(c)
@@ -231,12 +274,60 @@ def _ev_host(snapshot):
         return None
 
 
+def _product_upgrade(c):
+    """표시 이름과 재사용되는 rowid로는 예전 관측의 실제 출처를 판단할 수 없다."""
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='product_source_v2'").fetchone():
+        return
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        if c.execute("SELECT 1 FROM sqlite_master WHERE name='product_source_v2'").fetchone():
+            return
+        c.execute("ALTER TABLE connectors ADD COLUMN source_key TEXT")
+        c.execute("ALTER TABLE connectors ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+        c.execute("UPDATE connectors SET source_key=lower(hex(randomblob(16)))")
+        c.execute("CREATE UNIQUE INDEX connector_key ON connectors(source_key)")
+        c.execute("""CREATE TRIGGER connector_identity AFTER INSERT ON connectors WHEN NEW.source_key IS NULL
+                     BEGIN UPDATE connectors SET source_key=lower(hex(randomblob(16))) WHERE id=NEW.id; END""")
+        c.execute("""CREATE TRIGGER connector_revision AFTER UPDATE OF name,type,base_url,collect ON connectors
+                     BEGIN UPDATE connectors SET revision=OLD.revision+1 WHERE id=NEW.id; END""")
+        c.execute("ALTER TABLE product_events ADD COLUMN source_key TEXT")
+        c.execute("ALTER TABLE product_events ADD COLUMN method TEXT NOT NULL DEFAULT 'legacy'")
+        c.execute("CREATE INDEX product_source_time ON product_events(source_key,occurred DESC,id DESC)")
+        c.execute("DELETE FROM product_preview")  # 구판의 미리보기는 출처를 검증할 수 없다.
+        c.execute("""CREATE TABLE product_batches(
+            id INTEGER PRIMARY KEY, source_key TEXT, origin TEXT NOT NULL, kind TEXT NOT NULL,
+            method TEXT NOT NULL, stamp INTEGER NOT NULL, added INTEGER NOT NULL, duplicates INTEGER NOT NULL,
+            failed INTEGER NOT NULL, reason TEXT, newest INTEGER, successful INTEGER NOT NULL)""")
+        c.execute("""INSERT INTO product_batches(origin,kind,method,stamp,added,duplicates,failed,newest,successful)
+                     SELECT origin,kind,'legacy',collected,count(*),0,0,max(occurred),0
+                     FROM product_events GROUP BY origin,kind,collected""")
+        c.execute("CREATE INDEX product_source_v2 ON product_batches(kind,stamp)")
+        c.execute("COMMIT")
+    finally:
+        rollback(c)
+
+
 def open_soc(path, events_path=None):
     """웹 프로세스 연결: soc.db RW(synchronous=FULL — 증거·감사·대응 상태 내구성), events.db는 읽기 전용 ATTACH."""
     c = _connect(path, sync="FULL")
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
+    from . import intelligence, detection
     c.executescript(SOC_SCHEMA)
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='first_risk'").fetchone():
+        # A legacy score is the last saved value, with no reliable original evaluation time.
+        try:
+            c.executescript("BEGIN IMMEDIATE;"+intelligence.SCHEMA+detection.SCHEMA+"""
+              INSERT OR IGNORE INTO first_risk(iid,at,version,score,factors)
+              SELECT id,0,'legacy',risk_score,risk_detail FROM incidents WHERE risk_detail IS NOT NULL;
+              COMMIT;""")
+        finally:
+            rollback(c)
+    else:
+        c.executescript(intelligence.SCHEMA+detection.SCHEMA)
+    _product_upgrade(c)
+    # 자동 반입만 있는 대형 DB에서도 빈 수동 반입 목록을 찾기 위해 전체 행을 훑지 않는다.
+    c.execute("CREATE INDEX IF NOT EXISTS product_method_time ON product_events(method,occurred DESC,id DESC)")
     c.create_function("ev_host", 1, _ev_host, deterministic=True)
     from .masking import mask
     from .store import visible

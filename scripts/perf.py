@@ -147,12 +147,13 @@ class Tree:
         for p, size in zip(logs, json.load(open(f"{keep}/sizes.json"))):
             os.truncate(p, size)
 
-    def start(self, part):
+    def start(self, part, *, web_module='soc.web'):
         """프로세스를 띄우고 일할 준비가 될 때까지의 초."""
         import httpx
         t = time.perf_counter()
         before = self.status_time()
-        self.proc[part] = subprocess.Popen([sys.executable, "-m", f"soc.{part}"], cwd=self.src, env=self.env, stdout=subprocess.DEVNULL, stderr=open(f"{self.dir}/{part}.log", "a"))
+        module = web_module if part=="web" else f"soc.{part}"
+        self.proc[part] = subprocess.Popen([sys.executable, "-m", module], cwd=self.src, env=self.env, stdout=subprocess.DEVNULL, stderr=open(f"{self.dir}/{part}.log", "a"))
         while time.perf_counter() - t < 120:
             if part == "web":
                 try:

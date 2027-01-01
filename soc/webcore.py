@@ -32,11 +32,12 @@ NAV = [
                ("/suppressions", "경보 튜닝·억제", "read"), ("/mitre", "MITRE ATT&CK", "read"),
                ("/sigma", "Sigma 규칙 변환", "read")]),
     ("조사", [("/alerts", "경보 센터", "read"), ("/incidents", "사건 센터", "read"), ("/cve", "취약점 (CVE)", "read"), ("/entities", "엔터티 관계", "read"),
-            ("/watchlist", "워치리스트", "read"), ("/intel", "위협 인텔 피드", "read")]),
+            ("/watchlist", "워치리스트", "read"), ("/intel", "위협 인텔 피드", "triage"),
+            ("/feed-sync", "외부 피드 자동 갱신", "admin")]),
     ("AI 분석", [("/ai", "AI 분석 센터", "read"), ("/ai/provider", "AI Provider", "read"),
               ("/ai/evaluation", "분석 평가", "read")]),
     ("대응", [("/playbooks", "플레이북", "read"), ("/runs", "대응 작업", "read"), ("/integrations", "제품 연동", "read"),
-            ("/playbook-designer", "드래그 편집기", "read")]),
+            ("/playbook-designer", "드래그 편집기", "triage")]),
     ("학습·시스템", [("/learn", "학습 센터", "read"), ("/lab", "실습 랩", "read"), ("/reports", "보고서", "read"),
                 ("/trust", "검증 상태", "read"), ("/settings", "시스템 설정", "admin"), ("/audit", "감사 로그", "admin")]),
 ]
@@ -53,8 +54,13 @@ ROUTES = set()  # 실제 등록된 GET 경로(web.py에서 채움) — 여기에
 
 def get_db():
     c = getattr(_local, "c", None)
-    if c is None:
-        c = _local.c = db.open_soc(cfg["soc_db"], cfg["events_db"])
+    paths = cfg["soc_db"], cfg["events_db"]
+    if c is None or getattr(_local, "paths", None) != paths:
+        if c is not None:
+            c.close()
+            _local.c = None
+        c = _local.c = db.open_soc(*paths)
+        _local.paths = paths
         c.execute("PRAGMA cache_size=-8192")  # 웹 스레드당 8 MiB
     return c
 
@@ -312,13 +318,14 @@ templates.env.filters.update(nice=_nice, comma=lambda n: f"{n:,}" if isinstance(
 LAG_LIMIT, QUIET_MS, CORR_LATE_MS = 1_000_000, 3600_000, 60_000      # 반입 밀림(바이트), 새 로그 없음(소스별 기준과 같은 1시간), 경보를 보지 못한 시간
 
 
-def topbar_health(c):
+def topbar_health(c, rows=None):
     """모든 화면이 쓰는 상태. trouble은 지금 '아무것도 없음'을 '공격 없음'으로 읽으면 안 되는 까닭들이다: 비어 있는 화면마다 함께 보인다."""
-    rows = store.ingest_status(c)
+    if rows is None:
+        rows = store.ingest_status(c)
     now, trouble = db.now_ms(), []
     ingest = "down"
     if rows:
-        stale = max(now - (r["updated"] or 0) for r in rows) > 15_000
+        stale = any(not 0 <= now - (r["updated"] or 0) < 15_000 for r in rows)
         lag = sum(r["lag_bytes"] or 0 for r in rows)
         ingest = "down" if stale else "warn" if lag > LAG_LIMIT or any(r["state"] != "ok" for r in rows) else "ok"
         if lag > LAG_LIMIT and not stale:
@@ -352,7 +359,7 @@ def look_of(request):
 
 def render(ctx, name, status_code=200, **kw):
     c = ctx.db
-    health = topbar_health(c)
+    health = kw.get("health") or topbar_health(c)
     # 메뉴 옆 상태 라벨: 화면은 열리지만 그 뒤의 기능이 지금 동작하지 않는 것을 사실대로 적는다
     tags = {}
     if health["ai"] == "none":

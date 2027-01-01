@@ -1,0 +1,119 @@
+The SOC mission|A night shift reports zero alerts. Unseen assets can hide incidents.|Monitor coverage, investigate signals and hand over evidence with its limits.|Last receipt and gaps per source|Zero alerts prove every asset is safe.|An offline asset misses review.|What interval can you attest to?
+A and B received at 09:59, checked at 10:00|Both nodes reported recently|Check alert criteria for the two nodes|Latest receipt row for each of A and B|Limit coverage to those two nodes and timestamps
+A at 09:59, B silent since 20:00 yesterday|Current state of B unknown|Investigate the gap and connection on B|Last receipt and gap duration for B|Exclude the gap on B from any claim of safety
+{a} registered, {b} reported recently. How many unconfirmed?
+
+SIEM and SOAR|An alert and a response ticket appear together. Misreading either can leave work undone.|SIEM gathers signals for investigation. SOAR coordinates steps, approval and verification.|Alert ID and run stage|An alert means blocking is complete.|Monitoring ends before verification.|What remains without a response request?
+Alert A1, no runs|Detection only|Triage the alert evidence|Rule ID and alert time|Record triage and look separately for execution evidence
+A1 and run R2 waiting_approval|Approval pending|Check scope and target of R2|R2 awaiting approval|A handover cannot assume a target change while approval is pending
+{a} requests, {b} approved. How many lack approval?
+
+Logs, events, alerts and incidents|A login appears in two files. Adding counts inflates activity.|A log records an observation. Events are ingested records. A rule can raise an alert that becomes incident evidence.|Kind, time, asset and message|Adding archives and alerts counts unique actions.|Duplicates distort priorities.|What distinguishes two separate lines?
+Same node, time, location, rule and message in both files|Potential copies of one observation|Compare the deduplicated view|Matching raw content and location in both files|Establish the pairing of the two copies first
+Only in archives, no rule|Event without alert|Check the original in event search|Missing rule on the sole archives row|An archived event is useful investigation material
+All {b} alerts occur among {a} distinct archive lines. How many unique logs?
+
+Agent, Manager and SOC|A local log is missing in SOC. Find the break to assign the investigation.|The agent forwards, the manager decodes and detects, the collector reads manager JSON into SOC.|Manager files and checkpoint|SOC detects directly from node files.|The healthy stage gets repeated checks.|What separates forwarding from ingestion?
+Manager has the line, offset stalled|Possible ingestion delay|Compare size and offset|End of file and stalled offset|Trace the line that reached the Manager
+Agent disconnected, line missing at manager|Delivery needs checking|Check last agent contact|Last contact and missing Manager entry|Check delivery before investigating SOC ingestion
+File {a} KiB, offset {b} KiB. Remaining KiB?
+
+Linux system logs|Authentication messages spike after a batch job. Identify the actor.|Program and location provide context. A sudo caller can differ from the target user.|program, location and srcuser|The sudo target root always initiated the login.|Privilege use by another actor is missed.|What shows an account switch?
+auth.log · sshd · Failed password|Failed SSH authentication|Check subsequent success on this node|sshd program and failure text|A refusal alone cannot establish successful account use
+journald · sudo · USER=root · srcuser=ops|Privilege transition recorded|Compare caller and change ticket|sudo srcuser and USER|Record the invoking and target accounts separately
+{a} auth lines include {b} sudo lines. How many others?
+
+Windows event logs|Several account events arrive. The ID changes investigation scope.|Security event 4625 is a failed login, 4720 creates an account and 4732 adds a local security group member.|EventID, Computer and target account|Creating an account grants administrator access.|A routine account is reported as privileged compromise.|Why check the group in 4732?
+Security · 4625 · node-W|Login failure observed|Inspect logon type and failure reason|Failure reason and logon type on 4625|Examine the cause and context of the failed request
+Security · 4720 · node-W|Account creation observed|Check creator and later 4732 events|Target account and creator on 4720|Verify creation and group membership changes separately
+{a} distinct 4625 events and {b} 4720 events. How many account creations?
+
+Agents and source paths|The agent is connected but a business log is quiet. Separate transport from coverage.|Activity describes communication. Sources on one node can stop at different times.|Location and last receipt per agent.id|Active guarantees every file is collected.|A missing stream is overlooked.|Which source makes a useful control?
+Active, auth 10:00, web stopped at 06:00|Web source alone may be delayed|Check web file coverage|Different last auth and web times on one node|A single file may go quiet while the agent communicates
+Disconnected, all sources stopped at 06:00|Possible node delivery failure|Check last contact|Connection loss and a shared gap across sources|Inspect the delivery segment common to all paths first
+{b} of {a} paths updated. How many did not?
+
+Interruptions, delays and gaps|A running collector shows an empty search. Recovery may leave a gap.|Backlog measures unread bytes. A truncation error flags possible loss.|lag_bytes, updated and collection errors|A running process guarantees no loss.|A gap is recorded as healthy.|What can persist after backlog reaches zero?
+Fresh heartbeat, backlog growing, no truncation|Processing delay observed|Track backlog over time|Backlog bytes at consecutive readings|A queue length cannot establish a lost count
+Zero backlog, file truncated, no original|Amount lost unknown|Compare error time with retained copies|Truncation error and original file coverage|An empty queue can coexist with historical loss
+Backlog fell from {a} to {b} KiB. How much was drained?
+
+Decoders and rules|Fields are visible without alerts. Identify which stage matters.|Decoders extract fields and rules evaluate them. Alert recording also depends on a threshold.|decoder and rule.level|Decoding always triggers an alert.|Routine events look like faults.|What can you check without editing rules?
+Threshold 3, decoded, level 2|Below threshold|Check decoded archive fields|Extracted fields and a level below the threshold|Separate field extraction from the alert recording threshold
+Threshold 3, level 7, present in alerts|Alert recorded|Compare rule number and description|Rule ID and level in alerts|Check whether the recorded rule matches its intended condition
+Threshold {b}, level {a}. How far above threshold?
+
+Severity and risk|Two incidents share a level but differ in priority. Explain why.|Risk starts at four times the highest level. Repetition adds rounded 5 × log₂(alerts), capped at 20. Tactics, watchlist and CVEs can contribute.|Contributions in risk_detail|The alert level equals incident risk.|Repetition or asset importance is lost.|What is the repetition bonus for four?
+One level 10 alert, no other factors|40 points|Check the 40 point level contribution|A single alert and no repetition points|The base component explains this score
+Four level 10 alerts, no other factors|50 points|Verify the 10 point repetition bonus|Four alerts in the group and repetition points|The base stays fixed while the repetition component rises
+Highest level {b}, other points {a}. Total?
+
+Search, filters and time zones|Events around midnight appear a day apart. Align the clocks.|Storage uses UTC epoch milliseconds. Seoul is nine hours ahead. Both range endpoints are included.|ts, display zone and period|UTC and Seoul dates always match.|Evidence just after midnight is missed.|Does display zone change storage?
+31 Dec 14:30 UTC|31 Dec 23:30 Seoul|Search before local midnight|14:30 UTC corresponds to 23:30 in Seoul|Search late evening on the same local date
+31 Dec 15:30 UTC|1 Jan 00:30 Seoul|Search the first local hour next day|15:30 UTC corresponds to 00:30 in Seoul|Include the next date in the post-midnight search
+{b}:00 UTC. Hour in Seoul that day?
+
+Routine activity, false positives and uncertainty|An alert appears during maintenance. Early closure can hide an exception.|A rule can match routine work. Use false positive when evidence contradicts the suspected threat.|Approved scope, time and action|Every alert on an approved day is false.|Unapproved activity gets buried.|How do normal activity and false detection differ?
+File, time and actor match approved deployment|Consistent with approved work|Document whether the threat description is wrong|Actual work matching the approved scope|Separate business justification from false positive classification
+Ticket exists, actor and target unknown|Defer judgment|Obtain target and actor evidence|Missing observations for target and operator|Assign someone to verify and defer classification
+Of {a} reviews, {b} have evidence. How many need more?
+
+Correlation|Two servers show the same name. Assuming identity mixes evidence.|Rules use specific windows and grouping keys. The interpretation still needs checking.|Node, source, window and rule|A matching username proves one incident.|Routine work on another node is implicated.|What else is needed behind a shared address?
+Five unsuppressed failures on one node from one source in eight minutes|Repetition threshold met|Compare correlation rule and included alerts|Failure count by source in ten minutes|Repeated failures and successful compromise have different criteria
+One occurrence each on different nodes with the same name only|Common incident unconfirmed|Separate evidence by node|Distinct node IDs and account scopes|Keep the shared account name as a lead only
+{b} failures from one source in ten minutes. How many short of five?
+
+Timelines and evidence|Late evidence changes the start of an incident. Arrival order may invert cause and effect.|Timeline sorts event and note times. Separate observations from interpretation.|event_ts, ingested_at and actor|The last stored line is always the last action.|An early signal is reported as a consequence.|What if the clocks disagree?
+E1 at 09:02 received 09:10, E2 at 09:05 received 09:06|E1 first by recorded time|Check why E1 was late|Eight minutes between E1 occurrence and receipt|Late E1 can move the start time earlier
+E1 at 09:08 received 09:10, E2 at 09:05 received 09:06|E2 first by recorded time|Inspect the interval from E2 to E1|E1 occurring at 09:08 after E2|E2 is first in both orders here
+Event at 09:{b}, received 09:{a}, same zone. Delay in minutes?
+
+Original evidence and integrity|Retention removed a search result. Explain what survives.|Attaching evidence preserves a snapshot and SHA-256. The digest checks that copy for change.|Evidence ID, snapshot and stored digest|Matching hashes prove the sender told the truth.|Untrusted input becomes accepted fact.|Can a masked copy be compared directly?
+Original snapshot digest matches stored value|Stored value matches|Check provenance separately|Equal digests calculated over identical bytes|Restrict the claim to agreement with the stored value
+Digest mismatch for the original byte representation|Integrity needs review|Preserve copy and investigate change|Different hashes using the same input convention|Preserve both copies while examining the discrepancy
+{a} items, {b} compared. How many unchecked?
+
+MITRE ATT&CK and justification|An incident shows a technique. Classification can be mistaken for success.|Tactics describe objectives, techniques describe methods. SOC counts mappings reported by rules.|rule.mitre id and tactic|A technique confirms successful compromise.|Attempts are reported as successes.|How would you report a missing mapping?
+T1110, only authentication failures|Technique mapped, success unknown|Look for later success evidence|Technique ID and failure text supplied by the alert|Report mapped technique separately from evidence of success
+No mitre field on rule|Mapping unknown|Review message and rule description|Missing mapping on the rule|A missing classification does not rule out the behavior
+{a} alerts, {b} mapped. How many unmapped?
+
+Playbook states|A response run appears. Read its state to avoid duplicate requests.|Playbooks use registered actions and stages. Approval and effect verification are separate.|State and step history per run|A request proves execution completed.|Someone requests the same action twice.|Which console notes need no approval?
+R1 waiting_approval|Awaiting approval before execution|Review target, scope and approver|Pending step and unassigned approver|Identify a reviewer for the pending request
+R1 verifying|Effect verification stage|Compare observations on the target|Verification step and target|Observation is still needed after dispatch
+{a} runs, {b} awaiting approval. Runs in other states?
+
+Approval, permissions and audit|The requester wants to approve. Check separation of duties.|Approvers need analyst or above and responder. With another eligible approver the requester cannot self-approve.|Requester, approver, approved scope and audit trail|Admin role alone always permits approval.|Accountability is lost.|Does a changed target retain approval?
+Requester with another approver available|Self-approval restricted|Check independent review|Requester identity and another eligible approver|Separate review when another approver is available
+Another analyst without responder|Insufficient permission|Check responder designation|The analyst responder flag|A role name alone cannot establish response authority
+{a} reviews, {b} approvers verified. How many unverified?
+
+Success, failure and unknown outcomes|A request received a reply. Separate transport from effect.|Explicit rejection is failure. A lost reply after sending leaves uncertainty. Success needs effect evidence.|Run ID, node and matching application record|HTTP success proves a block.|Unsafe retries or neglect follow.|Which record changes the assessment?
+Timeout after sending, no target record|Outcome unknown|Hold retries and inspect target evidence|Timeout after dispatch and an observation gap|Consider duplicate application before retrying
+Matching application alert 651 on the target|Application evidence observed|Check expiry and verification history|Application alert matching target and time|Removal needs its own evidence even after confirmed application
+{a} requests, {b} effects observed. How many effects unconfirmed?
+
+Recovery and closure|A block expired. Check whether normal work resumed.|Removal and service health require separate evidence. Closure needs classification and reason.|Removal, availability and residual risk|Elapsed time proves recovery.|An outage remains after handover.|What if removal succeeds but service stays down?
+Matching removal 652, normal service, no residual signals|Closure can be considered|Document classification and reasons|Matching removal record and healthy service|Document classification and reasons for closure
+Only timeout elapsed, no removal or availability data|Recovery unknown|Check removal and service health|Elapsed deadline and missing removal and service checks|Hand over outstanding checks to an owner
+{a} applications, {b} removals confirmed. Unconfirmed removals?
+
+MTTD, MTTA and MTTR|Compare shifts. Sample selection and starting points matter.|Average earliest evidence to creation for MTTD, creation to first acknowledgement for MTTA and creation to closure for MTTR.|Creation, acknowledgement, closure and sample size|Open incidents have zero recovery time.|Open cases falsely reduce the mean.|Which sample counts should accompany a mean?
+One case, 09:00 evidence, 09:04 creation, 09:06 acknowledgement, 09:16 closure|MTTR 12 minutes|Report one closed sample|Interval from creation to closure|For one completed case the mean equals its duration
+Same creation and acknowledgement, no closure|MTTR unknown|Report open count separately|Missing closure time|Exclude open cases from the denominator of mean resolution time
+Two detection delays of {a} and {b} minutes. Mean in minutes?
+
+Checking AI evidence|A summary makes a strong claim. A bad citation can mislead response.|AI text is opinion. Verify both membership in the supplied evidence and support for the claim.|Citation ID, supplied list and content|Any citation proves a fact.|Unsupported claims enter reports.|Can a valid ID support a wrong conclusion?
+Supplied E1, cited E9|Citation outside supplied evidence|Record citation mismatch|E9 absent from the supplied set|Flag the out-of-scope reference first
+Supplied E1 failure, cited E1 as success|Evidence contradicts claim|Document correction or rejection|Failure text in E1|Defer claims contradicted by a valid citation
+{a} claims, {b} supported. How many to review?
+
+Reports and handover|Another shift takes over. Assign responsibility and deadlines.|Use evidence IDs and times to trace facts. Include a plan for unresolved questions.|Report references, owner and deadline|Exporting a report closes investigation.|Open work loses its owner.|How can references replace personal details?
+E3 time recorded, no owner for an open issue|Handover ownership gap|Assign owner and deadline|No owner for an open question|Assign follow-up responsibility first
+Owner and deadline present, key claim uncited|Traceability gap|Link evidence ID and observation time|Missing evidence ID for a conclusion|Restore traceability of the conclusion first
+{a} items, {b} assigned. How many unassigned?
+
+Capstone and presentation|A combined failure appears at shift change. Explain the limits of your decision.|Separate facts from unknowns, seek counterevidence for two causes, state approval and closure criteria.|Observation time, counterevidence and recovery criteria|A single plausible explanation suffices to close.|An alternative failure persists.|What evidence would overturn your conclusion?
+Only one hypothesis examined, source gap|Defer cause attribution|Investigate the gap and alternative|Unexamined hypothesis and collection gap|Insufficient evidence to rule out the alternative
+Causes compared, removal confirmed, service unchecked|Service recovery unknown|Hand over the service check|Missing service observations after removal|Recovery stays open even when cause analysis is complete
+Of 180 seconds, {a} used for evidence and {b} for conclusion. Seconds remaining?

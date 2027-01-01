@@ -44,6 +44,9 @@ RULES = {
     "19008": "{host}의 보안 설정 점검 통과: {check}",
     "19009": "{host}의 보안 설정 점검 해당 없음: {check}",
     "52002": "{host}에서 AppArmor가 프로그램 동작을 막았습니다",
+    "60103": "{host}에 Windows 성공 감사 이벤트가 기록됐습니다",
+    "23503": "{host}의 취약점 관련 경보입니다: {check}",
+    "23504": "{host}의 취약점 관련 경보입니다: {check}",
     "60122": "{src}{host}에 {acct}으로 Windows 로그온하려다 실패했습니다",
     "60204": "{host}에서 Windows 로그온 실패가 반복됐습니다",
     "60109": "{host}에 Windows 사용자 {acct}이 만들어지거나 활성화됐습니다",
@@ -64,6 +67,7 @@ GROUPS = [
     ("authentication_failed", "{src}{host}에 {acct}으로 로그인하려다 실패했습니다"),
     ("authentication_success", "{src}{host}에 {acct}으로 로그인했습니다"),
     ("syscheck", "{host}에서 파일 변화가 감지됐습니다{path}"),
+    ("dpkg", "{host}의 Debian 패키지 상태가 바뀌었습니다: {check}"),
     ("sca", "{host}의 보안 설정 점검 결과: {check}"),
 ]
 
@@ -120,9 +124,9 @@ def incident_say(inc, host=None):
 RISK_PARTS = [
     ("룰 심각도", ("최고 규칙 레벨", "반복"), "연결된 경보가 없습니다"),
     ("공격 단계", ("MITRE 전술",), "경보에 MITRE 전술 정보가 없습니다"),
-    ("위협 정보", ("워치리스트 IP",), "워치리스트에 등록된 IP와 일치하지 않습니다"),
+    ("위협 정보", ("워치리스트 IP", "위협 지표"), "워치리스트에 등록된 IP와 일치하지 않습니다"),
     ("자산 중요도", ("자산 중요도", "주요 사용자"), "워치리스트에 등록된 자산·사용자가 아닙니다"),
-    ("취약점", ("취약점",), "증거 경보에서 CVE가 나오지 않았습니다"),
+    ("취약점", ("취약점",), "해당 자산에서 확인된 취약점 가점이 없습니다"),
 ]
 
 
@@ -173,3 +177,26 @@ def recommend(inc, host, agent_id, playbooks, hide=False):
     steps.append({"text": "관련 이벤트를 모아 사건 기록에 남깁니다.", "playbook": pb("pb-enrich-notify")})
     steps.append({"text": "판단이 서면 분류와 사유를 적고 사건을 종료합니다.", "manual": True})
     return [s for s in steps if "playbook" not in s or s["playbook"]]
+
+
+OBSERVED_EN = {
+    "5710": "SSH login attempted with an unknown account",
+    "5716": "SSH login failed",
+    "5715": "SSH login succeeded",
+    "550": "File integrity changed",
+    "60122": "Windows logon failed",
+    "19008": "Security check passed",
+    "100200": "Connection blocked by the firewall",
+    "86601": "Suricata signature alert",
+    "23503": "Vulnerability alert",
+    "23504": "Vulnerability alert",
+    "60103": "Windows success audit recorded",
+}
+
+
+def observation(row, lang):
+    if lang != 'en':
+        return say({k:str(v) if v is not None else "" for k,v in dict(row).items() if k in ("rule_id","rule_groups","rule_desc","agent_name","src_ip","user","message")})
+    key = str(_g(row, 'rule_id'))
+    action = OBSERVED_EN.get(key) or _g(row, 'rule_desc') or 'rule ' + (key or '?')
+    return ' · '.join(str(s) for s in (action, _g(row, 'agent_name'), _g(row, 'src_ip'), _g(row, 'user')) if s)
