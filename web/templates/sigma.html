@@ -37,6 +37,7 @@
 <p class="hint">{{ _('아래 비교 점수는 일치 경보의 최고 레벨과 반복만 반영합니다. 필드가 없으면 보류하며 정답 미분류와 보류는 적중에 넣지 않습니다.') }}</p>
 {% for oldrow,new in pairs %}<details><summary>{{ new.case }} · {{ oldrow.result|upper }} → {{ new.result|upper }} · {{ oldrow.priority }} → {{ new.priority }}</summary>
 {% if mode!='sample' %}<a href="/incidents/{{ new.case }}?tab=evidence">{{ _('원본 로그 보기') }}</a>{% endif %}
+<p>{{ _('저빈도 인증 가설') }} · {{ {'investigate':_('조사 후보'),'clear':_('동일 출처 실패 묶음 아님'),'hold':_('판단 보류')}[new.context] }}</p>
 <p>{{ _('일치 증거 번호') }} {{ oldrow.hit|join(', ') or '—' }} → {{ new.hit|join(', ') or '—' }}</p>
 {% for uid,matched,why in new.reasons %}<p>#{{ uid }} · {{ '?' if matched==none else '✓' if matched else '×' }} {{ why }}</p>{% endfor %}</details>{% endfor %}
 {% if mode=='sample' %}<p>{{ _('최초 예상') }} {{ prediction }} · {{ _('A는 정기적인 작업, B는 다른 미등록 계정에 대한 시도입니다. D는 규칙 번호가 없습니다.') }}</p>{% endif %}
@@ -51,5 +52,5 @@
 <span>{{ (_('활성')) if r.active else '—' }} · {{ r.matched }} / {{ r.checked }} / {{ r.missed }} · {{ r.elapsed_us }} μs · {{ r.recent|ts if r.recent else '—' }}</span>
 {% if r.active and can('admin') %}<form method="post" action="/sigma/pause">{{ csrf_field }}<button name="revision" value="{{ r.id }}">{{ _('일시정지') }}</button></form>{% endif %}</div>{% endfor %}
 <h2>{{ _('SOC 일치 기록 · 최근 30건') }}</h2>
-{% for r in matches %}<p>{{ r.ts|ts }} · {{ r.reasons }} {% if r.iid %}<a href="/incidents/{{ r.iid }}">#{{ r.iid }}</a>{% else %}<a href="/alerts">{{ _('경보') }}</a>{% endif %}</p>{% else %}<p>—</p>{% endfor %}</section>{% endif %}
+{% for r in matches %}<p>{{ r.ts|ts }} · {{ r.reasons }} {% if r.iid %}<a href="/incidents/{{ r.iid }}">#{{ r.iid }}</a>{% elif r.event_id %}<button data-uid="m:{{ r.event_id }}:{{ r.digest }}">{{ _('경보') }}</button>{% else %}—{% endif %}</p>{% else %}<p>—</p>{% endfor %}</section>{% endif %}
 {% endblock %}

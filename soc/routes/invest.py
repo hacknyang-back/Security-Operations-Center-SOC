@@ -189,6 +189,15 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
                 classifications=incidents.CLASSIFICATIONS, statuses=incidents.STATUSES)
     if tab == "overview":
         if ctx.can("triage"):
+            last = c.execute("SELECT event_ts,snapshot,sha256 FROM evidence WHERE incident_id=? AND kind='alert' "
+                             "ORDER BY event_ts DESC,id DESC LIMIT 1",(iid,)).fetchone()
+            if last and incidents.evidence_ok(last):
+                raw = loads(last["snapshot"])
+                rule = raw.get("rule") or {}
+                data["observed_at"] = last["event_ts"]
+                data["observation"] = mask(humanize.observation(
+                    dict(fields(raw),rule_id=rule.get("id"),rule_desc=str(rule.get("description") or "")),
+                    ctx.lang))[0]
             data["initial"]=c.execute("SELECT * FROM first_risk WHERE iid=?",(iid,)).fetchone()
             data["present"]=incidents.score(c,iid,persist=False)
             data["signals"]=detection.evidence_matches(c,iid)
@@ -303,8 +312,8 @@ def api_evidence(eid: int, ctx: Ctx = Depends(need())):
             **{k: f[k] for k in ("agent_id", "agent_name", "src_ip", "dst_ip", "user", "decoder", "program", "location",
                                  "message", "orig_ts")},
             "mitre": rule.get("mitre"), "note": e["note"] if full else mask(e["note"] or "")[0], "added_by": e["added_by"]}
-    d["say"] = "" if ctx.lang == "en" else humanize.say(
-        {**d, "rule_groups": "," + ",".join(g for g in rule.get("groups") or [] if isinstance(g, str)) + ","})
+    d["say"] = humanize.observation(
+        {**d, "rule_groups": "," + ",".join(g for g in rule.get("groups") or [] if isinstance(g, str)) + ","},ctx.lang)
     return d
 
 

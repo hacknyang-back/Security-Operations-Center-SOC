@@ -32,7 +32,8 @@ NAV = [
                ("/suppressions", "경보 튜닝·억제", "read"), ("/mitre", "MITRE ATT&CK", "read"),
                ("/sigma", "Sigma 규칙 변환", "read")]),
     ("조사", [("/alerts", "경보 센터", "read"), ("/incidents", "사건 센터", "read"), ("/cve", "취약점 (CVE)", "read"), ("/entities", "엔터티 관계", "read"),
-            ("/watchlist", "워치리스트", "read"), ("/intel", "위협 인텔 피드", "triage")]),
+            ("/watchlist", "워치리스트", "read"), ("/intel", "위협 인텔 피드", "triage"),
+            ("/feed-sync", "외부 피드 자동 갱신", "admin")]),
     ("AI 분석", [("/ai", "AI 분석 센터", "read"), ("/ai/provider", "AI Provider", "read"),
               ("/ai/evaluation", "분석 평가", "read")]),
     ("대응", [("/playbooks", "플레이북", "read"), ("/runs", "대응 작업", "read"), ("/integrations", "제품 연동", "read"),
@@ -53,8 +54,13 @@ ROUTES = set()  # 실제 등록된 GET 경로(web.py에서 채움) — 여기에
 
 def get_db():
     c = getattr(_local, "c", None)
-    if c is None:
-        c = _local.c = db.open_soc(cfg["soc_db"], cfg["events_db"])
+    paths = cfg["soc_db"], cfg["events_db"]
+    if c is None or getattr(_local, "paths", None) != paths:
+        if c is not None:
+            c.close()
+            _local.c = None
+        c = _local.c = db.open_soc(*paths)
+        _local.paths = paths
         c.execute("PRAGMA cache_size=-8192")  # 웹 스레드당 8 MiB
     return c
 

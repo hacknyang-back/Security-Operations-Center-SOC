@@ -162,7 +162,7 @@ def replay(rule,cases):
         totals[key]+=1
         out.append(dict(case=name,truth=truth,result=key,hit=[r['uid'] for r in hit],
                         reasons=[(r['uid'],v,why) for r,v,why in checks],
-                        priority=priority(hit)))
+                        priority=priority(hit),context=assess(rows)))
     elapsed=(time.perf_counter_ns()-start)//1000
     tp=totals['tp']
     def ratio(n,d):
@@ -237,6 +237,22 @@ def apply(c,rows):
             c.execute('COMMIT')
         finally:
             db.rollback(c)
+
+
+def assess(rows):
+    """A single-source sparse authentication hypothesis. Clear means no such link."""
+    if not rows or any(not r.get('rule_id') for r in rows):
+        return 'hold'
+    if all(r['rule_id']=='5715' for r in rows):
+        return 'clear'
+    sources={(r.get('agent_id'),r.get('agent_name'),r.get('src_ip')) for r in rows}
+    if not all(all(key) for key in sources):
+        return 'hold'
+    if len(sources)!=1:
+        return 'clear'
+    if any(r['rule_id']!='5710' or not r.get('user') for r in rows):
+        return 'hold'
+    return 'investigate' if sparse(rows) else 'hold'
 
 
 def sparse(rows):

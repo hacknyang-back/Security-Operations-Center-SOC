@@ -1737,3 +1737,14 @@ def test_editor_preview_roles_conflict_and_history(site):
     assert 'window_minutes: 15' in a.get('/playbook-designer?revision='+str(rev)).text
     assert submit(a,'/playbook-designer/save',body=new,**hidden(preview(new),'ticket','expiry')).status_code==303
     assert c.execute('select count(*) from playbook_runs').fetchone()[0]==count
+
+
+def test_live_match_opens_only_the_record_evaluated(site):
+    import hashlib
+    a,v,c=site['admin'],site['viewer'],site['db']
+    row=c.execute("SELECT * FROM ev.events WHERE kind='alert' LIMIT 1").fetchone()
+    digest=hashlib.sha256(row['raw'].encode()).hexdigest()
+    url=f"/api/events/m:{row['id']}:"
+    assert a.get(url+digest).json()['uid']==row['uid']
+    assert v.get(url+digest).status_code==404
+    assert a.get(url+'0'*64).status_code==404

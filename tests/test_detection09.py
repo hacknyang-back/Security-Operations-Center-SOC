@@ -118,6 +118,7 @@ from soc import detection
 def test_sparse_holdout(lab,name,rr,aa,mm,ids,truth):
     c,add=lab
     uids=[add(i,*row) for i,row in enumerate(zip(rr,aa,mm,ids))]
+    assert detection.assess([dict(r) for r in c.execute("SELECT * FROM ev.events")])==truth
     correlate.run_once(c)
     correlate.run_once(c)
     cases=c.execute("SELECT id FROM incidents").fetchall()
@@ -267,3 +268,30 @@ def test_state_index_unsupported_identity(lab):
          'package':{'name':'demo','version':'1'}}
     with pytest.raises(ValueError):
         intelligence.refresh(c,feed(row,fmt='wazuh-inventory/1'),300)
+
+
+def test_bilingual_observations():
+    for rid in EXPLAIN:
+        row=dict(rule_id=rid,agent_name='test-node',src_ip='192.0.2.22',user='training')
+        for lang in ['en','ko']:
+            summary=humanize.observation(row,lang)
+            if rid!='999999':
+                assert 'test-node' in summary and summary!=rid
+            if rid=='5710':
+                assert 'training' in summary and '192.0.2.22' in summary
+    assert 'login' not in humanize.observation(dict(rule_id='60103'),'en').lower()
+
+
+def test_web_connection_never_reuses_another_root(tmp_path,monkeypatch):
+    import threading
+    from soc import webcore
+    monkeypatch.setattr(webcore,'_local',threading.local())
+    for n in (1,2):
+        path=str(tmp_path/f'events{n}.db')
+        db.init_events(path).close()
+        monkeypatch.setitem(webcore.cfg,'soc_db',str(tmp_path/f'soc{n}.db'))
+        monkeypatch.setitem(webcore.cfg,'events_db',path)
+        c=webcore.get_db()
+        assert not c.execute('SELECT 1 FROM incidents').fetchone()
+        incidents.create(c,'local','manual','test')
+    c.close()

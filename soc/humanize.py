@@ -176,3 +176,26 @@ def recommend(inc, host, agent_id, playbooks, hide=False):
     steps.append({"text": "관련 이벤트를 모아 사건 기록에 남깁니다.", "playbook": pb("pb-enrich-notify")})
     steps.append({"text": "판단이 서면 분류와 사유를 적고 사건을 종료합니다.", "manual": True})
     return [s for s in steps if "playbook" not in s or s["playbook"]]
+
+
+OBSERVED_EN = {
+    "5710": "SSH login attempted with an unknown account",
+    "5716": "SSH login failed",
+    "5715": "SSH login succeeded",
+    "550": "File integrity changed",
+    "60122": "Windows logon failed",
+    "19008": "Security check passed",
+    "100200": "Connection blocked by the firewall",
+    "86601": "Suricata signature alert",
+    "23503": "Vulnerability alert",
+    "23504": "Vulnerability alert",
+    "60103": "Windows success audit recorded",
+}
+
+
+def observation(row, lang):
+    if lang != 'en':
+        return say({k:str(v) if v is not None else "" for k,v in dict(row).items() if k in ("rule_id","rule_groups","rule_desc","agent_name","src_ip","user","message")})
+    key = str(_g(row, 'rule_id'))
+    action = OBSERVED_EN.get(key) or _g(row, 'rule_desc') or 'rule ' + (key or '?')
+    return ' · '.join(str(s) for s in (action, _g(row, 'agent_name'), _g(row, 'src_ip'), _g(row, 'user')) if s)

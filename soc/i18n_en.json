@@ -1,4 +1,9 @@
 {
+"외부 피드 자동 갱신": "Automatic external feed sync",
+"판단 보류": "Insufficient evidence",
+"저빈도 인증 가설": "Sparse authentication hypothesis",
+"동일 출처 실패 묶음 아님": "No single-source failure group",
+"조사 후보": "Review candidate",
 "이전판 저장 점수": "Last legacy score",
 "저장된 가점 근거": "Stored contributions",
 "위로": "Move up",

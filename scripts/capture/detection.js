@@ -49,7 +49,7 @@ module.exports = async function(viewer, admin) {
       await open(admin,path);
       for(const width of [320,390,768,1366,1920,1093,911,683]){
         await admin.setViewportSize({width,height:850});
-        assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),[path,width,design].join(' '));
+        assert(await admin.evaluate(()=>[document.documentElement,document.querySelector('.hn-main')].every(el=>!el || el.scrollWidth<=el.clientWidth+2)),[path,width,design].join(' '));
         count++;
       }
     }

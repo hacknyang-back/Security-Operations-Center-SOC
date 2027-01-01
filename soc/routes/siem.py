@@ -74,6 +74,12 @@ def api_event(uid: str, ctx: Ctx = Depends(need())):
         raise HTTPException(403, "원본 보기는 분석가 이상만 가능합니다")
     # 가린 사본만 보는 사람에게는 있다 없다도 답이다: 원문의 해시가 든 uid로는 찾아 주지 않는다
     r = store.get(ctx.db, uid) if full else store.by_id(ctx.db, int(uid[2:])) if re.fullmatch(r"n:[0-9]{1,18}", uid) else None
+    if full and (ref := re.fullmatch(r"m:([0-9]{1,18}):([0-9a-f]{64})", uid)):
+        import hashlib
+        r = store.by_id(ctx.db, int(ref[1]))
+        if not r or hashlib.sha256(r["raw"].encode()).hexdigest() != ref[2]:
+            raise HTTPException(404, "event changed")
+        uid = r["uid"]
     if not r:
         raise HTTPException(404, "이벤트가 없습니다(보존 기간이 지나 삭제되었을 수 있음)")
     d = {**dict(r), "uid": store.public_uid(r, full)}
@@ -89,7 +95,7 @@ def api_event(uid: str, ctx: Ctx = Depends(need())):
     if isinstance(d["raw"], str):
         d["raw"] = loads(d["raw"])
     d["mitre"] = json.loads(d["mitre"]) if d["mitre"] else None
-    d["say"] = "" if ctx.lang == "en" else mask(humanize.say(r))[0]
+    d["say"] = mask(humanize.observation(r,ctx.lang))[0]
     if r["kind"] == "alert":
         rel = store.related_event(ctx.db, r)
         d["related_event"] = store.public_uid(rel, full) if rel else None
