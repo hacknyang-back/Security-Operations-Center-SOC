@@ -264,12 +264,15 @@ def sparse(rows):
         return False
     # Count unknown accounts only for the threshold, but measure spacing on the
     # entire failure sequence. Otherwise a subset of a scheduled job looks irregular.
-    if len({r['user'] for r in rows if r['rule_id']=='5710'})<3:
+    unknown = {r['user'] for r in rows if r['rule_id']=='5710'}
+    if len(unknown)<3:
         return False
     stamps=sorted(r['ts'] for r in rows)
     gaps=[b-a for a,b in zip(stamps,stamps[1:])]
-    return (stamps[-1]-stamps[0]<=86400000 and min(gaps)>=600000
-            and max(gaps)-min(gaps)>max(300000,min(gaps)//4))
+    span = stamps[-1]-stamps[0]
+    jitter = max(gaps)-min(gaps)
+    sustained = span >= 6*3600000 and len(unknown) >= 6 and jitter >= 600000
+    return span<=86400000 and min(gaps)>=600000 and (sustained or jitter>max(300000,min(gaps)//4))
 
 
 def historical(c,iid=0):
