@@ -218,3 +218,29 @@ Connector를 통한 대응은 아래를 **모두** 실제 환경에서 확인하
 3. "연결 테스트"를 누른다. 도달하면 `PARTIAL`이 된다. 이 상태는 "HTTPS로 닿는다"만 뜻한다.
 
 이 절차는 도달성만 확인한다. 2절의 파일 수집에는 URL이나 도달성 시험이 필요하지 않다.
+
+## STEP 09 · 오프라인 공급원
+
+관리자가 **위협 인텔 피드**에서 검증한 파일을 직접 반입한다. 외부 주소 접속이나 역조회가 없다. 아래는 SOC 전용 묶음 예시다. 공급원 이름은 한 설치본·한 자료 종류에 고정하고 시각은 실제 발행 시점으로 바꾼다. 숫자는 UTC epoch 밀리초다.
+
+```json
+{
+  "format":"soc-intel/1", "source":"training-feed", "basis":"lab-reviewed",
+  "issued":1798761600000, "expires":1798848000000,
+  "items":[
+    {"type":"ip","value":"192.0.2.12","state":"active"},
+    {"type":"domain","value":"demo.example","state":"benign"},
+    {"type":"cve","value":"CVE-2025-10001","asset":"012","host":"node-012",
+     "package":"demo","version":"1.2","observed":1798761500000,"state":"active"}
+  ]
+}
+```
+
+- 한 파일은 512,000자, 2,000행, 유효 기간 90일 이내다. 같은 공급원의 새 발행 시각은 이전보다 커야 한다. 전체 교체이며 빈 목록은 해당 공급원의 자료를 모두 철회한다. 완전 중복은 하나로 합치며 상충, 형식 오류, 저장 실패 시 이전 판을 보존한다. 출처와 근거는 짧은 식별자만 쓴다. 서명 인증은 하지 않으므로 공급원과 범위는 관리자가 먼저 확인한다.
+- IPv4·IPv6, ASCII 도메인, SHA-256 64자리 지표를 각각 정규화한 주소, `data.dns.rrname`, `syscheck.sha256_after`와 대조한다. 지표 상태는 active, withdrawn, benign이다. 유효한 공급원 사이에 반대 판정이 있으면 가점하지 않는다. [Suricata의 자료 집합](https://docs.suricata.io/en/latest/rules/datasets.html)과 달리 이 경로는 센서 규칙을 갱신하지 않는다.
+- CVE는 active, resolved, unknown을 구분한다. 자산 ID와 이름, 패키지·버전 및 관측 시각이 필요하다. 경보에서 인용된 CVE와 동일 자산의 유효한 확인 결과가 함께 있어야 한다. 설정 점검만으로는 가점하지 않는다. 보고서 누락은 취약점이 없다는 근거가 아니다. ID와 이름을 모두 재사용한 재설치는 자동으로 구별할 수 없으므로 피드를 교체하고 자산 이력을 먼저 대조한다.
+- `wazuh-inventory/1`은 같은 SOC 묶음에 [Wazuh 상태 문서](https://documentation.wazuh.com/current/user-manual/reference/wazuh-common-schema/wcs-field-reference/state-vulnerabilities.html)를 넣는다. 각 항목 또는 그 `_source`에서 agent.id/name 또는 wazuh.agent.id/name, vulnerability.id/severity/detected_at, package.name/version을 읽는다. 중첩형 스키마 버전은 명시 시 1.0.0만 허용한다. `wazuh-findings/1`은 [발견·해결 이력](https://documentation.wazuh.com/current/user-manual/capabilities/vulnerability-detection/how-it-works.html)의 event.action이 vulnerability-detected 또는 vulnerability-resolved이고 @timestamp에 시간대가 있는 자료다. 이력은 공급자가 최신 상태로 정리해 내보낸다. 등급 미평가(-)나 기본 점수 -1은 미확인이다. SOC가 Indexer에 접속하거나 패키지를 직접 검사하지 않는다. 두 형식은 합성 표본으로 확인했다.
+
+### 제품 계약 시험 환경
+
+`scripts/product_contract.py`는 지정한 Git 객체에서 선별한 정의를 bwrap 안에서 실행한다. 네트워크와 홈을 연결하지 않고 임시 메모리 파일만 사용한다. bwrap과 사용자 이름공간이 없으면 중단한다. 변경한 격리 실행기는 대역 함수로 확인했다. 위 STEP 08 당시 실제 함수 대조와 구분한다.

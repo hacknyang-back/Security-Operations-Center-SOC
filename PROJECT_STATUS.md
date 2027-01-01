@@ -14,8 +14,8 @@ STEP 01~13. **진행 순서: 05 → 03(UI/UX) → 02 보완 → 06 → 07 → 08
 | 05 | Security Assurance & Trust Center | 완료 (당시 176항목: PASS 153, 수정함 15, FAIL 0, 미확인 8. v1.1.0 재실행: PASS 152, 수정함 17, FAIL 0, 미확인 7. 결함 7건 수정) |
 | 06 | Stable Baseline Release (v1.1.0) | 완료 (12-15). v1.0.0은 `docs/STEP06_REPORT.md`, 태그와 묶음은 로컬에만 두고 **게시하지 않음**(사용자 결정). 게시할 기준선은 v1.1.0: 12-15에 태그를 push하고 GitHub Release로 게시했다 |
 | 07 | GitHub 공개 & README | 완료 (12-14, 06보다 먼저 수행) |
-| 08 | HackNyang 제품군 연동 (FAC Aegis, LAC, KSC Scout) | 예정 — 04의 "대상 없음" 항목 해소 |
-| 09 | Detection Engineering | 예정 — PLANNED 4개, 위험 점수 실증, ~~Linux 에이전트 설치 스크립트의 비밀번호 인자~~(12-24 고침), 방화벽 꺼진 Windows의 차단 오판 |
+| 08 | 제품군 연동 | 설치본별 수동·자동 파일 반입 구현. 실제 장비와 외부 API 미검증 |
+| 09 | Detection Engineering | v1.5.0-rc1 미발행. 경보 규칙 재생·전환, 피드와 자산 가점, 저빈도 후보, 편집기 구현. 실기와 발행 점검 대기 |
 | 10 | AI Agent Boarding (+10-A AI 보안 회귀) | 예정 — 실제 Anthropic·OpenAI 호환 Provider |
 | 11 | Soak & Scale | 예정(일부 확인) — 8시간 연속, 보존 실삭제, 한 VM 안의 에이전트 10대는 12-24에 격리 환경에서 확인. 남음: 4 GiB 부하 한계 재측정, 재부팅 뒤 복원, 백업·복원, 설치본 |
 | 12 | Red Team / Blue Team 통합 실증 | 예정 |

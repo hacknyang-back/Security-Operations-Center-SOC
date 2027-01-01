@@ -61,6 +61,15 @@ HNSOC_CONFIG=$PWD/var/dev.yaml .venv/bin/python -m soc.web     # https://127.0.0
 
 `scripts/capture/dbq.py soc|events "SQL"`은 점검이 결과를 DB에서 확인할 때 쓰는 읽기 전용 질의다.
 
+### 개발판의 탐지 검증
+
+전용 가상환경에서 프로젝트 루트를 작업 폴더로 사용한다. 운영 설정 없이 임시 SQLite DB와 합성 경보로만 실행한다.
+
+- `python -m pytest tests/test_detection09.py tests/test_web.py -q`로 고정 정답과 웹 권한을 확인한다.
+- `python tests/scorecard.py --workers 2 --n 3000 --json /tmp/soc-score.json`과 `python tests/scorecard.py --table evidence/release-1.4.0/scorecard-1.4.0.json /tmp/soc-score.json`으로 이전 채점표와 비교한다. 기존 결과 파일이 있다면 새 경로를 지정한다.
+- `python -m scripts.detection_cost`로 2,000건씩 규칙 수에 따른 처리 시간을 다섯 번 잰다. 실제 수집 처리량은 별도로 측정한다.
+- `python -m scripts.capture.academy chromium --detection`으로 탐지 실험실·피드·미리보기를 조작한다. `--views`는 제품군과 레이아웃을, 옵션 생략은 24단원과 LV8을 점검한다. firefox와 webkit도 지원한다.
+
 ## 5. 릴리스 전 점검 순서
 
 1. `pytest` 통과.
