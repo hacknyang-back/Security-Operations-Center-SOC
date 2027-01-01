@@ -1,0 +1,207 @@
+# v1.4.0을 내기 전에 GitHub Actions의 우분투에서 한 확인. 저장소에 켜 두지 않는다: 임시 브랜치의 .github/workflows/에 이 파일을 두고 올리면 돈다.
+name: release-check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  LANG: C.UTF-8
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      REAL_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: v1.4.0, path: old, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: 68d4eba73fd83b6e487d8b99919bc2b7ae791e98, path: new, persist-credentials: false}
+      - name: Wazuh Manager 설치(새 판의 서명 키 확인으로)
+        run: |
+          sudo bash new/deploy/wazuh/add-key.sh
+          echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wazuh-manager=4.14.11-1 >/dev/null && sudo apt-mark hold wazuh-manager
+          sudo systemctl enable --now wazuh-manager
+      - name: v1.5.0 설치(README의 순서대로)
+        run: |
+          sudo env HNSOC_SYSLOG_FROM="$(hostname -I | cut -d" " -f1)" bash new/deploy/wazuh/apply-lab-config.sh
+          sudo bash new/scripts/install.sh --no-start
+          sudo bash new/deploy/wazuh/setup-api.sh
+          sudo sed -i 's/allowed_hosts: \[\]    #/allowed_hosts: [127.0.0.2]    #/; /^  ips: /s/\]$/, "192.168.111.155", "192.168.111.30", "192.168.111.130"]/' /etc/hacknyang-soc/soc.yaml
+          sudo soc-ctl start; sleep 5
+          sudo bash new/scripts/verify_install.sh
+          echo "HNSOC_BASE=https://$(sudo awk '/^  host:/{print $2}' /etc/hacknyang-soc/soc.yaml):8443" >> "$GITHUB_ENV"
+      - name: Disposable agent (no firewall / no remote response)
+        run: |
+          sed -e '/docker run .*hnsoc-client/d' -e '/docker exec .*hnsoc-client/d' -e '/docker exec -d /d' -e 's/--cap-add NET_ADMIN //' -e 's/iptables //g' new/evidence/release-1.4.0/check/agent.sh > /tmp/agent.sh
+          sudo bash /tmp/agent.sh
+          sudo /var/ossec/bin/agent_control -l | grep -q 'web-01.*Active'
+      - name: 실제 Wazuh에 로그 보내기
+        run: |
+          for i in $(seq 1 12); do logger -t sshd --id=$((3000+i)) -p auth.info "Failed password for invalid user admin from 203.0.113.9 port $((50000+i)) ssh2"; sleep 0.3; done
+          for i in $(seq 1 4); do logger -t sshd --id=$((3100+i)) -p auth.info "Failed password for root from 198.51.100.7 port $((51000+i)) ssh2"; sleep 0.3; done
+          logger -t sshd --id=3110 -p auth.info "Accepted password for root from 198.51.100.7 port 51010 ssh2"
+          logger -t sudo "synthetic ENV=HNSOC_VERIFY_PW=$(openssl rand -hex 10) harmless"
+          logger -t hnsoc-s4 "HNSOC-S4-MASK-synthetic backup job failed db_password=S4x$(openssl rand -hex 9) host=db-02"
+          logger -t hnsoc-app "hnsoc-secret login password=Hunter-9x user=bob"
+          sudo -n true
+          for i in $(seq 1 60); do
+            n=$(sudo python3 new/scripts/capture/dbq.py soc "SELECT count(*) n FROM incidents" | tr -dc 0-9); m=$(sudo python3 new/scripts/capture/dbq.py events "SELECT count(*) n FROM events WHERE message LIKE '%hnsoc-secret%'" | tr -dc 0-9)
+            [ "$n" -ge 2 ] && [ "$m" -ge 1 ] && break; sleep 2
+          done
+          sudo python3 new/scripts/capture/dbq.py soc "SELECT id, title, corr_rule FROM incidents"
+      - name: v1.5.0에서 계정·사건·설정·플레이북 만들기
+        run: sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py before
+
+      - name: Local model for the existing STEP05 schema test
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --retry 2 -fsSL https://github.com/ggml-org/llama.cpp/releases/download/b13880/llama-b13880-bin-ubuntu-x64.tar.gz -o ll.tar.gz
+          echo '968a0f3ce8e134d4495c13cbe3eedbbbd3f41e5955024181b2bdbf8d9d5cb2f6  ll.tar.gz' | sha256sum -c -
+          tar xzf ll.tar.gz
+          curl --retry 2 -fsSL https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf -o local.gguf
+          echo '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  local.gguf' | sha256sum -c -
+          dir=$(dirname "$(find . -name llama-server -type f -print -quit)")
+          LD_LIBRARY_PATH="$dir" "$dir/llama-server" -m local.gguf -c 4096 -np 1 -t 3 --host 127.0.0.2 --port 11998 --alias local --temp 0 >/tmp/ll.log 2>&1 &
+          pid=$!
+          for i in {1..90}; do kill -0 $pid || { head -3 /tmp/ll.log; exit 1; }; if curl -fs http://127.0.0.2:11998/health; then break; fi; sleep 1; done
+          curl -fs http://127.0.0.2:11998/health
+          cd "$GITHUB_WORKSPACE/new/evidence/release-1.4.0/check"
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python - <<'END'
+          import pathlib
+          exec(pathlib.Path('upgrade.py').read_text().split('globals()[sys.argv[1]]')[0])
+          w=Web('soc-verify',open(ETC+'/verify-account.pass').read())
+          assert w.post('/ai/provider',provider='openai_compat',base_url='http://127.0.0.2:11998/v1',model='local',timeout_seconds='150',max_events='15',monitoring_min_level='12').status_code==303
+          END
+      - name: Historical replay and evidence fixtures from actual pipeline
+        run: |
+          cd "$GITHUB_WORKSPACE/new/evidence/release-1.4.0/check"
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python - <<'END'
+          import pathlib,sys
+          sys.path.insert(0,'/opt/hacknyang-soc')
+          from soc.detection import DEFAULT
+          exec(pathlib.Path('upgrade.py').read_text().split('globals()[sys.argv[1]]')[0])
+          w=Web('soc-verify',open(ETC+'/verify-account.pass').read())
+          uid=one("SELECT uid FROM events WHERE message LIKE '%HNSOC-S4-MASK-synthetic%' AND kind='event' LIMIT 1",db='events')
+          assert uid, "S4 marker"
+          assert w.post('/explorer/promote',uid=uid,title='Synthetic backup task').status_code==303
+          iid=one("SELECT id FROM incidents WHERE is_test=0 AND corr_rule IS NOT NULL ORDER BY id DESC LIMIT 1")
+          assert iid, "auth case"
+          result=w.post('/sigma/replay',mode='incident',iid=iid,body=DEFAULT)
+          assert result.status_code==200 and 'id="comparison"' in result.text,result.status_code
+          print('STEP09 Wazuh historical replay PASS')
+          assert w.post(f'/incidents/{iid}/analyze').status_code==303
+          for _ in range(180):
+              state=one('SELECT status FROM ai_analyses ORDER BY id DESC LIMIT 1')
+              if state in ('done','error','failed'): break
+              time.sleep(1)
+          print('Local fixture',state)
+          assert state=='done'
+          END
+      - name: Browser
+        if: ${{ !cancelled() }}
+        run: cd new/scripts/capture && npm ci --silent && npx playwright-core install --with-deps chromium chromium-headless-shell >/dev/null
+      - name: Test single-approval UI setting in isolated fixture
+        run: |
+          cd "$GITHUB_WORKSPACE/new/evidence/release-1.4.0/check"
+          cat > "$RUNNER_TEMP/fixture-policy" <<'END'
+          import pathlib,sys
+          exec(pathlib.Path('upgrade.py').read_text().split('globals()[sys.argv[1]]')[0])
+          w=Web('soc-verify',open(ETC+'/verify-account.pass').read())
+          assert w.post('/settings/approval',self_approval=sys.argv[1]).status_code==303
+          END
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python "$RUNNER_TEMP/fixture-policy" 1
+      - name: 버튼 동작
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          bash new/scripts/capture/run.sh actions.js ui /tmp/out/actions > /tmp/ui.log 2>&1 || rc=$?
+          grep '^✗' /tmp/ui.log | cut -c1-120 | head -30 || true
+          grep '^누르지 않은' /tmp/ui.log || true
+          grep "버튼·동작" /tmp/ui.log || true
+          exit "$rc"
+      - name: Restore independent approval for STEP05
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$GITHUB_WORKSPACE/new/evidence/release-1.4.0/check"
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python "$RUNNER_TEMP/fixture-policy" 0
+          sleep 25
+      - name: STEP05 local regression with local CPU model
+        if: ${{ !cancelled() }}
+        run: |
+          test -n "$HNSOC_BASE"
+          rc=0
+          bash new/scripts/capture/run.sh step05.js /tmp/out/sec  >/tmp/sec.log 2>&1 || rc=$?
+          grep '^== ' /tmp/sec.log || true
+          grep '^중단:' /tmp/sec.log |cut -c1-100 || true
+          awk -F '\t' '$1=="FAIL" && ($2=="데이터" || $2=="권한" || $2=="CSRF") && $4 ~ /^[a-zA-Z0-9,_. :=\/-]+$/ {print "CHECK EVIDENCE", $2,substr($4,1,128)}' /tmp/out/sec/step05-results.tsv
+          cut -f1,2,3 /tmp/out/sec/step05-results.tsv |sed 's/^/SOC-SEC /'
+          grep '^확인 ' /tmp/sec.log || true
+          awk -F '\t' '$1=="FAIL"{print $2,$3; bad=1} END{exit bad}' /tmp/out/sec/step05-results.tsv
+          exit "$rc"
+
+  crawl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      REAL_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: v1.4.0, path: old, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: 68d4eba73fd83b6e487d8b99919bc2b7ae791e98, path: new, persist-credentials: false}
+      - name: Wazuh Manager 설치(새 판의 서명 키 확인으로)
+        run: |
+          sudo bash new/deploy/wazuh/add-key.sh
+          echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wazuh-manager=4.14.11-1 >/dev/null && sudo apt-mark hold wazuh-manager
+          sudo systemctl enable --now wazuh-manager
+      - name: v1.5.0 설치(README의 순서대로)
+        run: |
+          sudo env HNSOC_SYSLOG_FROM="$(hostname -I | cut -d" " -f1)" bash new/deploy/wazuh/apply-lab-config.sh
+          sudo bash new/scripts/install.sh --no-start
+          sudo bash new/deploy/wazuh/setup-api.sh
+          sudo sed -i 's/allowed_hosts: \[\]    #/allowed_hosts: [127.0.0.2]    #/; /^  ips: /s/\]$/, "192.168.111.155", "192.168.111.30", "192.168.111.130"]/' /etc/hacknyang-soc/soc.yaml
+          sudo soc-ctl start; sleep 5
+          sudo bash new/scripts/verify_install.sh
+          echo "HNSOC_BASE=https://$(sudo awk '/^  host:/{print $2}' /etc/hacknyang-soc/soc.yaml):8443" >> "$GITHUB_ENV"
+      - name: Disposable agent (no firewall / no remote response)
+        run: |
+          sed -e '/docker run .*hnsoc-client/d' -e '/docker exec .*hnsoc-client/d' -e '/docker exec -d /d' -e 's/--cap-add NET_ADMIN //' -e 's/iptables //g' new/evidence/release-1.4.0/check/agent.sh > /tmp/agent.sh
+          sudo bash /tmp/agent.sh
+          sudo /var/ossec/bin/agent_control -l | grep -q 'web-01.*Active'
+      - name: 실제 Wazuh에 로그 보내기
+        run: |
+          for i in $(seq 1 12); do logger -t sshd --id=$((3000+i)) -p auth.info "Failed password for invalid user admin from 203.0.113.9 port $((50000+i)) ssh2"; sleep 0.3; done
+          for i in $(seq 1 4); do logger -t sshd --id=$((3100+i)) -p auth.info "Failed password for root from 198.51.100.7 port $((51000+i)) ssh2"; sleep 0.3; done
+          logger -t sshd --id=3110 -p auth.info "Accepted password for root from 198.51.100.7 port 51010 ssh2"
+          logger -t sudo "synthetic ENV=HNSOC_VERIFY_PW=$(openssl rand -hex 10) harmless"
+          logger -t hnsoc-s4 "HNSOC-S4-MASK-synthetic backup job failed db_password=S4x$(openssl rand -hex 9) host=db-02"
+          logger -t hnsoc-app "hnsoc-secret login password=Hunter-9x user=bob"
+          sudo -n true
+          for i in $(seq 1 60); do
+            n=$(sudo python3 new/scripts/capture/dbq.py soc "SELECT count(*) n FROM incidents" | tr -dc 0-9); m=$(sudo python3 new/scripts/capture/dbq.py events "SELECT count(*) n FROM events WHERE message LIKE '%hnsoc-secret%'" | tr -dc 0-9)
+            [ "$n" -ge 2 ] && [ "$m" -ge 1 ] && break; sleep 2
+          done
+          sudo python3 new/scripts/capture/dbq.py soc "SELECT id, title, corr_rule FROM incidents"
+      - name: v1.5.0에서 계정·사건·설정·플레이북 만들기
+        run: |
+          sed "s/내가 만든 플레이북/Local workflow/g" new/evidence/release-1.4.0/check/upgrade.py > "$RUNNER_TEMP/fixture.py"
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python "$RUNNER_TEMP/fixture.py" before
+
+      - name: Browser
+        if: ${{ !cancelled() }}
+        run: cd new/scripts/capture && npm ci --silent && npx playwright-core install --with-deps chromium chromium-headless-shell >/dev/null
+      - name: 화면 전수 점검
+        if: ${{ !cancelled() }}
+        run: |
+          bash new/scripts/capture/run.sh check.js crawl /tmp/out/crawl
+          head -40 /tmp/out/crawl/crawl-findings.tsv
+          python3 -c 'import json; assert not json.load(open("/tmp/out/crawl/crawl-findings.json"))'
