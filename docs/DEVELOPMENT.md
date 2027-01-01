@@ -72,6 +72,8 @@ HNSOC_CONFIG=$PWD/var/dev.yaml .venv/bin/python -m soc.web     # https://127.0.0
 
 ## 5. 릴리스 전 점검 순서
 
+v1.5.0 검증판은 `check/**`의 격리 Ubuntu 러너에서 기존 릴리스 절차를 반복했다. 시험한 커밋·환경·결과는 [검증 기록](../VERIFICATION.md)에 구분한다. UI에는 실제 등록된 에이전트와 로컬 Provider, 권한 검사에는 마스킹할 합성 증거와 분석 결과가 필요하다. 호스트 검사는 실제 바인딩 주소를 읽고 DB 소유자 hnsoc와 권한 0600을 요구한다. 방화벽 상태도 확인하므로 실행 전 시험 환경의 정책을 점검한다. 권한·세션·CSRF를 검사할 때는 전용 시험 환경에서만 입력을 일시 정지하고 밀린 상관분석을 마친 뒤 전후 지문을 비교한다. 그 뒤 반입을 재개하고 나머지 항목을 검사한다.
+
 1. `pytest` 통과.
 2. `sudo soc-ctl update $PWD` 뒤 `sudo bash scripts/verify_install.sh`.
 3. `actions.js ui`(207건), `check.js crawl`(지적 0, 로그 원문에 든 한글 제외).
@@ -104,7 +106,7 @@ python3 -m venv /tmp/pt && /tmp/pt/bin/pip install pip-tools
 ## 7. 릴리스 묶음 만들기
 
 ```bash
-v=1.4.0          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
+v=1.5.0          # soc/config.py의 VERSION과 같아야 한다. 화면의 "검증 상태"가 이 값과 docs/SECURITY_CHECKS.md의 시험한 판을 비교한다
 git tag -a "v$v" -m "HackNyang SOC Sentinel v$v"
 git archive --format=tar.gz --prefix="hacknyang-soc-sentinel-$v/" -o "dist/hacknyang-soc-sentinel-$v.tar.gz" "v$v"
 (cd dist && sha256sum "hacknyang-soc-sentinel-$v.tar.gz" > SHA256SUMS)
