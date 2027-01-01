@@ -1,13 +1,10 @@
 """Pinned offline contracts. Pass read-only FAC and LAC Git roots, never a runtime DB."""
 import argparse
 import ast
-import ipaddress
 import json
-import re
 import subprocess
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 
 from soc import db, product_inbox, products
 from tests.test_products import EVE, NFT, raw
@@ -21,58 +18,87 @@ def module(root, commit, path):
     return ast.parse(text.decode(),filename=path)
 
 
-def selected(tree,names,scope):
-    # Only named definitions from the pinned blobs. Do not import product entrypoints.
+def selected(tree,names):
+    defs=[]
     for node in ast.walk(tree):
         if isinstance(node,ast.FunctionDef) and node.name in names:
             node.decorator_list = []
-            exec(compile(ast.Module([node],[]),'<pinned definition>','exec'),scope)
-    assert names<=scope.keys()
+            defs.append(node)
+    if len(defs)!=len(names) or {n.name for n in defs}!=names:
+        raise ValueError('missing or ambiguous definition')
+    return '\n'.join(ast.unparse(n) for n in defs)
+
+
+def isolated(source):
+    """Only the fixture program crosses stdin. No working tree, home, network or inherited secrets."""
+    import sys
+    # Fail closed if unprivileged user namespaces aren't supported.
+    argv=['bwrap','--unshare-all','--die-with-parent','--new-session','--clearenv',
+          '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
+          '--dev','/dev','--tmpfs','/tmp','--chdir','/tmp',
+          '--ro-bind',str(Path(sys.executable).resolve()),'/python',
+          '/python','-I','-B','-S','-']
+    limits="""from __future__ import annotations
+import resource
+resource.setrlimit(resource.RLIMIT_AS,(268435456,268435456))
+resource.setrlimit(resource.RLIMIT_CPU,(5,5))
+resource.setrlimit(resource.RLIMIT_FSIZE,(4194304,4194304))
+"""
+    with tempfile.TemporaryFile() as out:
+        subprocess.run(argv,input=(limits+source).encode(),stdout=out,check=True,timeout=12)
+        out.seek(0)
+        return json.loads(out.read(4194304))
 
 
 def fac_files(root):
-    scope = dict(json=json,ipaddress=ipaddress,re=re)
     system = module(root,FAC,'backend/fac/engine/system.py')
     regex = next(n for n in system.body if isinstance(n,ast.Assign) and
                  getattr(n.targets[0],'id',None)=='_LOG_RE')
-    exec(compile(ast.Module([regex],[]),'<FAC log pattern>','exec'),scope)
-    selected(system,{'_addr','parse_fw_log','get_fw_log'},scope)
-    # Synthetic text only. The real runner is never imported.
-    scope['runner'] = SimpleNamespace(which=lambda *a:True,
-        run=lambda *a,**kw:SimpleNamespace(stdout=NFT+'\n',ok=True))
-    payload = scope['get_fw_log']()
-    assert payload['entries'][0]['raw']==NFT
     ids = module(root,FAC,'backend/fac/engine/ids.py')
-    selected(ids,{'parse_eve'},scope)
-    # FAC consumes EVE. Compare its interpretation of the same synthetic Suricata line.
-    seen = scope['parse_eve']([json.dumps(EVE)])[0]
+    payload,seen=isolated(f"""import json, re, ipaddress
+from types import SimpleNamespace
+{ast.unparse(regex)}
+{selected(system,{'_addr','parse_fw_log','get_fw_log'})}
+{selected(ids,{'parse_eve'})}
+runner=SimpleNamespace(which=lambda *a:True,
+    run=lambda *a,**kw:SimpleNamespace(stdout={NFT!r}+'\\n',ok=True))
+print(json.dumps([get_fw_log(),parse_eve([{json.dumps(EVE)!r}])[0]]))
+""")
+    assert payload['entries'][0]['raw']==NFT
     assert seen['sid']==EVE['alert']['signature_id'] and seen['src']==EVE['src_ip']
     return [('nft','firewall.json',raw(payload),1),('eve','eve.jsonl',raw(EVE)+b'\n',1)]
 
 
-def lac_files(root,folder):
+def lac_files(root):
     models = module(root,LAC,'lac/core/models.py')
     audit = module(root,LAC,'lac/core/audit.py')
-    # The relative import is the only dependency of audit.py on the product package.
-    scope = dict(__name__='__main__')
-    exec(compile(models,'<LAC models>','exec'),scope)
-    audit.body = [n for n in audit.body if not (isinstance(n,ast.ImportFrom) and n.level)]
-    exec(compile(audit,'<LAC audit>','exec'),scope)
-    log = scope['AuditLog'](folder/'synthetic.db')
-    for status in scope['STATUSES']:
-        result = scope['ActionResult']('service.status',status,args={'key':'private-canary'})
-        log.record(result,'demo','synthetic','test',[])
-    scope.update(st=SimpleNamespace(audit=log),Depends=lambda *a:None,require=None)
-    selected(module(root,LAC,'lac/web/app.py'),{'audit_list'},scope)
-    payload=scope['audit_list']()
-    assert len(payload['items'])==len(scope['STATUSES'])
-    return [('lac','audit.json',raw(payload),len(payload['items']))]
+    for tree in (models,audit):
+        tree.body=[n for n in tree.body if not (isinstance(n,ast.ImportFrom) and
+                   (n.level or n.module=='__future__'))]
+    app=module(root,LAC,'lac/web/app.py')
+    payload,count=isolated(f"""from pathlib import Path
+from types import SimpleNamespace
+import json
+{ast.unparse(models)}
+{ast.unparse(audit)}
+log=AuditLog(Path('/tmp/synthetic.db'))
+for status in STATUSES:
+    result=ActionResult('service.status',status,args={{'key':'private-canary'}})
+    log.record(result,'demo','synthetic','test',[])
+st=SimpleNamespace(audit=log)
+Depends=lambda *a:None
+require=None
+{selected(app,{'audit_list'})}
+print(json.dumps([audit_list(),len(STATUSES)]))
+""")
+    assert len(payload['items'])==count and count>0
+    return [('lac','audit.json',raw(payload),count)]
 
 
 def run(args):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
-        cases = fac_files(args.fac)+lac_files(args.lac,root)
+        cases = fac_files(args.fac)+lac_files(args.lac)
         c=db.open_soc(str(root/'soc.db'))
         for kind,name,data,count in cases:
             d=root/kind

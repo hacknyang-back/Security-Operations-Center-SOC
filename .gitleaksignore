@@ -13,3 +13,6 @@ tests/test_security.py:generic-api-key:13
 4f62fe796c470de0176cd369bc8a7b906a6b08f3:deploy/wazuh/add-key.sh:generic-api-key:7
 deploy/agents/install-linux-agent.sh:generic-api-key:22
 deploy/wazuh/add-key.sh:generic-api-key:7
+
+# 문서에 반복한 16진 예시 설치본 ID. 자격 증명 아님.
+563785f26d9300ed87dca789028139f2fd12e0d5:docs/CONNECTOR_CONTRACT.md:generic-api-key:90
