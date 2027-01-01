@@ -1767,3 +1767,17 @@ def test_disconnected_source_links_and_english_reasons(site,monkeypatch):
                 assert label not in page.text
     finally:
         admin.cookies.delete('lang')
+
+
+@pytest.mark.parametrize("field", ["cursor", "incident", "event"])
+def test_product_identifier_bounds(site, field):
+    a = site["admin"]
+    path = "/integrations/events"
+    outside = 1 << 63
+    if field == "cursor":
+        reply = a.get(path, params={"cursor": f"{outside},1"})
+    else:
+        eid = outside if field == "event" else 1
+        iid = outside if field == "incident" else 1
+        reply = a.post(f"{path}/{eid}/link", data={"_csrf": a.csrf, "incident": str(iid)})
+    assert reply.status_code == 400

@@ -30,6 +30,8 @@
 "미리 본 정의 저장": "Save this preview",
 "교육 예시": "Training",
 "해당 자산에서 확인된 취약점 가점이 없습니다": "No confirmed vulnerability bonus for this asset",
+"장시간 분산 인증 실패 · 조사 후보": "Sustained distributed authentication failures · review",
+"24시간 안에 한 자산·계정에서 1시간 이상 서로 다른 출발지 12곳 이상, 각 1회, 간격 3~60분·편차 5분 이상, 성공 관측 없음": "One account on one asset over 1–24 hours, at least 12 distinct sources with one attempt each, intervals of 3–60 minutes varying by at least 5 minutes, no observed success",
 "비정기적인 미등록 계정 시도 · 조사 후보": "Irregular attempts with unknown accounts · review",
 "한 자산·출발지에서 24시간 안에 없는 계정 3개 이상, 간격 불규칙, 성공 관측 없음": "One asset and source, at least three unknown accounts in 24 hours, irregular intervals, no observed success",
 "위협 지표": "Threat indicators",
