@@ -65,9 +65,8 @@ function finish(name) {
 }
 // 코드에 있는 POST 경로 가운데 이번에 한 번도 누르지 않은 것
 function uncovered() {
-  const root = __dirname + '/../../soc', routes = [];
-  for (const f of [root + '/web.py', ...fs.readdirSync(root + '/routes').map(x => root + '/routes/' + x)]) if (f.endsWith('.py'))
-    for (const m of fs.readFileSync(f, 'utf8').matchAll(/@(?:router|app)\.post\("([^"]+)"/g)) routes.push(m[1]);
+  const routes = JSON.parse(sh('python3', [__dirname + '/../security/route_inventory.py']))
+    .filter(r => r.method === 'POST').map(r => r.path);
   return routes.filter(r => { const re = new RegExp('^' + r.replace(/\{[^}]+\}/g, '[^/]+') + '$'); return ![...posted].some(p => re.test(p)); });
 }
 

@@ -5,13 +5,19 @@
    비밀값은 읽어서 '몇 번 나오는지'만 센다. 값·그 일부·해시를 화면과 파일에 남기지 않는다.
    바꾸는 것: 없음(백업 복원 확인은 임시 폴더에 풀고 지운다, 초기 관리자 비밀번호 확인은 로그인 한 번 뒤 로그아웃)."""
 import csv, glob, hashlib, base64, json, os, pwd, re, sqlite3, ssl, stat, subprocess, sys, tarfile, tempfile, time
+import ipaddress
 import urllib.parse, urllib.request, http.cookiejar
 
 OUT = sys.argv[1]
 ONLY = (sys.argv[2] if len(sys.argv) > 2 else "secrets,network,behavior,integrity").split(",")
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ETC, VAR, OPT = "/etc/hacknyang-soc", "/var/lib/hacknyang-soc", "/opt/hacknyang-soc"
-BASE = "https://192.168.111.155:8443"
+# Read the same root-owned, single IPv4 bind address written by install.sh.
+# Never send verification credentials to an arbitrary environment URL.
+with open(f"{ETC}/soc.yaml", encoding="utf8") as config_file:
+    address = next(line.split()[1] for line in config_file if line.startswith("  host: "))
+HOST = str(ipaddress.IPv4Address(address.strip("'\"")))
+BASE = f"https://{HOST}:8443"
 rows = []
 
 
@@ -182,8 +188,8 @@ def _tree(root, skip=()):
 def network():
     listen = sorted({f"{l.split()[0]} {l.split()[4]}" for l in sh("ss", "-ltnuH").splitlines()})
     outside = [x for x in listen if not re.search(r" (127\.|\[::1\]|127\.0\.0\.53%lo)", x)]
-    product = {"tcp 192.168.111.155:8443": "콘솔", "tcp 0.0.0.0:1514": "Wazuh 에이전트 수신", "tcp 0.0.0.0:1515": "Wazuh 에이전트 등록",
-               "tcp 192.168.111.155:514": "Syslog(허용 주소만)", "udp 192.168.111.155:514": "Syslog(허용 주소만)"}
+    product = {f"tcp {HOST}:8443": "콘솔", "tcp 0.0.0.0:1514": "Wazuh 에이전트 수신", "tcp 0.0.0.0:1515": "Wazuh 에이전트 등록",
+               f"tcp {HOST}:514": "Syslog(허용 주소만)", f"udp {HOST}:514": "Syslog(허용 주소만)"}
     other = [x for x in outside if x not in product]
     note("네트워크", "제품이 바깥에 여는 포트는 5개(콘솔 8443, Wazuh 1514·1515, Syslog 514 tcp·udp)", all(p in outside for p in product), ", ".join(sorted(set(outside) & set(product))))
     note("네트워크", "Wazuh API(55000)는 루프백에서만 수신", "tcp 127.0.0.1:55000" in listen and not any(":55000" in x for x in outside), "")
