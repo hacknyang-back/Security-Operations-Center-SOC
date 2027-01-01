@@ -1,0 +1,21 @@
+{% extends 'base.html' %}{% set en=lang=='en' %}
+{% block title %}{{ _('위협 인텔 피드') }}{% endblock %}
+{% block main %}
+<div class="page-head"><h1>{{ _('위협 인텔 피드') }}</h1><a href="/cve">{{ _('경보가 인용한 CVE') }}</a></div>
+<p class="lead">{{ _('오프라인 자료만 읽습니다. 지표 일치는 조사 우선순위에 반영하며 공격 성공을 의미하지 않습니다.') }}</p>
+{% for r in sources %}<section class="panel">
+<h2>{{ r.source }} · {{ r.n }} {{ _('건') }}</h2>
+<p>{{ r.basis }} · {{ r.issued|ts }} → {{ r.expires|ts }} · {{ _('반입') }} {{ r.imported|ts }}</p>
+{% if r.expires<=now or r.issued>now %}<p class="flash warn">{{ _('유효 기간 밖입니다. 공급원 자료를 갱신하세요.') }}</p>{% endif %}</section>
+{% else %}<p class="flash warn">{{ _('자료 미연결 · 취약점 여부 확인 불가') }}</p>{% endfor %}
+{% if can('admin') %}<form class="panel stack" method="post" action="/intel">{{ csrf_field }}
+<h2>{{ _('공급원별 전체 자료 갱신') }}</h2>
+<p>{{ _('더 최신인 파일로 같은 공급원의 전체 목록을 교체합니다. 빠진 항목은 삭제됩니다. 출처를 먼저 확인하세요. 시각은 UTC epoch 밀리초입니다.') }}</p>
+<label>JSON <input type="file" accept=".json" data-load="intel-input"></label>
+<label>soc-intel/1 · wazuh-findings/1<textarea name="body" id="intel-input" required rows="8" spellcheck="false" placeholder='{"format":"soc-intel/1","source":"training","basis":"reviewed","issued":{{ now }},"expires":{{ now+86400000 }},"items":[{"type":"ip","value":"192.0.2.12","state":"active"}]}'></textarea></label>
+<button class="primary">{{ _('검증 후 교체') }}</button></form>
+<script src="/static/observation.js?v={{ asset }}" defer></script>{% endif %}
+<section class="panel"><h2>{{ _('최근 관측 100건') }}</h2>
+{% for r in values %}<p><b>{{ r.indicator }}</b> · {{ r.state }} · {{ r.source }} · {{ r.observed|ts }}
+{% if r.kind=='cve' %} · {{ r.asset }} / {{ r.host }} · {{ r.package }} {{ r.version }}{% endif %}</p>{% endfor %}</section>
+{% endblock %}

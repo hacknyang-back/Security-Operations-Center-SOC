@@ -17,6 +17,22 @@
 
 {% macro pager() %}{% if pages > 1 %}<p class="pager row">{% for n, t in [(1, _('처음')), (page - 1, _('이전 쪽')), (page + 1, _('다음 쪽')), (pages, _('마지막'))] if 1 <= n <= pages and n != page %}<a class="btn" href="/incidents/{{ inc.id }}?tab={{ tab }}&page={{ n }}{% if by_receipt %}&order=collected{% endif %}">{{ t }}</a>{% endfor %}<span class="hint num">{{ page }} / {{ pages }}</span></p>{% endif %}{% endmacro %}
 {% if tab == 'overview' %}
+{% if can('triage') %}{% set en=lang=='en' %}
+<section class="panel">
+<h2>{{ _('관측 근거와 우선순위') }}</h2>
+<p>{{ _('관측') }} · {{ host|masked or '?' }} · {{ inc.last_event_ts|ts }} · {{ ev|length }} {{ _('건') }}</p>
+<p>{{ _('판단 근거') }} · {{ inc.corr_rule or inc.source }} {% for d in signals %} / SOC #{{ d.id }} {{ d.family }} {{ d.reason }}{% endfor %}</p>
+{% if inc.corr_rule=='auth_sparse' %}
+<p>{{ _('미등록 계정이 여럿이고 시도 간격이 불규칙합니다. 예약 작업의 계정이 바뀌었을 수도 있습니다. 작업 소유자와 일정을 대조하세요.') }}</p>
+{% else %}<p>{{ _('일치만으로 실제 영향은 확인할 수 없습니다. 원본의 처리 결과와 수집 공백을 확인하세요.') }}</p>{% endif %}
+<p>{{ _('첫 판정') }} {{ initial.score if initial else '?' }} {% if initial %}· {{ initial.at|ts }} · {{ initial.version }}{% endif %}
+→ {{ _('현재 재계산') }} <b>{{ present[0] }}</b> · SOC-09.1</p>
+<details><summary>{{ _('현재 가점 근거') }}</summary>
+{% for k,n,w in present[1] %}<p>{{ _(k) }} +{{ n }} · {{ _(w)|masked }}</p>{% endfor %}
+<p>{{ _('위협 지표와 확인된 취약점은 각각 최대 10점입니다. 점수는 확률이 아닙니다.') }}</p></details>
+<div class="row"><a class="btn primary" href="/sigma?incident={{ inc.id }}">{{ _('사건 재생') }}</a><a href="/intel">{{ _('위협 인텔 피드') }}</a>
+<a href="/playbook-designer?incident={{ inc.id }}">{{ _('대응 미리보기') }}</a></div></section>
+{% endif %}
 <section class="panel"><div class="panel-head">{{ m.ic('gauge') }}<h2>{{ _('시스템 판정') }}</h2><span class="tag">{{ _('규칙 기반 · AI 미사용') }}</span></div>
 <div class="verdict">{{ m.gauge(inc.risk_score, inc.risk_score, _('위험 점수'), sev=inc.severity) }}<div><span class="grade">{{ _('위험 점수') }} {{ inc.risk_score }} · {{ _(names[inc.severity]) }}</span><span class="hint">{{ _('치명 90 이상 · 높음 65 · 중간 40') }}</span></div></div>
 {% if risk %}{# 0~100 자 위에 구성 요소 가점을 이어 붙이고 등급 기준(40·65·90)을 눈금으로 표시한다 #}
@@ -52,7 +68,7 @@
 {% else %}<span class="who">{{ t.actor }} ({{ t.actor_type }}){% if t.type == 'analysis' %} · {% if t.ref=='assessment:unknown' %}{{ "Unverified" if en else "미확인 사항" }}{% elif t.ref=='assessment:counter' %}{{ "Counterevidence" if en else "반증 근거" }}{% else %}{{ _('의견') }}{% endif %}{% endif %}</span><br><span data-raw>{{ t.body }}</span>{% if t.ref and t.ref.startswith('run:') %} <a href="/runs/{{ t.ref[4:] }}">{{ _('실행 보기') }}</a>{% endif %}{% endif %}</li>{% endfor %}</ol>{{ pager() }}{% endif %}
 {% if can('triage') %}<form method="post" action="/incidents/{{ inc.id }}/update" class="stack">{{ csrf_field }}<input type="hidden" name="op" value="note">
 <label>{{ _('메모 추가') }} <textarea name="body" required maxlength="4000"></textarea></label>
-<div class="row"><select name="review" aria-label="{{ 'Note type' if en else '기록 구분' }}"><option value="note">{{ "Note" if en else "메모" }}</option>
+<div class="row"><select name="review" aria-label="{{ _('기록 구분') }}"><option value="note">{{ "Note" if en else "메모" }}</option>
 <option value="opinion">{{ _('분석 의견으로 기록(관측 사실과 구분)') }}</option>
 <option value="unknown">{{ "Unverified" if en else "미확인 사항" }}</option>
 <option value="counter">{{ "Counterevidence" if en else "반증 근거" }}</option></select><button class="primary">{{ _('메모 추가') }}</button></div></form>{% endif %}

@@ -188,6 +188,12 @@ def incident_detail(iid: int, ctx: Ctx = Depends(need())):
                     "SELECT username FROM users WHERE disabled=0 AND role!='viewer' ORDER BY username")],
                 classifications=incidents.CLASSIFICATIONS, statuses=incidents.STATUSES)
     if tab == "overview":
+        if ctx.can("triage"):
+            data["initial"]=c.execute("SELECT * FROM first_risk WHERE iid=?",(iid,)).fetchone()
+            data["present"]=incidents.score(c,iid,persist=False)
+            data["signals"]=c.execute("""SELECT DISTINCT d.family,d.id,m.reason FROM evidence e
+                    JOIN detection_matches m ON e.event_uid=m.uid AND e.event_ts=m.ts
+                    JOIN detection_rules d ON d.id=m.revision WHERE e.incident_id=? LIMIT 20""",(iid,)).fetchall()
         r = c.execute("SELECT * FROM ai_analyses WHERE incident_id=? ORDER BY id DESC LIMIT 1", (iid,)).fetchone()
         data["last_ai"] = dict(r, res=json.loads(r["result"]) if r["result"] else None) if r else None
         data["ai"] = ai.settings(c)

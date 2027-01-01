@@ -32,7 +32,7 @@ NAV = [
                ("/suppressions", "경보 튜닝·억제", "read"), ("/mitre", "MITRE ATT&CK", "read"),
                ("/sigma", "Sigma 규칙 변환", "read")]),
     ("조사", [("/alerts", "경보 센터", "read"), ("/incidents", "사건 센터", "read"), ("/cve", "취약점 (CVE)", "read"), ("/entities", "엔터티 관계", "read"),
-            ("/watchlist", "워치리스트", "read"), ("/intel", "위협 인텔 피드", "read")]),
+            ("/watchlist", "워치리스트", "read"), ("/intel", "위협 인텔 피드", "triage")]),
     ("AI 분석", [("/ai", "AI 분석 센터", "read"), ("/ai/provider", "AI Provider", "read"),
               ("/ai/evaluation", "분석 평가", "read")]),
     ("대응", [("/playbooks", "플레이북", "read"), ("/runs", "대응 작업", "read"), ("/integrations", "제품 연동", "read"),

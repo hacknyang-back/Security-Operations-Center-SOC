@@ -1664,3 +1664,47 @@ def test_pressure_is_not_a_stall(site,tmp_path,monkeypatch):
     for i in range(6):
         worker.cycle(now+6000+i*3000)
     assert next(watchers(c,now+22000))['phase']=='duplicates'
+
+
+# STEP 09 · share the application and session fixture.
+from soc import db, detection
+
+
+def submit(client,url,**data):
+    return client.post(url,data={"_csrf":client.csrf,**data})
+
+
+def hidden(page,*keys):
+    return {key:re.search('name="'+key+'" value="([^"]+)"',page.text)[1] for key in keys}
+
+
+def test_rule_permissions_preview_and_restore(site):
+    a,v,t=site['admin'],site['viewer'],site['analyst']
+    assert v.get('/sigma').status_code==200
+    assert v.get('/sigma?incident=1').status_code==403
+    assert submit(v,'/sigma/replay',mode='history',body=detection.DEFAULT).status_code==403
+    assert submit(v,'/sigma/activate').status_code==403
+    assert submit(t,'/sigma/activate').status_code==403
+    assert a.post('/sigma/activate').status_code==403
+    assert submit(a,'/sigma/replay',body=detection.DEFAULT.replace('rule.id','Unknown')).status_code==400
+    r=submit(a,'/sigma/replay',body=detection.DEFAULT,mode='sample')
+    assert r.status_code==200 and 'comparison' in r.text
+    args=hidden(r,'ticket','expiry','expected')
+    assert submit(a,'/sigma/activate',body=detection.BROAD,**args).status_code==409
+    assert submit(a,'/sigma/activate',body=detection.DEFAULT,**args).status_code==303
+    assert submit(a,'/sigma/activate',body=detection.DEFAULT,**args).status_code==409
+    assert submit(t,'/sigma/replay',body=detection.DEFAULT,mode='incident',iid=1).status_code==200
+    assert submit(a,'/sigma/pause',revision=1).status_code==303
+    assert a.get('/sigma?revision=1').status_code==200
+
+
+def test_offline_feed_roles(site):
+    a,v,t=site['admin'],site['viewer'],site['analyst']
+    assert v.get('/intel').status_code==403
+    assert submit(t,'/intel').status_code==403
+    now=db.now_ms()
+    raw=json.dumps(dict(format='soc-intel/1',source='offline',issued=now,expires=now+60000,
+               basis='reviewed',items=[dict(type='ip',value='192.0.2.10',state='active')]))
+    assert submit(a,'/intel',body=raw).status_code==303
+    assert submit(a,'/intel',body=raw).status_code==400
+    assert '192.0.2.10' in t.get('/intel').text

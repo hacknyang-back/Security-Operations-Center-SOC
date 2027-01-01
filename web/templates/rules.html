@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% import "_macros.html" as m with context %}
 {% block title %}{{ _('탐지 규칙') }}{% endblock %}
 {% block main %}
+<a class="btn" href="/sigma">Sigma · {{ _('탐지 실험실') }}</a>
 <h1>{{ _('탐지 규칙') }}</h1>
 {{ m.chain([('/var/ossec/ruleset/rules', _('Wazuh 기본 규칙')), ('/var/ossec/etc/rules/', _('HackNyang 사용자 규칙 100000~120000')), ('wazuh-analysisd', _('디코더 → 규칙 평가')), ('Wazuh Server API', '/rules · /logtest'), ('events.db', _('규칙별 탐지 이력 (7일)'))],
    _('규칙 변경 절차: 저장소(deploy/wazuh)에서 편집 → wazuh-logtest로 샘플 검증 → 배포 → Manager 재시작 → 실제 이벤트로 확인. 화면에서의 규칙 편집은 제공하지 않습니다.')) }}

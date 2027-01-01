@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% import "_macros.html" as m with context %}
 {% block title %}{{ _('취약점 (CVE)') }}{% endblock %}
 {% block main %}
+{% if can('triage') %}<a href="/intel">{{ _('자산별 확인 자료') }}</a>{% endif %}
 <div class="page-head"><div><h1>{{ _('취약점 (CVE)') }}</h1><p class="lead">{{ _('우리 경보에 실제로 나온 CVE만 보여 줍니다. 외부 취약점 목록을 그대로 싣지 않습니다.') }}</p></div>
   <form method="get" class="row"><label class="chk" for="rng">{{ _('기간') }}</label><select id="rng" name="range">{% for r in ['7d', '30d'] %}<option {{ 'selected' if rng == r }}>{{ r }}</option>{% endfor %}</select><button>{{ _('적용') }}</button></form></div>
 {% if rows %}
