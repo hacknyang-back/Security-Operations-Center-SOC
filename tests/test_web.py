@@ -1708,3 +1708,32 @@ def test_offline_feed_roles(site):
     assert submit(a,'/intel',body=raw).status_code==303
     assert submit(a,'/intel',body=raw).status_code==400
     assert '192.0.2.10' in t.get('/intel').text
+
+
+def test_editor_preview_roles_conflict_and_history(site):
+    from soc import designer, soar, webcore
+    a,v,t=site['admin'],site['viewer'],site['analyst']
+    c=site['db']
+    assert v.get('/playbook-designer').status_code==403
+    assert submit(t,'/playbook-designer/save').status_code==403
+    pb=soar.load_playbooks(webcore.cfg)['pb-block-ip']
+    body=designer.source(pb)
+    count=c.execute('select count(*) from playbook_runs').fetchone()[0]
+    assert a.get('/playbook-designer?incident=1').status_code==200
+    def preview(text):
+        response=submit(a,'/playbook-designer',body=text,agent_id='000',src_ip='192.0.2.10',iid=1)
+        assert response.status_code==200
+        assert '보호 대상' in response.text
+        return response
+    assert 'id="save-preview"' not in preview(body).text
+    new=body.replace('pb-block-ip','pb-copy')
+    args=hidden(preview(new),'ticket','expiry')
+    assert submit(a,'/playbook-designer/save',body=body,**args).status_code==409
+    assert submit(a,'/playbook-designer/save',body=new,**args).status_code==303
+    assert submit(a,'/playbook-designer/save',body=new,**args).status_code==409
+    updated=new.replace('window_minutes: 15','window_minutes: 21')
+    assert submit(a,'/playbook-designer/save',body=updated,**hidden(preview(updated),'ticket','expiry')).status_code==303
+    rev=c.execute("SELECT revision FROM playbook_history WHERE name='pb-copy'").fetchone()[0]
+    assert 'window_minutes: 15' in a.get('/playbook-designer?revision='+str(rev)).text
+    assert submit(a,'/playbook-designer/save',body=new,**hidden(preview(new),'ticket','expiry')).status_code==303
+    assert c.execute('select count(*) from playbook_runs').fetchone()[0]==count

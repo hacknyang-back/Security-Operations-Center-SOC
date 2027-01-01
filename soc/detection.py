@@ -44,6 +44,8 @@ class Loader(yaml.SafeLoader):
         out={}
         for k,v in node.value:
             key=self.construct_object(k)
+            if key is True and k.value=="on":
+                key="on"  # YAML 1.1 trigger key
             require(isinstance(key,str) and key not in out,f'line {k.start_mark.line+1} · key')
             out[key]=self.construct_object(v,deep=True)
         return out

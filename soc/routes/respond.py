@@ -30,21 +30,12 @@ def playbooks(ctx: Ctx = Depends(need())):
 @router.post("/playbooks/save")
 def playbook_save(ctx: Ctx = Depends(need("admin"))):
     """사용자 플레이북 저장(관리자). 검증에 실패하면 저장하지 않는다. 기본 제공 플레이북은 덮어쓰지 않는다."""
+    from .. import designer
     try:
-        pb = yaml.safe_load(ctx.f("source"))
-    except (yaml.YAMLError, RecursionError, ValueError) as e:
-        raise HTTPException(400, f"YAML 오류: {e}")
-    errs = soar.validate(pb)
-    if errs:
-        raise HTTPException(400, "검증 실패: " + " / ".join(errs))
-    if soar.load_playbooks(cfg).get(pb["id"], {}).get("_builtin"):
-        raise HTTPException(400, "기본 제공 플레이북과 같은 id는 쓸 수 없습니다. 다른 id로 저장하세요.")
-    d = soar.playbook_dirs(cfg)[1]
-    os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, pb["id"] + ".yaml"), "w", encoding="utf-8") as f:
-        f.write(ctx.f("source"))
-    ctx.audit("playbook.save", pb["id"])
-    return go(f"/playbooks?id={pb['id']}", "플레이북을 저장했습니다")
+        name = designer.publish(ctx.db,cfg,ctx.f("source"),ctx.name)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, "YAML · " + str(exc)[:300])
+    return go(f"/playbooks?id={name}", "플레이북을 저장했습니다")
 
 
 @router.post("/runs")

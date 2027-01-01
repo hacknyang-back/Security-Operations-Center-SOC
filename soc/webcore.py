@@ -36,7 +36,7 @@ NAV = [
     ("AI 분석", [("/ai", "AI 분석 센터", "read"), ("/ai/provider", "AI Provider", "read"),
               ("/ai/evaluation", "분석 평가", "read")]),
     ("대응", [("/playbooks", "플레이북", "read"), ("/runs", "대응 작업", "read"), ("/integrations", "제품 연동", "read"),
-            ("/playbook-designer", "드래그 편집기", "read")]),
+            ("/playbook-designer", "드래그 편집기", "triage")]),
     ("학습·시스템", [("/learn", "학습 센터", "read"), ("/lab", "실습 랩", "read"), ("/reports", "보고서", "read"),
                 ("/trust", "검증 상태", "read"), ("/settings", "시스템 설정", "admin"), ("/audit", "감사 로그", "admin")]),
 ]

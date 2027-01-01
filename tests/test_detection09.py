@@ -177,3 +177,18 @@ def test_logic_and_hold():
         '    service_account:\n        User|startswith: batch\n    condition: selection and not service_account'))
     for user,decision in [('BATCH2',False),('temp',True),(None,None)]:
         assert r.check(dict(rule_id='5710',user=user))[0] is decision
+
+
+def test_designer_roundtrip_and_reorder():
+    from soc import designer
+    from pathlib import Path
+    for p in Path('playbooks').glob('*.yaml'):
+        body=p.read_text()
+        pb=designer.load(body)
+        order=list(range(len(pb['steps'])))
+        when=[json.dumps(s.get('when')) for s in pb['steps']]
+        assert designer.load(designer.edit(body,pb['id'],order,when))==pb
+        if pb['id']=='pb-block-ip':
+            order[1],order[2]=order[2],order[1]
+            with pytest.raises(ValueError):
+                designer.edit(body,pb['id'],order,when)
