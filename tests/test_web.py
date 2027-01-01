@@ -1595,3 +1595,54 @@ def test_inbox_progress_fields_and_stall(site,tmp_path,monkeypatch):
     assert '처리 정체' not in b
     row=c.execute('SELECT fresh,advanced FROM product_progress WHERE feed=?',(w.feeds[0].id,)).fetchone()
     assert tuple(row)==(now-95000,now+3000)
+
+
+def test_pause_not_a_stall(site,tmp_path,monkeypatch):
+    from soc import product_inbox,webcore,db
+    from soc.routes.products import watchers
+    c=site['db']
+    key=_install_source(site,'paused-input',type='fac')['source_key']
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',[
+        dict(source_key=key,kind='eve',directory=str(tmp_path),enabled=True)])
+    w=product_inbox.Collector(c,webcore.cfg)
+    f=tmp_path/'in.jsonl'
+    f.write_bytes(b'{')
+    now=db.now_ms()
+    w.cycle(now)
+    a=site['admin']
+    for gen,op,delta in [(0,'pause',3000),(1,'resume',203000)]:
+        monkeypatch.setattr(db,'now_ms',lambda: now+delta)
+        assert a.post('/integrations/events/control',data=dict(_csrf=a.csrf,
+            feed=w.feeds[0].id,generation=gen,operation=op)).status_code==303
+    product_inbox.Collector(c,webcore.cfg).cycle(now+203000)
+    view=next(watchers(c,now+203000))
+    assert not view['stalled'] and view['age']<=3000
+    assert view['phase']=='partial'
+    assert '처리 정체' not in a.get('/integrations/events').text
+    assert next(watchers(c,now+300000))['phase']=='unknown'
+
+
+def test_pressure_is_not_a_stall(site,tmp_path,monkeypatch):
+    from soc import product_inbox,webcore,db
+    from soc.routes.products import watchers
+    from tests.test_product_inbox import line
+    c=site['db']
+    key=_install_source(site,'growing-input',type='fac')['source_key']
+    monkeypatch.setitem(webcore.cfg,'product_inboxes',[
+        dict(source_key=key,kind='eve',directory=str(tmp_path),enabled=True)])
+    monkeypatch.setattr(product_inbox,'CHUNKS',1)
+    worker=product_inbox.Collector(c,webcore.cfg)
+    now=db.now_ms()
+    for i in range(7):
+        with (tmp_path/'private-canary.jsonl').open('ab') as f:
+            f.writelines(line(i*400+j+1) for j in range(400))
+        worker.cycle(now-96000+i*16000)
+    view=next(watchers(c,now))
+    assert view['phase']=='overloaded' and not view['stalled'] and view['age']==96000
+    page=site['viewer'].get('/integrations/events').text
+    assert '처리량 부족' in page and '처리 정체' not in page and 'private-canary' not in page
+    worker.cycle(now+3000)
+    assert next(watchers(c,now+3000))['phase']=='recovering'
+    for i in range(6):
+        worker.cycle(now+6000+i*3000)
+    assert next(watchers(c,now+22000))['phase']=='duplicates'

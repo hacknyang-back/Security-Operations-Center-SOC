@@ -150,6 +150,43 @@ def chunk(data, offset=0):
     return data[offset:end]
 
 
+def pressure(pending, stamp, remaining, progress, now, writing):
+    """대기의 시작과 실제로 진행하지 못한 시점을 분리한다. 파일별 관측만 비교한다."""
+    same = False
+    if pending and pending['stamp']:
+        before, after = pending['stamp'].split(':'), stamp.split(':')
+        same = (before[:2]==after[:2] and (stamp==pending['stamp'] or int(after[2])>int(before[2]))
+                and not progress.get('rewritten') and now>=pending['since'])
+    since = pending['since'] if same else now
+    motion = now
+    delta = interval = rising = None
+    growth = 0
+    phase = 'partial' if writing else ('tail' if progress.get('caught_up') else 'delayed')
+    if same and pending['observed'] is not None and now>=pending['observed']:
+        interval = now-pending['observed']
+        delta = remaining-pending['remaining']
+        if not progress.get('advanced') and not (writing and delta>0):
+            motion = pending['motion']
+        # 순간 폭주·파싱 중 새로 추가된 꼬리·미완성 행은 지속 부하의 증거가 아니다.
+        if not writing and not progress.get('caught_up'):
+            if delta>0 and interval and progress.get('advanced'):
+                growth = min(1000,pending['growth']+1)
+                rising = pending['rising_since'] if pending['growth'] else pending['observed']
+                if growth>=5 and now-rising>=15000:
+                    phase = 'overloaded'
+                elif growth>=3 and now-rising>=9000:
+                    phase = 'growing'
+            elif delta<0 and progress.get('advanced'):
+                phase = 'recovering'
+    return since,(now,motion,delta,interval,growth,rising,phase)
+
+
+def pending_inputs(c, fid, key=None):
+    return c.execute("""SELECT w.*,p.observed,p.motion,p.delta,p.interval_ms,p.growth,p.rising_since,p.phase
+                        FROM product_wait w LEFT JOIN product_pressure p USING(feed,file_key)
+                        WHERE w.feed=?""" + (" AND w.file_key=?" if key else ""), (fid,key) if key else (fid,))
+
+
 class Collector:
     def __init__(self, c, cfg):
         self.c = c
@@ -188,6 +225,7 @@ class Collector:
             checkpoint(c,record)
             guard()
             c.execute("COMMIT")
+            return new
         finally:
             db.rollback(c)
 
@@ -283,8 +321,9 @@ class Collector:
                     current = check(current)
                 progress['remaining'] = current.st_size-finish
 
-            self._save(feed,state['generation'],source['revision'],label,old,record,batches,now,guard)
-            progress['advanced'] = bool(batches)
+            progress['added'] = self._save(feed,state['generation'],source['revision'],label,old,record,batches,now,guard)
+            progress.update(advanced=bool(batches),processed=end,caught_up=done,
+                            rewritten=bool(old and old[3] and not start))
             if stream:
                 self.hashes[key]=(stamp,finish,digest)
             if reason or done:
@@ -300,6 +339,8 @@ class Collector:
         cursor = c.execute('SELECT cursor FROM product_progress WHERE feed=?',(fid,)).fetchone()[0]
         prev_faults = self.faults.get(fid,{})
         faults, issues, observed, waiting = {}, [], set(), []
+        pressures = []
+        processed = added = 0
         last = cursor
         deadline = time.monotonic()+FEED_SECONDS
         try:
@@ -318,7 +359,7 @@ class Collector:
                     if ext not in EXTENSIONS[feed.kind]:
                         issues.append('format')
                         continue
-                    pending = c.execute('SELECT * FROM product_wait WHERE feed=? AND file_key=?',key).fetchone()
+                    pending = pending_inputs(c,*key).fetchone()
                     stamp = None
                     st = None
                     progress = {}
@@ -331,9 +372,12 @@ class Collector:
                         else:
                             result = self._file(feed,state,source,parent,name,ext,st,key,pending,now,progress)
                     except Unstable:
+                        progress['unstable'] = True
                         result = 'writing'
                     except OSError:
                         result = 'read'
+                    processed += progress.get('processed',0)
+                    added += progress.get('added') or 0
                     if result:
                         issues.append(result)
                     if result and result not in ('writing','reading') and not progress.get('remaining'):
@@ -344,8 +388,10 @@ class Collector:
                             saved = position(c,*key)
                             pos = saved[3] if saved and saved[3]<=st.st_size else 0
                             remaining = st.st_size-pos
-                        since = pending['since'] if pending and not progress.get('advanced') else now
+                        since, sample = pressure(pending,stamp,remaining,progress,now,
+                                                 result=='writing' and not progress.get('unstable'))
                         waiting.append((*key,stamp,since,remaining))
+                        pressures.append((*key,*sample))
         except OSError:
             self.offline.add(fid)
             return 'read'
@@ -364,6 +410,12 @@ class Collector:
             else:
                 c.execute('DELETE FROM product_wait WHERE feed=? AND file_key>?',(fid,cursor))
             c.executemany('INSERT INTO product_wait(feed,file_key,stamp,since,remaining) VALUES(?,?,?,?,?)',waiting)
+            c.executemany('''INSERT INTO product_pressure(feed,file_key,observed,motion,delta,
+                          interval_ms,growth,rising_since,phase) VALUES(?,?,?,?,?,?,?,?,?)''',pressures)
+            c.execute('''INSERT INTO product_sample(feed,observed,processed,added) VALUES(?,?,?,?)
+                         ON CONFLICT(feed) DO UPDATE SET
+                         interval_ms=max(0,excluded.observed-observed),observed=excluded.observed,
+                         processed=excluded.processed,added=excluded.added''',(fid,now,processed,added))
             c.execute('COMMIT')
         finally:
             db.rollback(c)
@@ -380,10 +432,16 @@ class Collector:
         self.fixed_clock = now is not None
         for feed in self.feeds:
             tick = db.now_ms() if now is None else now
-            tries,until = self.blocked.get(feed.id,(0,0))
+            tries,until,generation = self.blocked.get(feed.id,(0,0,None))
             if tick<until:
-                continue
+                try:
+                    row = self.c.execute('SELECT generation FROM product_feeds WHERE feed=?',(feed.id,)).fetchone()
+                except sqlite3.Error:
+                    continue
+                if row and row[0]==generation:
+                    continue
             try:
+                self.generation = None
                 self.poll(feed,tick)
                 self.blocked.pop(feed.id,None)
             except Changed:
@@ -391,17 +449,19 @@ class Collector:
             except (sqlite3.Error, ValueError, OverflowError) as exc:
                 db.rollback(self.c)
                 until = tick + min(300,2**min(tries+1,9))*1000
-                self.blocked[feed.id] = tries+1,until
+                self.blocked[feed.id] = tries+1,until,self.generation
                 log.warning('product inbox %.8s unavailable (%s)',feed.id,type(exc).__name__)
                 try:
                     self.c.execute("""UPDATE product_feeds SET state='database',reason='database',
-                                   errors=errors+1,retry=?,checked=? WHERE feed=?""",(until,tick,feed.id))
+                                   errors=errors+1,retry=?,checked=? WHERE feed=? AND generation=? AND paused=0""",
+                                   (until,tick,feed.id,self.generation))
                 except sqlite3.Error:
                     pass  # 쓰기 불가 시 checked가 갱신되지 않아 화면에서 수집 상태를 보류한다.
 
     def poll(self, feed, now):
         c = self.c
         state = c.execute("SELECT * FROM product_feeds WHERE feed=?", (feed.id,)).fetchone()
+        self.generation = state['generation']
         if state['paused'] or (now<state['retry'] and (state['state']=='database' or feed.id in self.offline)):
             return
         source = c.execute("SELECT * FROM connectors WHERE source_key=? AND collect=1",(feed.key,)).fetchone()

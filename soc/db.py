@@ -175,6 +175,14 @@ CREATE TABLE IF NOT EXISTS product_wait(
   feed TEXT NOT NULL REFERENCES product_feeds(feed) ON DELETE CASCADE,
   file_key TEXT NOT NULL, stamp TEXT, since INTEGER NOT NULL, remaining INTEGER NOT NULL,
   PRIMARY KEY(feed,file_key));
+CREATE TABLE IF NOT EXISTS product_pressure(
+  feed TEXT NOT NULL, file_key TEXT NOT NULL, observed INTEGER NOT NULL, motion INTEGER NOT NULL,
+  delta INTEGER, interval_ms INTEGER, growth INTEGER NOT NULL, rising_since INTEGER,
+  phase TEXT NOT NULL, PRIMARY KEY(feed,file_key),
+  FOREIGN KEY(feed,file_key) REFERENCES product_wait(feed,file_key) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS product_sample(
+  feed TEXT PRIMARY KEY REFERENCES product_feeds(feed) ON DELETE CASCADE,
+  observed INTEGER NOT NULL, interval_ms INTEGER, processed INTEGER NOT NULL, added INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS product_offsets(
   feed TEXT NOT NULL, file_key TEXT NOT NULL, stamp TEXT NOT NULL, position INTEGER NOT NULL,
   digest BLOB NOT NULL, complete INTEGER NOT NULL, reason TEXT, PRIMARY KEY(feed,file_key));

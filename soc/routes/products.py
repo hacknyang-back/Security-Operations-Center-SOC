@@ -30,10 +30,36 @@ def watchers(c,now):
             state = 'paused' if row['paused'] else row['state']
             if not row['paused'] and row['checked'] and now-max(row['checked'],row['retry'])>90000:
                 state = 'unknown'
-        age = max(0,now-row['waiting_since']) if row and row['waiting_since'] is not None else None
-        stalled = (state not in ('unknown','paused','disabled') and age is not None
-                   and age>=product_inbox.STALL_MS)
-        yield dict(id=f.id,age=age,stalled=stalled,name=source['name'] if source else '',key=f.key,product=products.FORMATS[f.kind][0],
+        sample = c.execute('SELECT * FROM product_sample WHERE feed=?',(f.id,)).fetchone()
+        active = state in ('waiting','watching','writing','reading')
+        phase = 'received' if sample and sample['added'] else 'duplicates'
+        if not sample or state=='waiting':
+            phase = 'waiting'
+        # 가장 긴 무진행과 가장 큰 대기를 구분한다. 이름·경로는 노출하지 않는다.
+        inputs = []
+        count = 0
+        age = None
+        rank = {'stalled':6,'overloaded':5,'growing':4,'recovering':3,'delayed':2,'partial':1,'tail':0}
+        for item in product_inbox.pending_inputs(c,f.id):
+            if item['observed'] is None:
+                continue
+            status = item['phase']
+            if item['observed']-item['motion']>=product_inbox.STALL_MS:
+                status = 'stalled'
+            inputs.append(dict(ref=item['file_key'][:10],phase=status,remaining=item['remaining'],
+                               age=max(0,item['observed']-item['since']),delta=item['delta'],
+                               observed=item['observed'],interval=item['interval_ms']))
+            count += 1
+            age = max(age or 0,inputs[-1]['age'])
+            inputs.sort(key=lambda x:(rank[x['phase']],x['remaining']),reverse=True)
+            del inputs[5:]
+        if inputs:
+            phase = inputs[0]['phase']
+        if not active:
+            phase = state
+        yield dict(id=f.id,age=age,stalled=phase=='stalled',phase=phase,inputs=inputs[:5],
+                   pending=count,sample=sample,active=active,
+                   name=source['name'] if source else '',key=f.key,product=products.FORMATS[f.kind][0],
                    kind=f.kind,state=state,row=row)
 
 
@@ -47,9 +73,14 @@ def control(ctx: Ctx = Depends(need('admin'))):
         c.execute('BEGIN IMMEDIATE')
         product_inbox.register(c,feed)
         if not c.execute('''UPDATE product_feeds SET paused=?,generation=generation+1,state='waiting',
-                       retry=0,attempts=0 WHERE feed=? AND generation=? AND paused=?''',
+                       retry=0,attempts=0,reason=NULL WHERE feed=? AND generation=? AND paused=?''',
                      (int(op=='pause'),feed.id,ctx.f('generation'),int(op=='resume'))).rowcount:
             raise HTTPException(409)
+        if op=='resume':
+            # 재개부터 새 관측을 시작한다. 원본 이벤트와 마지막 반입·진행 시각은 보존한다.
+            c.execute('DELETE FROM product_pressure WHERE feed=?',(feed.id,))
+            c.execute('DELETE FROM product_sample WHERE feed=?',(feed.id,))
+            c.execute('UPDATE product_wait SET since=? WHERE feed=?',(db.now_ms(),feed.id))
         ctx.audit('connector.'+op,feed.key,{'kind':feed.kind})
         c.execute('COMMIT')
     finally:
@@ -92,7 +123,7 @@ def overview(ctx: Ctx = Depends(need())):
         args.extend((ts,i))
     rows=c.execute("SELECT * FROM product_events WHERE "+" AND ".join(where)+" ORDER BY occurred DESC,id DESC LIMIT 51",args).fetchall()
     return render(ctx,'products.html',formats=products.FORMATS,stats=list(products.stats(c,now)), issues=products.ISSUES,
-                  filters=dict(product=product,period=period,method=method,source=q.get('source','')),
+                  now_ms=now,filters=dict(product=product,period=period,method=method,source=q.get('source','')),
                   activity=list(products.activity(c,now)),watchers=list(watchers(c,now)),
                   product=product,rows=rows[:50],selected=bool(q.get('id')),
                   nxt=f"{rows[49]['occurred']},{rows[49]['id']}" if len(rows)>50 else None,
