@@ -59,11 +59,25 @@ def address(v):
     return str(ipaddress.ip_address(v))
 
 
+# 대다수 스트림은 초 또는 3·6자리 소수와 정시형 오프셋을 사용한다.
+# 다른 구문은 기존 strptime 경로로 처리해 허용하는 시각 표현을 유지한다.
+_STREAM_TIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+                          r'(?:\.[0-9]{3}(?:[0-9]{3})?)?[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9]')
+
+
+def stream_time(stamp):
+    if isinstance(stamp,str) and _STREAM_TIME.fullmatch(stamp):
+        if stamp[-3]!=':':
+            stamp = stamp[:-2]+':'+stamp[-2:]
+        return datetime.fromisoformat(stamp)
+
+
 def timestamp(v, iso=False):
     try:
         if iso:
             require(isinstance(v,str) and len(v)<=48, 'time')
-            ms = parse_ts(v)
+            parsed = stream_time(v)
+            ms = int(parsed.timestamp()*1000) if parsed else parse_ts(v)
         else:
             require(type(v) in (float,int),'time')
             ms = int(v*1000)
@@ -138,7 +152,7 @@ def parse_one(fmt, row, csv_row):
     if fmt=='lac':
         uid=integer(row['id'])
         status=row['status']
-        require(status in ('success','no_change','failed','invalid','confirmation_required','permission_required'))
+        require(status in ('success','no_change','failed','invalid','confirmation_required','permission_required','unsupported','conflict'))
         return timestamp(row['ts']),token(row['target']),'unknown',status,uid,token(row['action']),None,None,[uid,row['ts']]
     if csv_row:
         require(None not in row and all(v is not None for v in row.values()))
@@ -179,7 +193,7 @@ def preview(fmt, data, origin='', source_key=None, *, lines=False):
                     if fmt=='eve':
                         stamp = identity[0]
                         pattern = '%Y-%m-%dT%H:%M:%S.%f%z' if '.' in stamp[:26] else '%Y-%m-%dT%H:%M:%S%z'
-                        identity[0] = datetime.strptime(stamp,pattern).astimezone(timezone.utc).isoformat()
+                        identity[0] = (stream_time(stamp) or datetime.strptime(stamp,pattern)).astimezone(timezone.utc).isoformat()
                     elif fmt=='lac':
                         identity[1] = float(identity[1])
                     identity = [identity,node,sev,result,detail]

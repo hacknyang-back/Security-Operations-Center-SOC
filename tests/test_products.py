@@ -132,3 +132,18 @@ def test_eve_optional_fields_and_mixed_encoding():
     batch = products.preview('eve',b'\n'.join(events),source_key='key')
     assert batch['issues']=={'format':1,'time':1}
     assert len(batch['rows'])==2 and batch['rows'][0]['fingerprint']==batch['rows'][1]['fingerprint']
+
+
+@pytest.mark.parametrize('status',['unsupported','conflict'])
+def test_lac_audit_terminal_statuses(status):
+    batch=products.preview('lac',raw({'items':[dict(LAC,status=status)]}))
+    assert not batch['issues'] and batch['rows'][0]['result']==status
+
+
+@pytest.mark.parametrize('ts',['2026-12-05T08:00:00.123456+0900','2026-12-05T08:00:00.123+09:00',
+                               '2026-12-05T08:00:00-0430','2026-12-05T08:00:00.12345Z'])
+def test_stream_stamp_matches_legacy(ts,monkeypatch):
+    data=raw(dict(EVE,timestamp=ts))
+    got=products.preview('eve',data,'demo','key')
+    monkeypatch.setattr(products,'stream_time',lambda _:None)
+    assert got['rows'] and got==products.preview('eve',data,'demo','key')
