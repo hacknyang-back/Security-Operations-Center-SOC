@@ -307,3 +307,57 @@ def test_sparse_keeps_known_account_failures_in_the_same_series(lab,order):
     correlate.run_once(c)
     assert [r[0] for r in c.execute("SELECT corr_rule FROM incidents")]==['auth_sparse']
     assert {r[0] for r in c.execute('SELECT event_uid FROM evidence')}==set(uids)
+
+
+def test_file_to_case_replay_priority_preview_and_restart(tmp_path):
+    """One file, two hypotheses and a late alert. No external actors."""
+    from pathlib import Path
+    from soc import config, designer
+    from soc.ingest import Tail
+    evpath, socpath = str(tmp_path/'events.db'), str(tmp_path/'soc.db')
+    ev = db.init_events(evpath)
+    c = db.open_soc(socpath,evpath)
+    correlate.run_once(c)
+    revision = detection.activate(c,detection.BROAD,'operator',0)
+    feedfile = tmp_path/'alerts.json'
+    lines=[]
+    for i,(typ,name,hour,asset) in enumerate([
+        ('5716','batch',1,'013'),('5716','batch',2,'013'),('5716','batch',3,'013'),
+        ('5710','demo1',5,'012'),('5710','demo3',13,'012'),('5710','demo2',7,'012')]):
+        lines.append(json.dumps(dict(id=f'fixture.{i}',timestamp=f'2026-12-20T{hour:02}:00:00Z',
+            rule=dict(id=typ,level=5,groups=['authentication_failed']),
+            agent=dict(id=asset,name='node-'+asset),
+            data=dict(srcip='192.0.2.12',dstuser=name),full_log='notice CVE-2025-10001'))+'\n')
+    feedfile.write_text(''.join(lines))
+    limits=dict(batch_lines=100,max_read_bytes=1<<20)
+    Tail(ev,str(feedfile),'alert',limits).poll()
+    correlate.run_once(c)
+    assert [r[0] for r in c.execute('SELECT corr_rule FROM incidents')]==['auth_sparse']
+    assert [r[0] for r in c.execute('SELECT event_uid FROM evidence ORDER BY event_ts')]==[
+        'a:fixture.3','a:fixture.5','a:fixture.4']
+    assert [r['id'] for r in detection.evidence_matches(c,1)]==[revision]
+    assert c.execute('SELECT count(*) FROM detection_matches').fetchone()[0]==6
+    cases=detection.historical(c,1)
+    before=c.total_changes
+    report=detection.replay(detection.convert(detection.DEFAULT),cases)
+    assert report['rows'][0]['context']=='investigate' and report['counts']['unlabelled']==1
+    book=designer.load(Path('playbooks/pb-block-ip.yaml').read_text())
+    steps=designer.inspect(c,config.load(str(tmp_path/'none.yaml')),book,1,dict(agent_id='000',src_ip=IP['value']))
+    assert any(step['error'] for step in steps) and c.total_changes==before
+    assert c.execute('SELECT count(*) FROM playbook_runs').fetchone()[0]==0
+    intelligence.refresh(c,feed(CVE),300)
+    assert incidents.score(c,1,at=300,persist=False)[0]==38
+    assert incidents.score(c,1,at=2000,persist=False)[0]==28
+    detection.activate(c,detection.DEFAULT,'operator',revision)
+    c.close()
+    ev.close()
+    ev=db.init_events(evpath)
+    c=db.open_soc(socpath,evpath)
+    Tail(ev,str(feedfile),'alert',limits).poll()
+    assert correlate.run_once(c)==0
+    assert c.execute('SELECT count(*) FROM incidents').fetchone()[0]==1
+    assert c.execute('SELECT count(*) FROM detection_matches').fetchone()[0]==6
+    assert c.execute('SELECT body FROM detection_rules WHERE active').fetchone()[0]==detection.DEFAULT
+    assert detection.historical(c,1)==cases
+    c.close()
+    ev.close()
