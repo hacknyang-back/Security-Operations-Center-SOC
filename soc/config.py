@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.5.0-rc1"
+VERSION = "1.5.0"
 
 DEFAULTS = {
     "data_dir": str(ROOT / "var"),
