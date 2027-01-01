@@ -462,3 +462,55 @@ def test_large_stream_limit_and_independent_feed(tmp_path):
     assert c.execute("SELECT sum(failed) FROM product_batches").fetchone()[0]==1
     assert c.execute("SELECT count(*) FROM product_events WHERE source_key=?",(key,)).fetchone()[0]==1
     c.close()
+
+
+def test_active_large_prefix_verified_once_and_mutation_detected(tmp_path,monkeypatch):
+    c,cfg,d=setup(tmp_path)
+    w=inbox.Collector(c,cfg)
+    p=d/'large.jsonl'
+    block=b'{"event_type":"flow"}'.ljust(65535)+b'\n'
+    p.write_bytes(block*272)  # 17 MiB
+    for i in range(6):
+        w.cycle(NOW+i*3000)
+    offset=p.stat().st_size
+    assert c.execute('SELECT position FROM product_offsets').fetchone()[0]==offset
+    real=products.preview
+    original=inbox.prefix
+    reads=[]
+    def count(fd,size):
+        reads.append(size)
+        return original(fd,size)
+    def grow(*args,**kwargs):
+        batch=real(*args,**kwargs)
+        with p.open('ab') as f:
+            f.write(line(2))
+        return batch
+    with p.open('ab') as f:
+        f.write(line(1))
+    original_checkpoint=inbox.checkpoint
+    def grow_during_write(*args):
+        original_checkpoint(*args)
+        with p.open('ab') as f:
+            f.write(line(2))
+    with monkeypatch.context() as m:
+        m.setattr(products,'preview',grow)
+        m.setattr(inbox,'checkpoint',grow_during_write)
+        m.setattr(inbox,'prefix',count)
+        w.cycle(NOW+21000)
+    assert totals(c)==(1,0)
+    assert [n for n in reads if n>=offset]==[offset+len(line(1))]
+    def edit_middle(*args,**kwargs):
+        batch=grow(*args,**kwargs)
+        with p.open('r+b') as f:
+            f.seek(len(block)*119)
+            f.write(line(3)[:-1].ljust(65535)+b'\n')
+        return batch
+    with monkeypatch.context() as m:
+        m.setattr(products,'preview',edit_middle)
+        w.cycle(NOW+24000)
+    assert totals(c)==(1,0)
+    assert c.execute('SELECT position FROM product_offsets').fetchone()[0]==offset+len(line(1))
+    for i in range(7):
+        w.cycle(NOW+27000+i*3000)
+    assert totals(c)[0]==3
+    c.close()

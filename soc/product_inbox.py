@@ -23,7 +23,6 @@ FEED_SECONDS = 1.0
 STALL_MS = 90000
 CHUNKS = 16
 WINDOW = 4 << 20
-DEFER_MAX = 16 << 20
 CHUNK_ROWS = 250
 
 
@@ -243,9 +242,9 @@ class Collector:
                 # 변경된 파일은 크기 증가만으로 예전 바이트를 신뢰할 수 없다.
                 # 이전 위치까지 한 번 검증하고 같은 순회의 모든 묶음에 결과를 공유한다.
                 cached = self.hashes.get(key)
-                # 계속 쓰는 짧은 스트림에서는 직전 해시 상태로 후보를 계산하고
+                # 계속 쓰는 스트림에서는 직전 해시 상태로 후보를 계산하고
                 # 커밋 직전 전체 구간을 한 번만 대조한다. 검증 전에는 위치가 공개되지 않는다.
-                deferred = (start and end and start<=DEFER_MAX and version(checked)!=stamp
+                deferred = (start and end and version(checked)!=stamp
                             and cached and cached[1]==start and cached[2].digest()==old[4])
                 if deferred or (start and cached and cached[:2]==(version(checked),start)):
                     digest = cached[2].copy()
