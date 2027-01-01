@@ -1,0 +1,39 @@
+# v1.4.0을 내기 전에 GitHub Actions의 우분투에서 한 확인. 저장소에 켜 두지 않는다: 임시 브랜치의 .github/workflows/에 이 파일을 두고 올리면 돈다.
+name: release-check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  LANG: C.UTF-8
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  scorecard:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: 0b0220e9fb0e0f857b985594f95ea72f03b43089, fetch-depth: 0, persist-credentials: false}
+      - run: python3 -m venv .venv && .venv/bin/pip install -q --require-hashes -r requirements.txt
+      - run: .venv/bin/python tests/scorecard.py --workers 2 --n 3000 --json /tmp/score.json && cat /tmp/score.json
+      - run: .venv/bin/python tests/scorecard.py --workers 2 --n 500 --first 10000 --json /tmp/unseen.json && cat /tmp/unseen.json
+
+      - run: |
+          mkdir /tmp/ref
+          git archive b4f86b9223e819f3f9afd91ae975c260d763d096 |tar -x -C /tmp/ref
+          .venv/bin/python tests/scorecard.py --tree /tmp/ref --workers 2 --n 500 --first 10000 --json /tmp/before.json
+          cat /tmp/before.json
+      - run: |
+          python3 - <<'END'
+          import json
+          result=json.load(open('/tmp/score.json'))
+          assert not result['crashed_n']
+          for k in ['섞인 사건','더 쪼갠 사건','사건에 빠진 경보','상관없는 관련 로그','남의 증거','놓친 공격','잃은 줄','틀린 점수']:
+              assert not result['n'].get(k), k
+          assert result['n']['잘못 울린 사건'] <= 243
+          END
