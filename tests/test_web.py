@@ -1122,6 +1122,11 @@ FAULTS = ["반입기가 멈춤", "반입이 밀림", "파일을 열지 못함", 
 @pytest.mark.parametrize("fault", FAULTS)
 def test_a_broken_part_is_never_shown_as_all_clear(calm, fault, monkeypatch):
     s, w, ev, status = calm
+    if fault == "상관분석이 멈춤":
+        # 실제 앱의 5초 주기 작업자가 화면 확인 도중 장애를 해소하지 않도록 한다.
+        from soc import auth, correlate
+        monkeypatch.setattr(correlate, "run_once", lambda *a, **k: 0)
+        cursor = auth.setting(s["db"], "corr_cursor")
     broken(fault, w, ev, status, s)
     page, text = overview(s)
     assert "수집 이상 없음" not in text and UNSURE in text, fault
@@ -1132,6 +1137,19 @@ def test_a_broken_part_is_never_shown_as_all_clear(calm, fault, monkeypatch):
     foot = page[page.index('<footer class="hn-statusbar">'):]
     assert re.search(r'class="dot (warn|down)"', foot), fault      # 모든 화면의 아래 줄에서도 보인다
     assert "정상입니다" not in s["admin"].get(EMPTY[0]).text
+    if fault == "상관분석이 멈춤":
+        from soc import store
+        assert auth.setting(s["db"], "corr_cursor") == cursor
+        assert store.waiting_for_correlation(s["db"], cursor) is not None
+
+
+def test_correlation_warning_clears_after_actual_processing(calm):
+    from soc import auth, correlate, store
+    s, w, ev, status = calm
+    broken("상관분석이 멈춤", w, ev, status, s)
+    correlate.run_once(s["db"])
+    assert store.waiting_for_correlation(s["db"], auth.setting(s["db"], "corr_cursor")) is None
+    assert UNSURE not in s["admin"].get(EMPTY[0]).text
 
 
 def test_live_view_does_not_claim_zero_delay_when_ingest_is_dead(calm):
