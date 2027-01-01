@@ -1,0 +1,63 @@
+# v1.4.0을 내기 전에 GitHub Actions의 우분투에서 한 확인. 저장소에 켜 두지 않는다: 임시 브랜치의 .github/workflows/에 이 파일을 두고 올리면 돈다.
+name: release-check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  LANG: C.UTF-8
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, python: '3.10'}
+          - {os: ubuntu-24.04, python: '3.13'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: c31cef024216d27c9543fab4f5d50406c1a25959, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '${{ matrix.python }}'}
+      - run: python -m venv .venv && .venv/bin/pip install -q --require-hashes -r requirements.txt && .venv/bin/pip install -q pytest==9.2.0 hypothesis==6.168.5
+      - name: 자동 시험
+        run: .venv/bin/python -m pytest tests -q -rs -W ignore
+      - name: 의존성, 소스, 비밀값 점검
+        if: matrix.python == '3.10'
+        run: |
+          python -m venv /tmp/t && /tmp/t/bin/pip install -q pip-audit bandit
+          /tmp/t/bin/pip-audit -r requirements.txt --no-deps --disable-pip; echo "pip-audit 종료 코드 $?"
+          /tmp/t/bin/bandit -q -r soc scripts -x scripts/capture/node_modules -f json -o /tmp/bandit.json || true
+          python -c "import json; m=json.load(open('/tmp/bandit.json'))['metrics']['_totals']; print('bandit', {k: v for k, v in m.items() if k.startswith('SEVERITY')})"
+          v=8.30.1; curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_linux_x64.tar.gz | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --no-banner .; echo "gitleaks 종료 코드 $?"
+
+
+  fault-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: c31cef024216d27c9543fab4f5d50406c1a25959, fetch-depth: 0, persist-credentials: false}
+      - run: python3 -m venv .venv && .venv/bin/pip install -q --require-hashes -r requirements.txt && .venv/bin/pip install -q pytest==9.2.0 hypothesis==6.168.5
+      - run: |
+          .venv/bin/python -m tests.soc_model --minutes 50 --workers 4 --seed 1 --out "$RUNNER_TEMP/broken"
+          test -z "$(find "$RUNNER_TEMP/broken" -name '*.json' -print -quit)"
+      - run: sudo .venv/bin/python evidence/release-1.4.0/check/fulldisk.py "$PWD"
+  scorecard:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: c31cef024216d27c9543fab4f5d50406c1a25959, fetch-depth: 0, persist-credentials: false}
+      - run: python3 -m venv .venv && .venv/bin/pip install -q --require-hashes -r requirements.txt
+      - run: .venv/bin/python tests/scorecard.py --workers 2 --n 3000 --json /tmp/score.json && cat /tmp/score.json
+      - run: .venv/bin/python tests/scorecard.py --workers 2 --n 500 --first 10000 --json /tmp/unseen.json && cat /tmp/unseen.json
