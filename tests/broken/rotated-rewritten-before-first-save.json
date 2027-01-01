@@ -1,0 +1,33 @@
+{
+ "broke": "R1 한 줄이 두 번 저장됨: [9, 10]",
+ "story": [
+  [
+   "rotate",
+   false
+  ],
+  [
+   "log",
+   "001",
+   "normal"
+  ],
+  [
+   "log",
+   "001",
+   "half"
+  ],
+  [
+   "cut",
+   true
+  ],
+  [
+   "ingest",
+   null
+  ],
+  [
+   "stop-ingest"
+  ],
+  [
+   "start-ingest"
+  ]
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "broke": "R1 받은 줄이 저장되지 않음: 120줄 [5, 6, 7, 8, 9]",
+ "story": [
+  [
+   "rotate",
+   false
+  ],
+  [
+   "log",
+   "001",
+   "endless"
+  ],
+  [
+   "wait",
+   0.5
+  ],
+  [
+   "cut",
+   true
+  ],
+  [
+   "log",
+   "001",
+   "endless"
+  ],
+  [
+   "ingest",
+   null
+  ]
+ ]
+}
