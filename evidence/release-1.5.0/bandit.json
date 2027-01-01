@@ -9,7 +9,7 @@
       "SEVERITY.LOW": 92,
       "SEVERITY.MEDIUM": 62,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 11199,
+      "loc": 11203,
       "nosec": 0,
       "skipped_tests": 0
     }
