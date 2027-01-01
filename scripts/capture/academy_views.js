@@ -143,7 +143,12 @@ async function imports(page) {
       for (const lang of ['ko','en']) {
         await page.context().addCookies(Object.entries({design,theme,lang}).map(([name,value]) => ({name,value,url})));
         await page.goto(path);
-        assert((await page.innerText('main')).includes(lang==='ko'?'자동 파일 수집':'Automatic file collection'));
+        const panel = await page.innerText('main');
+        const labels = lang==='ko'
+          ? ['자동 파일 수집','최근 확인','마지막 신규 이벤트 반입','마지막 처리 위치 갱신','최근 처리 지연']
+          : ['Automatic file collection','Last check','Last new event import','Last processing advance','Latest receipt lag'];
+        for (const label of labels) assert(panel.includes(label),label);
+        assert(!panel.includes('audit.json') && !panel.includes('private-canary'));
         assert.equal(await page.getAttribute('html','data-theme'),theme);
         assert.equal(await page.getAttribute('html','data-skin') || await page.getAttribute('html','data-design'),design);
         for (const width of [320,390,768,1366,1920,1093,911,683]) {
