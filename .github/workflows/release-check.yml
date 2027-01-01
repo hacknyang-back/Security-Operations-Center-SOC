@@ -1,0 +1,25 @@
+name: Ubuntu prerequisites
+on:
+  push:
+    branches: ['check/soc150-host-policy']
+permissions: {}
+jobs:
+  host-policy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 3
+    steps:
+      - name: Read-only UFW status on ephemeral runner
+        shell: bash
+        run: |
+          set -eu
+          if ! command -v ufw; then echo 'UFW not installed'; exit 1; fi
+          status=$(sudo env LANG=C ufw status)
+          case "${status%%$'\n'*}" in
+            "Status: active") echo 'UFW active' ;;
+            "Status: inactive") echo 'UFW inactive'; exit 1 ;;
+            *) echo 'UFW status unknown'; exit 1 ;;
+          esac
