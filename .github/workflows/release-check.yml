@@ -1,0 +1,221 @@
+# v1.5.0 release. Ephemeral Ubuntu only. UFW only in the disposable GitHub-hosted runner.
+name: release-check
+on:
+  push:
+    branches: ['check/soc150-public']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  LANG: C.UTF-8
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  installed:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      REAL_HOST: 127.0.0.1
+    steps:
+      - name: Require disposable GitHub-hosted Ubuntu, deny unsolicited inbound traffic
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -eu
+          test "$RUNNER_KIND" = github-hosted
+          test "$GITHUB_REF" = refs/heads/check/soc150-public
+          test "$GITHUB_ACTIONS" = true
+          sudo ufw default deny incoming
+          sudo ufw --force enable
+          sudo env LANG=C ufw status verbose | head -3
+          sudo env LANG=C ufw status | grep -Fx 'Status: active'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: v1.4.0, path: old, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: 19faed91dd7f088cc61670385df8329c3b2ba9d9, path: new, persist-credentials: false}
+      - name: Fetch public assets without credentials and verify published bytes
+        run: |
+          set -euo pipefail
+          file=hacknyang-soc-sentinel-1.5.0.tar.gz
+          base=https://github.com/hacknyang-back/Security-Operations-Center-SOC/releases/download/v1.5.0
+          for asset in "$file" SHA256SUMS; do
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 "$base/$asset" -o "$asset"
+          done
+          echo "e0021ca21fef015de3dae8196d52a3bedbeadd7818d182bd85991d44ea155796  $file" | cmp - SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gzip -dc "$file" > "$RUNNER_TEMP/soc.tar"
+          test "$(git get-tar-commit-id < "$RUNNER_TEMP/soc.tar")" = "$(git -C new rev-parse HEAD)"
+          mkdir package
+          tar xzf "$file" --strip-components=1 -C package
+          for sub in soc web deploy scripts; do diff -qr new/"$sub" package/"$sub"; done
+      - name: Wazuh Manager 설치(새 판의 서명 키 확인으로)
+        run: |
+          sudo bash package/deploy/wazuh/add-key.sh
+          echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wazuh-manager=4.14.11-1 >/dev/null && sudo apt-mark hold wazuh-manager
+          sudo systemctl enable --now wazuh-manager
+      - name: v1.4.0 설치(README의 순서대로)
+        run: |
+          sudo env HNSOC_SYSLOG_FROM="$(hostname -I | cut -d" " -f1)" bash old/deploy/wazuh/apply-lab-config.sh
+          sudo bash old/scripts/install.sh --no-start
+          sudo bash old/deploy/wazuh/setup-api.sh
+          sudo soc-ctl start; sleep 5
+          sudo bash old/scripts/verify_install.sh
+          echo "HNSOC_BASE=https://$(sudo awk '/^  host:/{print $2}' /etc/hacknyang-soc/soc.yaml):8443" >> "$GITHUB_ENV"
+      - name: 실제 Wazuh에 로그 보내기
+        run: |
+          for i in $(seq 1 12); do logger -t sshd --id=$((3000+i)) -p auth.info "Failed password for invalid user admin from 203.0.113.9 port $((50000+i)) ssh2"; sleep 0.3; done
+          for i in $(seq 1 4); do logger -t sshd --id=$((3100+i)) -p auth.info "Failed password for root from 198.51.100.7 port $((51000+i)) ssh2"; sleep 0.3; done
+          logger -t sshd --id=3110 -p auth.info "Accepted password for root from 198.51.100.7 port 51010 ssh2"
+          logger -t hnsoc-app "hnsoc-secret login password=Hunter-9x user=bob"
+          sudo -n true
+          for i in $(seq 1 60); do
+            n=$(sudo python3 new/scripts/capture/dbq.py soc "SELECT count(*) n FROM incidents" | tr -dc 0-9); m=$(sudo python3 new/scripts/capture/dbq.py events "SELECT count(*) n FROM events WHERE message LIKE '%hnsoc-secret%'" | tr -dc 0-9)
+            [ "$n" -ge 2 ] && [ "$m" -ge 1 ] && break; sleep 2
+          done
+          sudo python3 new/scripts/capture/dbq.py soc "SELECT id, title, corr_rule FROM incidents"
+      - name: v1.4.0에서 계정·사건·설정·플레이북 만들기
+        run: sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py before
+      - name: 후보판으로 올리기
+        if: ${{ !cancelled() }}
+        run: |
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py again
+          sudo soc-ctl backup
+          date '+%F %T' > /tmp/upgraded-at
+          sudo soc-ctl update "$PWD/package"
+          sudo soc-ctl verify
+          sudo bash package/scripts/verify_install.sh
+      - name: File descriptor policy sampling on the disposable SOC reader
+        run: |
+          sudo python3 - <<'END'
+          import subprocess, os, time, glob, collections, re
+          pid=int(subprocess.check_output(['systemctl','show','hnsoc-ingest','-p','MainPID','--value']))
+          assert pid>1
+          for service in ('hnsoc-ingest','hnsoc-web'):
+              env=subprocess.check_output(['systemctl','show',service,'-p','Environment','--value'])
+              assert b'SQLITE_TMPDIR=/var/lib/hacknyang-soc' in env
+          hits=collections.Counter()
+          for i in range(1200):
+              for fd in glob.glob('/proc/%d/fd/*'%pid):
+                  try: path=os.readlink(fd)
+                  except FileNotFoundError:continue
+                  if not path.startswith('/') or path.startswith(('/dev/null','/dev/urandom','/dev/random','/var/lib/hacknyang-soc','/opt/hacknyang-soc','/var/ossec/logs','/usr/lib','/usr/share','/proc/')):continue
+                  kind='other'
+                  if 'etilqs' in path: kind='sqlite-scratch'
+                  elif path.startswith(('/tmp/','/var/tmp/')):kind='temporary'
+                  elif path.startswith('/etc/'):kind='configuration'
+                  elif path.startswith('/var/log/'):kind='system-log'
+                  elif path.startswith('/run/'):kind='runtime'
+                  elif path.startswith('/dev/'):kind='device'
+                  hits[kind, path.endswith(' (deleted)')]+=1
+              time.sleep(0.05)
+          print("Sampled",1200,"FD category counts",dict(hits))
+          assert not hits
+          END
+      - name: 남아 있는지, 승인과 viewer가 바뀐 대로인지
+        if: ${{ !cancelled() }}
+        run: sudo env HNSOC_BASE=$HNSOC_BASE WANT=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' new/soc/config.py) /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py after
+      - name: 실제 Wazuh의 규칙과 필드, 원본 줄 수 대조
+        if: ${{ !cancelled() }}
+        run: |
+          (cd new && sudo env HNSOC_SECRETS=/etc/hacknyang-soc/secrets.env /opt/hacknyang-soc/.venv/bin/python scripts/verify_detection.py) | tail -40
+          sleep 8; sudo python3 new/scripts/verify_counts.py
+      - name: STEP09 real Wazuh replay and playbook preview
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$GITHUB_WORKSPACE/new/evidence/release-1.4.0/check"
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python - <<'END'
+          import pathlib,sys
+          sys.path.insert(0,'/opt/hacknyang-soc')
+          from soc.detection import DEFAULT
+          exec(pathlib.Path('upgrade.py').read_text().split('globals()[sys.argv[1]]')[0])
+          w=Web('soc-verify',open(ETC+'/verify-account.pass').read())
+          iid=one("SELECT i.id FROM incidents i JOIN evidence e ON e.incident_id=i.id WHERE i.is_test=0 AND e.kind='alert' AND i.corr_rule IS NOT NULL ORDER BY i.id LIMIT 1")
+          assert iid, "correlated incident with alert"
+          cnt=one("SELECT count(*) FROM playbook_runs")
+          result=w.post('/sigma/replay',mode='incident',iid=iid,body=DEFAULT)
+          assert result.status_code==200 and 'id="comparison"' in result.text,result.status_code
+          print("Wazuh replay PASS")
+          preview=w.post('/playbook-designer',iid=iid,body=NOTE.replace('my-note','preview-only'))
+          assert preview.status_code==200 and 'id="preview"' in preview.text,preview.status_code
+          assert one("SELECT count(*) FROM playbook_runs")==cnt
+          print("No execution and note preview PASS")
+          END
+      - name: Installed host
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p /tmp/out/host
+          cd new
+          sudo stat -c '%a %U:%G %n' /etc/hacknyang-soc/{tls/ca.key,tls/server.key,secrets.env,soc.yaml,wazuh-admin.pass,verify-account.pass} /var/lib/hacknyang-soc/{soc.db,events.db,backups}
+          sudo env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" python3 scripts/security/host_checks.py /tmp/out/host >/tmp/host.log || { tail -1 /tmp/host.log; exit 1; }
+          tail -1 /tmp/host.log
+          cut -f1,2,3 /tmp/out/host/step05-results.tsv | sed "s/^/SOC-HOST /"
+          awk -F '\t' '$1=="FAIL"{print $2,$3; bad=1} END{exit bad}' /tmp/out/host/step05-results.tsv
+      - name: 백업과 복구, 되돌리기와 다시 올리기
+        if: ${{ !cancelled() }}
+        run: |
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py restore
+          for file in /var/lib/hacknyang-soc/{events,soc}.db; do test "$(sudo stat -c %a "$file")" = 600; done
+          sudo soc-ctl rollback && sudo soc-ctl verify && sudo bash old/scripts/verify_install.sh
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py opens
+          sudo soc-ctl update "$PWD/package" && sudo soc-ctl verify
+          sudo env HNSOC_BASE=$HNSOC_BASE /opt/hacknyang-soc/.venv/bin/python new/evidence/release-1.4.0/check/upgrade.py opens
+
+
+  clean:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      REAL_HOST: 127.0.0.1
+    steps:
+      - name: Require disposable GitHub-hosted Ubuntu, deny unsolicited inbound traffic
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -eu
+          test "$RUNNER_KIND" = github-hosted
+          test "$GITHUB_REF" = refs/heads/check/soc150-public
+          test "$GITHUB_ACTIONS" = true
+          sudo ufw default deny incoming
+          sudo ufw --force enable
+          sudo env LANG=C ufw status verbose | head -3
+          sudo env LANG=C ufw status | grep -Fx 'Status: active'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: v1.4.0, path: old, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: 19faed91dd7f088cc61670385df8329c3b2ba9d9, path: new, persist-credentials: false}
+      - name: Fetch public assets without credentials and verify published bytes
+        run: |
+          set -euo pipefail
+          file=hacknyang-soc-sentinel-1.5.0.tar.gz
+          base=https://github.com/hacknyang-back/Security-Operations-Center-SOC/releases/download/v1.5.0
+          for asset in "$file" SHA256SUMS; do
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 "$base/$asset" -o "$asset"
+          done
+          echo "e0021ca21fef015de3dae8196d52a3bedbeadd7818d182bd85991d44ea155796  $file" | cmp - SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gzip -dc "$file" > "$RUNNER_TEMP/soc.tar"
+          test "$(git get-tar-commit-id < "$RUNNER_TEMP/soc.tar")" = "$(git -C new rev-parse HEAD)"
+          mkdir package
+          tar xzf "$file" --strip-components=1 -C package
+          for sub in soc web deploy scripts; do diff -qr new/"$sub" package/"$sub"; done
+      - name: Wazuh Manager 설치(새 판의 서명 키 확인으로)
+        run: |
+          sudo bash package/deploy/wazuh/add-key.sh
+          echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wazuh-manager=4.14.11-1 >/dev/null && sudo apt-mark hold wazuh-manager
+          sudo systemctl enable --now wazuh-manager
+      - name: v1.5.0 설치(README의 순서대로)
+        run: |
+          sudo env HNSOC_SYSLOG_FROM="$(hostname -I | cut -d" " -f1)" bash new/deploy/wazuh/apply-lab-config.sh
+          sudo bash package/scripts/install.sh --no-start
+          sudo bash package/deploy/wazuh/setup-api.sh
+          sudo soc-ctl start; sleep 5
+          sudo bash package/scripts/verify_install.sh
+          echo "HNSOC_BASE=https://$(sudo awk '/^  host:/{print $2}' /etc/hacknyang-soc/soc.yaml):8443" >> "$GITHUB_ENV"
+          sudo soc-ctl verify
+          sudo soc-ctl backup
+          cd new
+          sudo env HNSOC_SECRETS=/etc/hacknyang-soc/secrets.env /opt/hacknyang-soc/.venv/bin/python scripts/verify_detection.py
