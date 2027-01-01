@@ -258,6 +258,10 @@ class Collector:
     def __init__(self, c, cfg):
         self.c = c
         self.feeds = configured(cfg)
+        # Dedicated writer: amortize checkpoints for scattered fingerprint pages.
+        # Keep FULL durability and the original file/transaction boundaries.
+        if self.feeds:
+            c.execute("PRAGMA wal_autocheckpoint=4096")
         self.fixed_clock = False
         self.faults = {}
         self.offline = set()

@@ -1,6 +1,7 @@
 """파일로 받은 제품별 관측 자료. 허용한 필드만 옮기고 원문과 인증 정보는 보관하지 않는다."""
 import csv
 import hashlib
+from functools import lru_cache
 import io
 import ipaddress
 import json
@@ -117,7 +118,7 @@ def records(fmt, text):
     return rows
 
 
-def parse_one(fmt, row, csv_row):
+def parse_one(fmt, row, csv_row, token=token, address=address):
     if fmt=='nft':
         raw=row if isinstance(row,str) else row['raw']
         require(isinstance(raw,str))
@@ -170,6 +171,9 @@ def parse_one(fmt, row, csv_row):
 
 
 def preview(fmt, data, origin='', source_key=None, *, lines=False):
+    # Only within this input. Do not retain data from a previous installation or upload.
+    checked = lru_cache(maxsize=64, typed=True)(token)
+    addresses = lru_cache(maxsize=64, typed=True)(address)
     issues, good, ignored = Counter(), [], 0
     try:
         require(fmt in FORMATS,'format')
@@ -183,7 +187,7 @@ def preview(fmt, data, origin='', source_key=None, *, lines=False):
             try:
                 if isinstance(row,bytes):
                     row = row.decode('utf-8-sig')
-                item=parse_one(fmt,row,isinstance(rows,csv.DictReader))
+                item=parse_one(fmt,row,isinstance(rows,csv.DictReader),checked,addresses)
                 if item is None:
                     ignored+=1
                     continue
@@ -219,10 +223,13 @@ def preview(fmt, data, origin='', source_key=None, *, lines=False):
 
 def save(c, batch, now, method='manual'):
     """감사·미리보기 소비와 같은 트랜잭션 안에서 실행한다."""
-    inserted = c.executemany("""INSERT INTO product_events(product,origin,kind,external_id,occurred,collected,
+    sql = """INSERT INTO product_events(product,origin,kind,external_id,occurred,collected,
         node,severity,result,detail,src,dst,fingerprint,source_key,method)
-        VALUES(:product,:origin,:kind,:external_id,:occurred,:collected,:node,:severity,:result,:detail,:src,:dst,:fingerprint,:source_key,:method)
-        ON CONFLICT(fingerprint) DO NOTHING""", ({**r,'collected':now,'method':method} for r in batch['rows'])).rowcount
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(fingerprint) DO NOTHING"""
+    inserted = c.executemany(sql, (
+        (r['product'],r['origin'],r['kind'],r['external_id'],r['occurred'],now,r['node'],
+         r['severity'],r['result'],r['detail'],r['src'],r['dst'],r['fingerprint'],r['source_key'],method)
+        for r in batch['rows'])).rowcount
     if batch['rows'] and not batch['issues']:
         name = batch['rows'][0]['product']
         auth.set_setting(c, 'product.receipt.' + name, now)
