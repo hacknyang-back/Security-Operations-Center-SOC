@@ -188,3 +188,29 @@ def test_both_installers_check_the_same_key():
         assert re.search(r"^WAZUH_KEY_FPR=0DCFCA5547B19D2A6099506096B3EE5F29111145$", text, re.M)
     for text in (agent, manager, (ROOT / "README.md").read_text(encoding="utf-8")):
         assert not re.search(r"GPG-KEY-WAZUH[^\n]*\|", text)      # 받은 것을 확인 없이 gpg로 흘려 넣지 않는다
+
+
+def test_restore_does_not_add_group_read_access(box):
+    db = box.data / "soc.db"
+    db.chmod(0o600)
+    saved = box("backup")
+    assert not saved.returncode
+    assert not box("restore", saved.stdout.strip().splitlines()[-1]).returncode
+    assert db.stat().st_mode & 0o777 == 0o600
+
+
+def test_upgrade_private_database_files(box):
+    def upgrade():
+        return subprocess.run([sys.executable, "-I", ROOT / "scripts/private_db.py", box.data],
+                              timeout=10, capture_output=True)
+    files = [box.data / name for name in ("soc.db", "events.db", "events.db-wal", "soc.db-shm")]
+    for path in files:
+        path.touch()
+        path.chmod(0o640)
+    assert not upgrade().returncode
+    assert all(p.stat().st_mode & 0o777 == 0o600 for p in files)
+    outside = box.tmp / "outside"
+    outside.touch(0o644)
+    mode = outside.stat().st_mode
+    (box.data / "soc.db-wal").symlink_to(outside)
+    assert upgrade().returncode and outside.stat().st_mode == mode

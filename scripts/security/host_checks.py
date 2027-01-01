@@ -92,8 +92,8 @@ def file_chunks(paths):
 def secrets():
     want = {f"{ETC}/secrets.env": "0640 root", f"{ETC}/soc.yaml": "0640 root", f"{ETC}/verify-account.pass": "0600 root",
             f"{ETC}/wazuh-admin.pass": "0600 root", f"{ETC}/tls/server.key": "0640 root", f"{ETC}/tls/ca.key": "0600 root",
-            f"{VAR}": "0750 hnsoc", f"{VAR}/soc.db": "0640 hnsoc", f"{VAR}/events.db": "0640 hnsoc", f"{VAR}/backups": "0750 hnsoc"}
-    wrong = {p: mode(p) for p, m in want.items() if os.path.exists(p) and mode(p) != m}
+            f"{VAR}": "0750 hnsoc", f"{VAR}/soc.db": "0600 hnsoc", f"{VAR}/events.db": "0600 hnsoc", f"{VAR}/backups": "0750 hnsoc"}
+    wrong = {p: mode(p) if os.path.exists(p) and not os.path.islink(p) else "missing or symlink" for p, m in want.items() if not os.path.exists(p) or os.path.islink(p) or mode(p) != m}
     note("비밀", f"비밀값·키·DB 파일 {len(want)}개의 소유자와 권한이 기대와 같음", not wrong, wrong or "")
     loose = [p for d in (ETC, VAR) for r, ds, fs in os.walk(d) for p in (os.path.join(r, f) for f in fs)
              if os.stat(p).st_mode & 0o004 and not p.endswith((".crt",)) and "/ai-work/" not in p and "/measure/" not in p]

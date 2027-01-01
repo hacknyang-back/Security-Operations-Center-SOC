@@ -87,6 +87,7 @@ else
 fi
 
 echo "== 6/7 systemd"
+(cd / && sudo -u hnsoc python3 -I "$APP/scripts/private_db.py" "$DATA")
 install -m 0644 "$APP"/deploy/systemd/*.service /etc/systemd/system/
 install -m 0755 "$APP/scripts/soc-ctl" /usr/local/bin/soc-ctl
 systemctl daemon-reload
