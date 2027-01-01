@@ -181,6 +181,9 @@ def pressure(pending, stamp, remaining, progress, now, writing):
                     phase = 'growing'
             elif delta<0 and progress.get('advanced'):
                 phase = 'recovering'
+            elif progress.get('unstable') and delta>=0 and pending['growth']:
+                # 무결성 재검증으로 보류한 순회는 증가 증거로 세지도 지우지도 않는다.
+                growth,rising,phase = pending['growth'],pending['rising_since'],pending['phase']
     return since,(now,motion,delta,interval,growth,rising,phase)
 
 
@@ -218,7 +221,9 @@ def scheduled(parent, page, deadline, budget):
 def next_allowance(count, elapsed, saved):
     """지난 묶음의 파싱과 쓰기 실측치에 따라 조금씩 증감한다. 바이트 상한은 고정."""
     factor = min(PARSE_SECONDS/max(elapsed,.001),SAVE_SECONDS/max(saved,.001))
-    return min(CHUNKS, max(4, min(count+6,int(count*factor))))
+    # 고정 검증 비용 때문에 작은 묶음으로 계속 축소되는 현상을 제한한다.
+    floor = 8 if count>=8 and elapsed+saved<.7 else 4
+    return min(CHUNKS, max(floor, min(count+6,int(count*factor))))
 
 
 class Collector:
@@ -371,7 +376,7 @@ class Collector:
 
             save_started = time.monotonic()
             progress['added'] = self._save(feed,state['generation'],source['revision'],label,old,record,batches,now,guard)
-            progress.update(advanced=bool(batches),processed=end,caught_up=done,
+            progress.update(advanced=bool(batches),processed=end,caught_up=done,groups=len(batches),
                             rewritten=bool(old and old[3] and not start))
             if stream:
                 self.hashes[key]=(stamp,finish,digest)
@@ -436,7 +441,13 @@ class Collector:
                     # 작성 중 붙은 꼬리·미완성 행·오류만 있는 폴더는 추가 순회를 유발하지 않는다.
                     if (progress.get('advanced') and not progress['caught_up'] and
                             progress['remaining'] and result not in ('writing','limit')):
-                        self.interval = 1.0
+                        # 쓰기 시간이 길어져 작은 묶음으로 줄인 경우도 따라잡을 여지를 둔다.
+                        groups = progress['groups']
+                        period = max(.5,groups/10) if groups>=4 else 1.
+                        self.interval = min(self.interval,1.,period)
+                    elif (progress.get('unstable') and pending and pending['phase'] in
+                          ('tail','delayed','growing','overloaded','recovering')):
+                        self.interval = min(self.interval,1.)
                     if result and result not in ('writing','reading') and not progress.get('remaining'):
                         faults[file_key] = (stamp,result)
                     if st and (result in ('reading','writing','limit') or progress.get('remaining')):

@@ -129,3 +129,36 @@ def test_fast_stream_cannot_shorten_document_stabilization(tmp_path,monkeypatch)
         assert w.interval==1
         assert c.execute("SELECT count(*) FROM product_events WHERE kind='lac'").fetchone()[0]==int(i==3)
     c.close()
+
+
+def test_constrained_writes_can_still_catch_up(tmp_path,monkeypatch):
+    """1000행으로 제한된 저장에도 대기가 있으면 다음 확인을 1초보다 앞당긴다."""
+    c,cfg,d=setup(tmp_path)
+    monkeypatch.setattr(inbox,'CHUNKS',4)
+    w=inbox.Collector(c,cfg)
+    (d/'hot.jsonl').write_bytes(b''.join(line(i) for i in range(1,2501)))
+    w.cycle(NOW)
+    assert 0.4<=w.interval<2/3
+    w.cycle(NOW+500)
+    assert 0.4<=w.interval<2/3
+    w.cycle(NOW+1000)
+    assert w.interval==3 and totals(c)==(2500,0)
+    c.close()
+
+
+def test_retry_does_not_erase_growing_queue(tmp_path,monkeypatch):
+    c,cfg,d=setup(tmp_path)
+    monkeypatch.setattr(inbox,'CHUNKS',1)
+    w=inbox.Collector(c,cfg)
+    for i in range(7):
+        with (d/'hot.jsonl').open('ab') as f:
+            f.writelines(line(i*400+j+1) for j in range(400))
+        with monkeypatch.context() as m:
+            if i==4:
+                def unstable(*args):
+                    raise inbox.Unstable
+                m.setattr(w,'_save',unstable)
+            w.cycle(NOW+i*3000)
+    assert next(inbox.pending_inputs(c,w.feeds[0].id))['phase']=='overloaded'
+    assert totals(c)==(1500,0)
+    c.close()
