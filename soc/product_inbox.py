@@ -232,6 +232,7 @@ class Collector:
         self.allowances = {}
         self.turn = 0
         self.interval = POLL_SECONDS
+        self.expedited = False
         self.cycle_end = float('inf')
         self.blocked = {}
         for feed in self.feeds:
@@ -275,8 +276,13 @@ class Collector:
         if old and old[2]==stamp and old[5]:
             return old[6]
         stream = feed.kind=='eve' or ext=='.log'
-        if not stream and (not pending or pending['stamp']!=stamp):
-            return 'writing'
+        if not stream:
+            # 스트림의 보충 순회는 문서의 기존 확인 간격을 앞당기지 않는다.
+            if not pending or pending['stamp']!=stamp:
+                progress['rewritten'] = True
+                return 'writing'
+            if self.expedited and now-pending['since']<POLL_SECONDS*1000:
+                return 'writing'
         if not stream and st.st_size>products.MAX_FILE:
             return 'limit'
         label = mask(source['name'])[0]
@@ -482,6 +488,7 @@ class Collector:
 
     def cycle(self, now=None):
         self.fixed_clock = now is not None
+        self.expedited = self.interval<POLL_SECONDS
         self.interval = POLL_SECONDS
         self.cycle_end = time.monotonic()+POLL_SECONDS*.8
         order = self.feeds[self.turn:]+self.feeds[:self.turn]

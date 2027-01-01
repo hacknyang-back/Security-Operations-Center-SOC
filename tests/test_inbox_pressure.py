@@ -110,3 +110,22 @@ def test_fast_poll_only_for_processable_backlog(tmp_path,monkeypatch):
     w.cycle(NOW+4000)
     assert w.interval==3
     c.close()
+
+
+def test_fast_stream_cannot_shorten_document_stabilization(tmp_path,monkeypatch):
+    from tests.test_products import raw,LAC
+    c,cfg,d=setup(tmp_path,'lac')
+    (d/'batch.json').write_bytes(raw(dict(items=[LAC])))
+    hot=tmp_path/'hot'
+    hot.mkdir()
+    (hot/'busy.jsonl').write_bytes(b''.join(line(i) for i in range(1,1300)))
+    c.execute("INSERT INTO connectors(name,type,collect) VALUES('other','eve',1)")
+    key=c.execute("SELECT source_key FROM connectors WHERE name='other'").fetchone()[0]
+    cfg['product_inboxes'].append(dict(enabled=True,directory=str(hot),kind='eve',source_key=key))
+    monkeypatch.setattr(inbox,'CHUNKS',1)
+    w=inbox.Collector(c,cfg)
+    for i in range(4):
+        w.cycle(NOW+i*1000)
+        assert w.interval==1
+        assert c.execute("SELECT count(*) FROM product_events WHERE kind='lac'").fetchone()[0]==int(i==3)
+    c.close()
