@@ -181,7 +181,7 @@
 | 제품이 바깥에 여는 포트는 5개(콘솔 8443, Wazuh 1514·1515, Syslog 514 tcp·udp) | PASS | 2027-01-01 | `host_checks.py network` |
 | Wazuh API(55000)는 루프백에서만 수신 | PASS | 2027-01-01 | `host_checks.py network` |
 | 제품 밖의 수신 포트(운영체제 몫: SSH·mDNS 등)를 기록 | PASS | 2027-01-01 | `host_checks.py network` |
-| 호스트 방화벽(ufw)이 켜져 있음 | FAIL | 2027-01-01 | `host_checks.py network` |
+| 호스트 방화벽(ufw)이 켜져 있음 | PASS | 2027-01-01 | `host_checks.py network` |
 | Syslog 수신은 지정한 주소만 허용(0.0.0.0/0·any 없음) | PASS | 2027-01-01 | `host_checks.py network` |
 | 60초 동안 두 서비스가 스스로 맺은 연결은 Wazuh API(127.0.0.1:55000)뿐 | PASS | 2027-01-01 | `host_checks.py network` |
 | 다른 장비에서 본 열린 포트(외부 스캔) | 미확인 — 하지 않음. 이 VM 안에서 본 수신 목록으로만 확인 | - | - |
