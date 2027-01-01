@@ -21,7 +21,10 @@ def burst(path, tick):
 def test_external_pressure(tmp_path,monkeypatch):
     c,cfg,d=setup(tmp_path)
     # 구판과 같은 한도로 고정해 스케줄러 처리량과 상태 판정을 분리한다.
+    from types import SimpleNamespace
     monkeypatch.setattr(inbox,'CHUNKS',16)
+    monkeypatch.setattr(inbox,'time',SimpleNamespace(monotonic=lambda: 0.))
+    monkeypatch.setattr(inbox,'next_allowance',lambda *args:16)
     w=inbox.Collector(c,cfg)
     for i in range(32):
         burst(d/'stream.jsonl',i)
@@ -30,7 +33,6 @@ def test_external_pressure(tmp_path,monkeypatch):
     pending=c.execute('SELECT remaining,since FROM product_wait').fetchone()
     lag=c.execute('SELECT lag FROM product_progress').fetchone()[0]
     age=NOW+96000-pending['since']
-    print('mock',saved,pending['remaining'],lag,age,age>=90000)
     status=next(inbox.pending_inputs(c,w.feeds[0].id))
     assert status['phase']=='overloaded' and status['delta']==520000
     assert status['motion']==NOW+96000
@@ -69,4 +71,42 @@ def test_pressure_restart_recovery_and_replacement(tmp_path,monkeypatch):
     assert not list(inbox.pending_inputs(c,w.feeds[0].id))
     assert c.execute('SELECT count(*) FROM product_pressure').fetchone()[0]==0
     assert totals(c)==(1751,0)
+    c.close()
+
+
+def test_small_stream_precedes_heavy_without_skipping_cursor(tmp_path):
+    import hashlib
+    c,cfg,d=setup(tmp_path)
+    big,small=sorted([d/'a.jsonl',d/'b.jsonl'],key=lambda p:hashlib.sha256(p.name.encode()).digest())
+    big.write_bytes(b''.join(line(i) for i in range(1,2001)))
+    small.write_bytes(line(3000))
+    w=inbox.Collector(c,cfg)
+    w.cycle(NOW)
+    assert c.execute('SELECT fingerprint FROM product_events ORDER BY id LIMIT 1').fetchone()[0]==inbox.products.preview(
+        'eve',line(3000),'lab',w.feeds[0].key)['rows'][0]['fingerprint']
+    assert totals(c)==(2001,0)
+    assert c.execute('SELECT cursor FROM product_progress').fetchone()[0]==''
+    c.close()
+
+
+def test_adaptive_ceiling_and_contraction():
+    assert inbox.next_allowance(16,.2,.04)==22
+    assert inbox.next_allowance(24,.1,.04)==inbox.CHUNKS
+    assert inbox.next_allowance(16,.1,.3)==8
+    assert inbox.next_allowance(16,1.5,.01)==8
+    assert inbox.next_allowance(1,1,1)==4
+
+
+def test_fast_poll_only_for_processable_backlog(tmp_path,monkeypatch):
+    c,cfg,d=setup(tmp_path)
+    monkeypatch.setattr(inbox,'CHUNKS',1)
+    p=d/'test.jsonl'
+    p.write_bytes(b''.join(line(i) for i in range(1,252))+b'{')
+    w=inbox.Collector(c,cfg)
+    w.cycle(NOW)
+    assert w.interval==1
+    w.cycle(NOW+1000)
+    assert w.interval==3 and totals(c)==(251,0)
+    w.cycle(NOW+4000)
+    assert w.interval==3
     c.close()

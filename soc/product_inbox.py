@@ -21,7 +21,10 @@ POLL_SECONDS = 3
 MAX_FILES = 1024
 FEED_SECONDS = 1.0
 STALL_MS = 90000
-CHUNKS = 16
+CHUNKS = 26
+PARSE_SECONDS = .75
+SAVE_SECONDS = .15
+FEED_BYTES = 8 << 20
 WINDOW = 4 << 20
 CHUNK_ROWS = 250
 
@@ -187,6 +190,37 @@ def pending_inputs(c, fid, key=None):
                         WHERE w.feed=?""" + (" AND w.file_key=?" if key else ""), (fid,key) if key else (fid,))
 
 
+def scheduled(parent, page, deadline, budget):
+    """해시 순서의 짧은 연속 구간 안에서만 소형 파일을 먼저 처리한다.
+
+    커서는 구간 전체를 마친 뒤에만 전진한다. 크기 힌트와 별개로 열기 전 다시 검사한다.
+    """
+    def size(item):
+        try:
+            return os.stat(item[1],dir_fd=parent,follow_symlinks=False).st_size
+        except OSError:
+            return 0
+
+    index = 0
+    while index<len(page):
+        if index and (time.monotonic()>=deadline or budget['bytes']>=FEED_BYTES):
+            break
+        first = page[index]
+        index += 1
+        if index<len(page) and size(first)>262144:
+            limit = min(index+8,len(page))
+            while index<limit and size(page[index])<=65536:
+                yield page[index],None
+                index += 1
+        yield first,page[index-1][0]
+
+
+def next_allowance(count, elapsed, saved):
+    """지난 묶음의 파싱과 쓰기 실측치에 따라 조금씩 증감한다. 바이트 상한은 고정."""
+    factor = min(PARSE_SECONDS/max(elapsed,.001),SAVE_SECONDS/max(saved,.001))
+    return min(CHUNKS, max(4, min(count+6,int(count*factor))))
+
+
 class Collector:
     def __init__(self, c, cfg):
         self.c = c
@@ -195,6 +229,10 @@ class Collector:
         self.faults = {}
         self.offline = set()
         self.hashes = {}
+        self.allowances = {}
+        self.turn = 0
+        self.interval = POLL_SECONDS
+        self.cycle_end = float('inf')
         self.blocked = {}
         for feed in self.feeds:
             register(c,feed)
@@ -257,15 +295,19 @@ class Collector:
                 data = os.pread(fd,size,start)
                 if len(data)!=size:
                     raise Unstable
-                parts = []
+                batches = []
                 end = 0
+                started = time.monotonic()
                 if stream:
-                    for _ in range(CHUNKS):
+                    limit = min(CHUNKS,self.allowances.get(key,16))
+                    for _ in range(limit):
+                        if batches and time.monotonic()>=progress['parse_until']:
+                            break
                         part = chunk(data,end)
                         if not part:
                             break
                         end += len(part)
-                        parts.append(part)
+                        batches.append(products.preview(feed.kind,part,label,feed.key,lines=True))
                 else:
                     if (ext=='.csv') != data.removeprefix(b'\xef\xbb\xbf').startswith(b'id,'):
                         return 'format'
@@ -273,9 +315,9 @@ class Collector:
                         return 'writing'
                     if feed.kind=='nft' and not data.removeprefix(b'\xef\xbb\xbf').lstrip().startswith(b'{'):
                         return 'format'
-                    parts.append(data)
                     end = size
-                batches = [products.preview(feed.kind,part,label,feed.key,lines=stream) for part in parts]
+                    batches.append(products.preview(feed.kind,data,label,feed.key,lines=False))
+                parsed = time.monotonic()-started
                 checked = check(st)
                 # 변경된 파일은 크기 증가만으로 예전 바이트를 신뢰할 수 없다.
                 # 이전 위치까지 한 번 검증하고 같은 순회의 모든 묶음에 결과를 공유한다.
@@ -321,16 +363,19 @@ class Collector:
                     current = check(current)
                 progress['remaining'] = current.st_size-finish
 
+            save_started = time.monotonic()
             progress['added'] = self._save(feed,state['generation'],source['revision'],label,old,record,batches,now,guard)
             progress.update(advanced=bool(batches),processed=end,caught_up=done,
                             rewritten=bool(old and old[3] and not start))
             if stream:
                 self.hashes[key]=(stamp,finish,digest)
+                if len(batches)>=4 and (end<size or len(batches)==limit):
+                    self.allowances[key] = next_allowance(len(batches),parsed,time.monotonic()-save_started)
             if reason or done:
                 return reason or ('reading' if progress['remaining'] else None)
             if size-end>products.MAX_FILE and not chunk(data,end):
                 return 'limit'
-            return 'reading' if size<st.st_size-start or len(parts)==CHUNKS else 'writing'
+            return 'reading' if size<st.st_size-start or b'\n' in data[end:] else 'writing'
 
     def _scan(self, feed, state, source, now):
         """경로를 저장하지 않고 파일명 해시 순서로 1,024개씩 돌아가며 확인한다."""
@@ -342,16 +387,16 @@ class Collector:
         pressures = []
         processed = added = 0
         last = cursor
-        deadline = time.monotonic()+FEED_SECONDS
+        deadline = time.monotonic()+min(FEED_SECONDS,max(.15,self.cycle_end-time.monotonic()))
+        budget = {'bytes':0}
         try:
             with directory(feed.directory) as parent, os.scandir(parent) as entries:
                 names = ((hashlib.sha256(os.fsencode(e.name)).hexdigest(),e.name) for e in entries
                          if not e.name.startswith('.') and not e.name.endswith(('.tmp','.part')))
                 page = heapq.nsmallest(MAX_FILES+1,(pair for pair in names if pair[0]>cursor))
-                for file_key,name in page[:MAX_FILES]:
-                    if last!=cursor and time.monotonic()>=deadline:
-                        break
-                    last = file_key
+                for (file_key,name),boundary in scheduled(parent,page[:MAX_FILES],deadline,budget):
+                    if boundary is not None:
+                        last = boundary
                     key = (fid,file_key)
                     observed.add(key)
                     base = re.sub(r'\.\d{1,10}$','',name)
@@ -362,7 +407,7 @@ class Collector:
                     pending = pending_inputs(c,*key).fetchone()
                     stamp = None
                     st = None
-                    progress = {}
+                    progress = {'parse_until':min(deadline,time.monotonic()+PARSE_SECONDS)}
                     try:
                         st = os.stat(name,dir_fd=parent,follow_symlinks=False)
                         stamp = version(st)
@@ -377,9 +422,15 @@ class Collector:
                     except OSError:
                         result = 'read'
                     processed += progress.get('processed',0)
+                    budget['bytes'] = processed
                     added += progress.get('added') or 0
                     if result:
                         issues.append(result)
+                    # 확인 당시 처리 가능한 행이 남았을 때만 다음 순회를 앞당긴다.
+                    # 작성 중 붙은 꼬리·미완성 행·오류만 있는 폴더는 추가 순회를 유발하지 않는다.
+                    if (progress.get('advanced') and not progress['caught_up'] and
+                            progress['remaining'] and result not in ('writing','limit')):
+                        self.interval = 1.0
                     if result and result not in ('writing','reading') and not progress.get('remaining'):
                         faults[file_key] = (stamp,result)
                     if st and (result in ('reading','writing','limit') or progress.get('remaining')):
@@ -419,9 +470,10 @@ class Collector:
             c.execute('COMMIT')
         finally:
             db.rollback(c)
-        for key in list(self.hashes):
+        for key in self.hashes.keys() | self.allowances.keys():
             if key[0]==fid and key not in observed:
-                del self.hashes[key]
+                self.hashes.pop(key,None)
+                self.allowances.pop(key,None)
         self.faults[fid] = faults
         for issue in issues:
             if issue not in ('writing','reading'):
@@ -430,7 +482,11 @@ class Collector:
 
     def cycle(self, now=None):
         self.fixed_clock = now is not None
-        for feed in self.feeds:
+        self.interval = POLL_SECONDS
+        self.cycle_end = time.monotonic()+POLL_SECONDS*.8
+        order = self.feeds[self.turn:]+self.feeds[:self.turn]
+        self.turn = (self.turn+1)%max(1,len(self.feeds))
+        for feed in order:
             tick = db.now_ms() if now is None else now
             tries,until,generation = self.blocked.get(feed.id,(0,0,None))
             if tick<until:
@@ -505,7 +561,8 @@ def start(cfg):
                 except sqlite3.Error:
                     db.rollback(c)
                     stop.wait(10)
-                stop.wait(max(.1,POLL_SECONDS-(time.monotonic()-started)))
+                interval = worker.interval if worker else POLL_SECONDS
+                stop.wait(max(.1,interval-(time.monotonic()-started)))
         finally:
             c.close()
 
