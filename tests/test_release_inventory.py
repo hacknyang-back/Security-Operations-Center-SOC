@@ -21,3 +21,15 @@ def test_release_route_permissions(tmp_path,monkeypatch):
     assert actual['POST','/integrations/events/import']=='admin'
     assert actual['GET','/learn/academy']=='read'
     assert actual['POST','/sigma/activate']=='admin'
+
+
+def test_security_inventory_includes_lazy_academy_tables(tmp_path):
+    from pathlib import Path
+    from soc import db
+    from soc.academy import records
+    c = db.open_soc(str(tmp_path / "soc.db"))
+    records.init(c)
+    count = c.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+    c.close()
+    script = (Path(__file__).resolve().parents[1] / "scripts/capture/step05.js").read_text()
+    assert f"tables === {count} " in script
