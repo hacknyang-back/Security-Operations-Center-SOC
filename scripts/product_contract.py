@@ -35,7 +35,7 @@ def isolated(source):
     # Fail closed if unprivileged user namespaces aren't supported.
     argv=['bwrap','--unshare-all','--die-with-parent','--new-session','--clearenv',
           '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
-          '--dev','/dev','--tmpfs','/tmp','--chdir','/tmp',
+          '--dev','/dev','--tmpfs','/fixture','--chdir','/fixture',
           '--ro-bind',str(Path(sys.executable).resolve()),'/python',
           '/python','-I','-B','-S','-']
     limits="""from __future__ import annotations
@@ -81,7 +81,7 @@ from types import SimpleNamespace
 import json
 {ast.unparse(models)}
 {ast.unparse(audit)}
-log=AuditLog(Path('/tmp/synthetic.db'))
+log=AuditLog(Path('/fixture/synthetic.db'))
 for status in STATUSES:
     result=ActionResult('service.status',status,args={{'key':'private-canary'}})
     log.record(result,'demo','synthetic','test',[])
