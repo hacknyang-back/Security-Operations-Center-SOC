@@ -244,3 +244,26 @@ def test_wrong_rule_exposes_miss_and_false_positive():
     result=detection.replay(wrong,detection.training())
     assert result['counts']==dict(tp=0,fp=1,tn=1,fn=1,hold=1,unlabelled=0)
     assert result['precision']==result['recall']==0
+
+
+def test_preexisting_score_kept_on_upgrade(lab):
+    from soc import intelligence
+    c,add=lab
+    iid=incidents.create(c,'legacy','manual','test')
+    incidents.add_evidence(c,iid,[add()],'test')
+    c.execute("DROP TABLE first_risk")
+    c.execute("UPDATE incidents SET risk_score=30,risk_detail='[]'")
+    name=c.execute('PRAGMA database_list').fetchone()[2]
+    reopened=db.open_soc(name)
+    incidents.score(reopened,iid)
+    assert reopened.execute("SELECT score,version FROM first_risk").fetchone()[:]==(30,'legacy')
+    reopened.close()
+
+
+def test_state_index_unsupported_identity(lab):
+    c,_=lab
+    row={'wazuh':{'schema':{'version':'99'},'agent':{'id':'012','name':'node-012'}},
+         'vulnerability':{'id':CVE['value'],'severity':'High','detected_at':'1970-01-01T00:00:00.100Z'},
+         'package':{'name':'demo','version':'1'}}
+    with pytest.raises(ValueError):
+        intelligence.refresh(c,feed(row,fmt='wazuh-inventory/1'),300)

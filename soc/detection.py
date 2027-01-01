@@ -41,6 +41,8 @@ BROAD = DEFAULT.replace("'5710'", "['5710', '5716']")
 
 class Loader(yaml.SafeLoader):
     def construct_mapping(self,node,deep=False):
+        from yaml.nodes import MappingNode
+        require(isinstance(node,MappingNode),"mapping")
         out={}
         for k,v in node.value:
             key=self.construct_object(k)
@@ -114,6 +116,8 @@ class Rule:
 
 def convert(text):
     spec=safe_yaml(text)
+    from .masking import mask
+    require(not mask(text)[1],'sensitive field')
     extra=set(spec)-{'title','id','description','author','date','references','tags','level','status',
                      'falsepositives','logsource','detection','license','modified'}
     require(not extra,'unsupported: '+', '.join(sorted(extra))[:100])

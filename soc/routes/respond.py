@@ -4,7 +4,6 @@ import os
 from urllib.parse import urlparse
 
 import httpx
-import yaml
 from fastapi import APIRouter, Depends, HTTPException
 
 from .. import auth, outbound, soar

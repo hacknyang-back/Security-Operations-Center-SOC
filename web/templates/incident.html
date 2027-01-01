@@ -25,8 +25,9 @@
 {% if inc.corr_rule=='auth_sparse' %}
 <p>{{ _('미등록 계정이 여럿이고 시도 간격이 불규칙합니다. 예약 작업의 계정이 바뀌었을 수도 있습니다. 작업 소유자와 일정을 대조하세요.') }}</p>
 {% else %}<p>{{ _('일치만으로 실제 영향은 확인할 수 없습니다. 원본의 처리 결과와 수집 공백을 확인하세요.') }}</p>{% endif %}
-<p>{{ _('첫 판정') }} {{ initial.score if initial else '?' }} {% if initial %}· {{ initial.at|ts }} · {{ initial.version }}{% endif %}
+<p>{{ _('이전판 저장 점수') if initial and initial.version=='legacy' else _('첫 판정') }} {{ initial.score if initial else '?' }} {% if initial %}· {{ initial.at|ts }} · {{ initial.version }}{% endif %}
 → {{ _('현재 재계산') }} <b>{{ present[0] }}</b> · SOC-09.1</p>
+{% if initial %}<details><summary>{{ _('저장된 가점 근거') }}</summary>{% for k,n,w in initial.factors|fromjson %}<p>{{ _(k) }} +{{ n }} · {{ _(w)|masked }}</p>{% endfor %}</details>{% endif %}
 <details><summary>{{ _('현재 가점 근거') }}</summary>
 {% for k,n,w in present[1] %}<p>{{ _(k) }} +{{ n }} · {{ _(w)|masked }}</p>{% endfor %}
 <p>{{ _('위협 지표와 확인된 취약점은 각각 최대 10점입니다. 점수는 확률이 아닙니다.') }}</p></details>

@@ -58,6 +58,9 @@ def sigma(ctx:Ctx=Depends(need())):
 def replay(ctx:Ctx=Depends(need())):
     mode=ctx.f('mode','sample')
     body=ctx.f('body')
+    if not isinstance(body,str):
+        raise HTTPException(400,'YAML')
+    body=body.replace('\r\n','\n')
     iid=number(ctx.f('iid') or 0)
     base=number(ctx.f('base') or 0)
     if (mode!='sample' or base or iid) and not ctx.can('triage'):
@@ -90,6 +93,9 @@ def replay(ctx:Ctx=Depends(need())):
 @router.post('/sigma/activate')
 def activate(ctx:Ctx=Depends(need('admin'))):
     body=ctx.f('body')
+    if not isinstance(body,str):
+        raise HTTPException(400,'YAML')
+    body=body.replace('\r\n','\n')
     expected=number(ctx.f('expected'))
     expiry=number(ctx.f('expiry'))
     if expiry<=db.now_ms() or sign(ctx,body,expected,expiry)!=ctx.f('ticket'):

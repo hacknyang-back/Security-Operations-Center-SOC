@@ -16,6 +16,7 @@ _lock=threading.Lock()
 
 def load(body):
     pb=safe_yaml(body)
+    require(not any(k.startswith('_') for k in pb),'reserved key')
     errs=soar.validate(pb)
     require(not errs,' / '.join(errs)[:500])
     require(1<=len(pb['steps'])<=48,'steps (1–48)')
@@ -30,6 +31,7 @@ def edit(body,name,order,conditions):
     pb['id']=name
     for i,step in enumerate(pb['steps']):
         text=conditions[i]
+        require(isinstance(text,str),'when missing')
         when=json.loads(text,object_pairs_hook=unique) if text else None
         require(when is None or isinstance(when,dict),'when · JSON object')
         if when!=step.get('when'):

@@ -313,7 +313,18 @@ def open_soc(path, events_path=None):
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
     from . import intelligence, detection
-    c.executescript(SOC_SCHEMA + intelligence.SCHEMA + detection.SCHEMA)
+    c.executescript(SOC_SCHEMA)
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='first_risk'").fetchone():
+        # A legacy score is the last saved value, with no reliable original evaluation time.
+        try:
+            c.executescript("BEGIN IMMEDIATE;"+intelligence.SCHEMA+detection.SCHEMA+"""
+              INSERT OR IGNORE INTO first_risk(iid,at,version,score,factors)
+              SELECT id,0,'legacy',risk_score,risk_detail FROM incidents WHERE risk_detail IS NOT NULL;
+              COMMIT;""")
+        finally:
+            rollback(c)
+    else:
+        c.executescript(intelligence.SCHEMA+detection.SCHEMA)
     _product_upgrade(c)
     # 자동 반입만 있는 대형 DB에서도 빈 수동 반입 목록을 찾기 위해 전체 행을 훑지 않는다.
     c.execute("CREATE INDEX IF NOT EXISTS product_method_time ON product_events(method,occurred DESC,id DESC)")
