@@ -1800,3 +1800,9 @@ def test_builtin_playbook_conflict_explains_remedy(site):
     a = site["admin"]
     r = a.post("/playbooks/save", data={"_csrf": a.csrf, "source": source})
     assert r.status_code == 400 and "기본 제공" in r.text and "id" in r.text
+
+
+def test_dpkg_alert_explains_package_state_without_declaring_compromise():
+    from soc.humanize import say
+    msg = say(dict(rule_groups=",syslog,dpkg,", agent_name="lab", rule_desc="Dpkg (Debian Package) half configured"))
+    assert "lab" in msg and "패키지" in msg and "half configured" in msg

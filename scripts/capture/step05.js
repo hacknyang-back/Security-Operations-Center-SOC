@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { base, session } = require('./lib');
 const out = process.argv[2];
-const only = (process.argv[3] || 'authz,sess,csrf,tls,body,inj,path,ssrf,xss,data,soar,ai,trust,login,off').split(',');
+const only = (process.argv[3] || 'authz,sess,csrf,tls,body,inj,path,ssrf,xss,soar,ai,trust,login,data,off').split(',');
 const ROOT = __dirname + '/../..';
 const U = new URL(base);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -270,7 +270,9 @@ const steps = {
     note('로그인', '잠금 중의 시도가 실제 출발지 주소마다 한 번씩 감사 기록에 남음', aud.join(',') === '127.0.0.3,127.0.0.4', aud.join(','));
     const kept = await get(S.viewer, '/api/health');
     note('로그인', '잠금은 이미 열린 세션을 끊지 않음', kept.status === 200, kept.status);
-    const long = await from('127.0.0.6', 'x'.repeat(5000), 'y'.repeat(100000));
+    const oversized = await from('127.0.0.6', 'x'.repeat(5000), 'y'.repeat(100000));
+    note('로그인', '8 KiB를 넘긴 로그인 본문은 해석하기 전에 거부(413)', oversized.status === 413, oversized.status);
+    const long = await from('127.0.0.6', 'x'.repeat(5000), 'y'.repeat(3000));
     note('로그인', '아주 긴 아이디·비밀번호도 500 없이 401', long.status === 401, long.status);
     if (process.env.S5_WAIT_UNLOCK !== '0') {
       await sleep(Math.max(0, 305000 - (Date.now() - t0)));

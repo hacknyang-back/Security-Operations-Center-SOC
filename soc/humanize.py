@@ -67,6 +67,7 @@ GROUPS = [
     ("authentication_failed", "{src}{host}에 {acct}으로 로그인하려다 실패했습니다"),
     ("authentication_success", "{src}{host}에 {acct}으로 로그인했습니다"),
     ("syscheck", "{host}에서 파일 변화가 감지됐습니다{path}"),
+    ("dpkg", "{host}의 Debian 패키지 상태가 바뀌었습니다: {check}"),
     ("sca", "{host}의 보안 설정 점검 결과: {check}"),
 ]
 
