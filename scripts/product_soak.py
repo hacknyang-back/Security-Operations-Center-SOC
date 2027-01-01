@@ -103,11 +103,11 @@ def instrumented_web():
     web.main()
 
 
-def run(folder, duration, continuous=False, fixed_seconds=0, profile=False):
+def run(folder, duration, continuous=False, fixed_seconds=0, profile=False, port=19479):
     finish = duration+fixed_seconds
     if shutil.disk_usage(folder).free < (10<<30)+(256<<20)+duration*30000:
         raise SystemExit('디스크 여유 부족')
-    tree = Tree('soak','.',folder,19479)
+    tree = Tree('soak','.',folder,port)
     root = Path(tree.dir)
     c, feeds = prepare(tree)
     password = secrets.token_urlsafe(20)+'aA1!'
@@ -205,8 +205,11 @@ if __name__=='__main__':
     parser.add_argument('--continuous',action='store_true')
     parser.add_argument('--fixed-seconds',type=int,default=0)
     parser.add_argument('--profile',action='store_true')
+    parser.add_argument('--port',type=int,default=19479)
     args = parser.parse_args()
+    if not 1024<=args.port<=65535:
+        parser.error('use an unprivileged loopback port')
     if args.fixed_seconds<0 or args.seconds<20:
         parser.error('growth >=20s, fixed >=0s')
     with TemporaryDirectory() as tmp:
-        run(tmp,args.seconds,args.continuous,args.fixed_seconds,args.profile)
+        run(tmp,args.seconds,args.continuous,args.fixed_seconds,args.profile,args.port)

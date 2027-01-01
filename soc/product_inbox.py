@@ -1,6 +1,7 @@
 """관리자가 지정한 로컬 파일만 읽는다. 웹 요청에는 디렉터리나 파일명을 받지 않는다."""
 import hashlib
 import heapq
+import json
 import time
 import logging
 import os
@@ -153,6 +154,27 @@ def chunk(data, offset=0):
     return data[offset:end]
 
 
+def trend(pending, now, delta, phase):
+    """섞인 증감의 추세만 보완한다. 단일 폭주와 진짜 회복을 구분한다."""
+    samples = json.loads(pending['samples']) if pending['samples'] else []
+    samples = [[t,b] for t,b in samples[-39:] if 0<now-t<=18000]
+    samples.append([pending['observed'],delta])
+    changes = [b for _,b in samples]
+    # 대기가 한 번에 5% 이상 줄거나 세 번 연속 감소하면 이전 과부하 이력을 끊는다.
+    if delta<0 and (-delta*20>=pending['remaining'] or
+                    len(changes)>=3 and max(changes[-3:])<0):
+        return 'recovering',None
+    # 가장 큰 증가분 하나를 빼도 순증가해야 한다. 마지막 한 표본의 작은 감소는 허용한다.
+    if sum(changes)>max(changes) and max(changes[-3:])>0:
+        span = now-samples[0][0]
+        rises = sum(b>0 for b in changes)
+        if span>=15000 and rises>=5:
+            phase = 'overloaded'
+        elif span>=9000 and rises>=3 and phase!='overloaded':
+            phase = 'growing'
+    return phase,json.dumps(samples,separators=(',',':'))
+
+
 def pressure(pending, stamp, remaining, progress, now, writing):
     """대기의 시작과 실제로 진행하지 못한 시점을 분리한다. 파일별 관측만 비교한다."""
     same = False
@@ -164,6 +186,7 @@ def pressure(pending, stamp, remaining, progress, now, writing):
     motion = now
     delta = interval = rising = None
     growth = 0
+    window = None
     phase = 'partial' if writing else ('tail' if progress.get('caught_up') else 'delayed')
     if same and pending['observed'] is not None and now>=pending['observed']:
         interval = now-pending['observed']
@@ -184,12 +207,17 @@ def pressure(pending, stamp, remaining, progress, now, writing):
             elif progress.get('unstable') and delta>=0 and pending['growth']:
                 # 무결성 재검증으로 보류한 순회는 증가 증거로 세지도 지우지도 않는다.
                 growth,rising,phase = pending['growth'],pending['rising_since'],pending['phase']
-    return since,(now,motion,delta,interval,growth,rising,phase)
+            if interval and progress.get('advanced'):
+                phase,window = trend(pending,now,delta,phase)
+            elif progress.get('unstable'):
+                window = pending['samples']
+    return since,(now,motion,delta,interval,growth,rising,phase),window
 
 
 def pending_inputs(c, fid, key=None):
-    return c.execute("""SELECT w.*,p.observed,p.motion,p.delta,p.interval_ms,p.growth,p.rising_since,p.phase
+    return c.execute("""SELECT w.*,p.observed,p.motion,p.delta,p.interval_ms,p.growth,p.rising_since,p.phase,t.samples
                         FROM product_wait w LEFT JOIN product_pressure p USING(feed,file_key)
+                        LEFT JOIN product_window t USING(feed,file_key)
                         WHERE w.feed=?""" + (" AND w.file_key=?" if key else ""), (fid,key) if key else (fid,))
 
 
@@ -395,7 +423,7 @@ class Collector:
         cursor = c.execute('SELECT cursor FROM product_progress WHERE feed=?',(fid,)).fetchone()[0]
         prev_faults = self.faults.get(fid,{})
         faults, issues, observed, waiting = {}, [], set(), []
-        pressures = []
+        pressures, windows = [], []
         processed = added = 0
         last = cursor
         deadline = time.monotonic()+min(FEED_SECONDS,max(.15,self.cycle_end-time.monotonic()))
@@ -456,10 +484,12 @@ class Collector:
                             saved = position(c,*key)
                             pos = saved[3] if saved and saved[3]<=st.st_size else 0
                             remaining = st.st_size-pos
-                        since, sample = pressure(pending,stamp,remaining,progress,now,
+                        since, sample, window = pressure(pending,stamp,remaining,progress,now,
                                                  result=='writing' and not progress.get('unstable'))
                         waiting.append((*key,stamp,since,remaining))
                         pressures.append((*key,*sample))
+                        if window:
+                            windows.append((*key,window))
         except OSError:
             self.offline.add(fid)
             return 'read'
@@ -480,6 +510,7 @@ class Collector:
             c.executemany('INSERT INTO product_wait(feed,file_key,stamp,since,remaining) VALUES(?,?,?,?,?)',waiting)
             c.executemany('''INSERT INTO product_pressure(feed,file_key,observed,motion,delta,
                           interval_ms,growth,rising_since,phase) VALUES(?,?,?,?,?,?,?,?,?)''',pressures)
+            c.executemany('INSERT INTO product_window(feed,file_key,samples) VALUES(?,?,?)',windows)
             c.execute('''INSERT INTO product_sample(feed,observed,processed,added) VALUES(?,?,?,?)
                          ON CONFLICT(feed) DO UPDATE SET
                          interval_ms=max(0,excluded.observed-observed),observed=excluded.observed,

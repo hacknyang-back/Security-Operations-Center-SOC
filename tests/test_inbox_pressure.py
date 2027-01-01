@@ -162,3 +162,35 @@ def test_retry_does_not_erase_growing_queue(tmp_path,monkeypatch):
     assert next(inbox.pending_inputs(c,w.feeds[0].id))['phase']=='overloaded'
     assert totals(c)==(1500,0)
     c.close()
+
+
+def test_sawtooth_overload_and_single_burst(tmp_path,monkeypatch):
+    """반초마다 소폭 증감해도 장시간 순증가하면 복구 중이 아니다."""
+    c,cfg,d=setup(tmp_path)
+    monkeypatch.setattr(inbox,'CHUNKS',1)
+    monkeypatch.setattr(inbox,'CHUNK_ROWS',2)
+    p=d/'saw.jsonl'
+    n=0
+    def tick(i,amount):
+        nonlocal n
+        with p.open('ab') as f:
+            for _ in range(amount):
+                n+=1
+                f.write(line(n)[:-1].ljust(320)+b'\n')
+        worker=inbox.Collector(c,cfg)
+        worker.cycle(NOW+i*500)
+        state=next(inbox.pending_inputs(c,worker.feeds[0].id),None)
+        return state['phase'] if state else None
+    assert tick(0,60)=='delayed'
+    for i in range(1,33):
+        phase=tick(i,4 if i%2 else 1)
+    assert phase=='overloaded'
+    for i in range(33,36):
+        phase=tick(i,0)
+    assert phase=='recovering'
+    for i in range(36,75):
+        phase=tick(i,0)
+    assert phase is None and totals(c)==(n,0)
+    for i in range(75,110):
+        assert tick(i,50 if i==75 else (3 if i%2 else 1)) not in ('overloaded','growing')
+    c.close()

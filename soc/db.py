@@ -180,6 +180,10 @@ CREATE TABLE IF NOT EXISTS product_pressure(
   delta INTEGER, interval_ms INTEGER, growth INTEGER NOT NULL, rising_since INTEGER,
   phase TEXT NOT NULL, PRIMARY KEY(feed,file_key),
   FOREIGN KEY(feed,file_key) REFERENCES product_wait(feed,file_key) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS product_window(
+  feed TEXT NOT NULL, file_key TEXT NOT NULL, samples TEXT NOT NULL,
+  PRIMARY KEY(feed,file_key),
+  FOREIGN KEY(feed,file_key) REFERENCES product_pressure(feed,file_key) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS product_sample(
   feed TEXT PRIMARY KEY REFERENCES product_feeds(feed) ON DELETE CASCADE,
   observed INTEGER NOT NULL, interval_ms INTEGER, processed INTEGER NOT NULL, added INTEGER NOT NULL);
