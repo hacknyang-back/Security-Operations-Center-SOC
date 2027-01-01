@@ -1748,3 +1748,22 @@ def test_live_match_opens_only_the_record_evaluated(site):
     assert a.get(url+digest).json()['uid']==row['uid']
     assert v.get(url+digest).status_code==404
     assert a.get(url+'0'*64).status_code==404
+
+
+def test_disconnected_source_links_and_english_reasons(site,monkeypatch):
+    from soc import webcore
+    admin=site['admin']
+    with monkeypatch.context() as m:
+        m.setitem(webcore.state,'wazuh',None)
+        page=admin.get('/sources').text
+        assert 'href="/agents/000"' not in page
+        assert '확인 불가' in page
+    admin.cookies.set('lang','en')
+    try:
+        for path in ('/agents','/rules','/health','/incidents/1'):
+            page=admin.get(path)
+            assert page.status_code==200
+            for label in ('Wazuh API 계정(ro)','MITRE 전술 +','최고 규칙 레벨 +','반복 +'):
+                assert label not in page.text
+    finally:
+        admin.cookies.delete('lang')

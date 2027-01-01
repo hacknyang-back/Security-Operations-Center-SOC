@@ -1,4 +1,10 @@
 {
+"최고 규칙 레벨": "Highest rule level",
+"반복": "Repetition",
+"MITRE 전술": "MITRE tactics",
+"워치리스트 IP": "Watchlist IP",
+"Wazuh API 계정(ro)이 설정되지 않았습니다 (secrets.env)": "Wazuh API account (ro) is not configured (secrets.env)",
+"Wazuh API 계정(ar)이 설정되지 않았습니다 (secrets.env)": "Wazuh API account (ar) is not configured (secrets.env)",
 "외부 피드 자동 갱신": "Automatic external feed sync",
 "판단 보류": "Insufficient evidence",
 "저빈도 인증 가설": "Sparse authentication hypothesis",

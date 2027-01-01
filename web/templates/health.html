@@ -10,7 +10,7 @@
   <div class="kpi {{ 'warn' if mem.SwapTotal - mem.SwapFree > 256 * 1048576 else '' }}"><b>{{ (mem.SwapTotal - mem.SwapFree)|size }}</b><span>{{ _('swap 사용') }} / {{ mem.SwapTotal|size }}</span></div>
   <div class="kpi {{ disk.level }}"><b>{{ disk.pct }}%</b><span>{{ _('디스크 사용 (여유') }} {{ disk.free|size }}) — {{ _('경고 80% / 위험 90%') }}</span></div>
 </div>
-{% if w and w.error %}<p class="err">{{ w.error }}</p>{% endif %}{% if wz_err %}<p class="err">{{ wz_err }}</p>{% endif %}
+{% if w and w.error %}<p class="err">{{ _(w.error) }}</p>{% endif %}{% if wz_err %}<p class="err">{{ _(wz_err) }}</p>{% endif %}
 <div class="cols2">
 <div><h2>{{ _('반입기 (hnsoc-ingest)') }}</h2>
 {% if ingest %}<table class="grid"><thead><tr><th>{{ _('파일') }}</th><th>{{ _('상태') }}</th><th class="r">EPS</th><th class="r">{{ _('아직 안 읽음') }}</th><th class="r">{{ _('누적') }}</th><th class="r">{{ _('오류') }}</th><th>{{ _('마지막 반입') }}</th></tr></thead>
