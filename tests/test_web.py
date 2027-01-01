@@ -1806,3 +1806,12 @@ def test_dpkg_alert_explains_package_state_without_declaring_compromise():
     from soc.humanize import say
     msg = say(dict(rule_groups=",syslog,dpkg,", agent_name="lab", rule_desc="Dpkg (Debian Package) half configured"))
     assert "lab" in msg and "패키지" in msg and "half configured" in msg
+
+
+def test_promote_rejects_incident_id_outside_sqlite_range(site):
+    actor = site["analyst"]
+    before = site["db"].execute("SELECT count(*) FROM incidents").fetchone()[0]
+    for iid in ("9223372036854775808", "9" * 4500):
+        r = actor.post("/explorer/promote", data={"_csrf": actor.csrf, "incident_id": iid, "uid": "synthetic"})
+        assert r.status_code == 400
+    assert site["db"].execute("SELECT count(*) FROM incidents").fetchone()[0] == before

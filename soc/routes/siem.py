@@ -230,7 +230,12 @@ async def promote(ctx: Ctx = Depends(need("triage"))):
         raise HTTPException(400, "이벤트를 하나 이상 선택하세요")
     iid = ctx.f("incident_id")
     if iid:
-        iid = int(iid) if iid.isascii() and iid.isdigit() else 0
+        if not isinstance(iid, str) or not (iid.isascii() and iid.isdigit()):
+            raise HTTPException(400, "incident_id")
+        digits = iid.lstrip("0")
+        if not digits or len(digits) > 19 or int(digits) >= 1 << 63:
+            raise HTTPException(400, "incident_id")
+        iid = int(digits)
         if not ctx.db.execute("SELECT 1 FROM incidents WHERE id=?", (iid,)).fetchone():
             raise HTTPException(404, "사건이 없습니다")
     else:
