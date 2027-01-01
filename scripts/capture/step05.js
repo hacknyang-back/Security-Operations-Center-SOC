@@ -83,16 +83,7 @@ async function account(admin, name) {
 
 // ---- 경로 목록: 소스에서 읽는다(경로가 늘면 점검도 따라 늘도록) ----
 function routes() {
-  const files = ['soc/web.py', ...fs.readdirSync(ROOT + '/soc/routes').filter(f => f.endsWith('.py')).map(f => 'soc/routes/' + f)];
-  const list = [];
-  for (const f of files) {
-    const src = fs.readFileSync(`${ROOT}/${f}`, 'utf8');
-    for (const m of src.matchAll(/@(?:router|app)\.(get|post)\("([^"]+)"[^\n]*\n(?:async )?def \w+\(([^\n]*)/g)) {
-      const n = m[3].match(/need\(("?)(\w*)\1\)/);
-      list.push({ method: m[1].toUpperCase(), path: m[2], perm: n ? (n[2] || 'read') : null });
-    }
-  }
-  return list;
+  return JSON.parse(sh('python3', [ROOT + '/scripts/security/route_inventory.py']));
 }
 const RANK = { viewer: 0, analyst: 1, admin: 2 }, NEEDS = { read: 0, triage: 1, respond: 1, admin: 2 };
 // 바뀌면 안 되는 것의 지문: 감사·세션을 뺀 모든 표의 내용 해시(값은 찍지 않는다)
