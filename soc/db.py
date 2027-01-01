@@ -312,7 +312,8 @@ def open_soc(path, events_path=None):
     c = _connect(path, sync="FULL")
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
-    c.executescript(SOC_SCHEMA)
+    from . import intelligence
+    c.executescript(SOC_SCHEMA + intelligence.SCHEMA)
     _product_upgrade(c)
     # 자동 반입만 있는 대형 DB에서도 빈 수동 반입 목록을 찾기 위해 전체 행을 훑지 않는다.
     c.execute("CREATE INDEX IF NOT EXISTS product_method_time ON product_events(method,occurred DESC,id DESC)")

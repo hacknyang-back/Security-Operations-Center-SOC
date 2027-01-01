@@ -6,7 +6,7 @@ from datetime import datetime
 
 from . import store
 from .db import now_ms, rollback
-from .humanize import CVE_RE
+from . import intelligence
 from .masking import mask
 from .normalize import fields, loads, same_ip
 
@@ -105,10 +105,12 @@ def users_of(j, f):
     return {str(v) for v in (f["user"], data.get("dstuser") and data.get("srcuser")) if v}
 
 
-def score(c, incident_id):
+def score(c, incident_id, *, persist=True, at=None):
     """설명 가능한 위험 점수 = 근거 항목 점수의 합. 각 항목은 (요인, 점수, 이유)로 저장·표시한다."""
     ev = c.execute("SELECT snapshot, kind FROM evidence WHERE incident_id=?", (incident_id,)).fetchall()
-    levels, agents, users, ips, tactics, alerts, cves = [], set(), set(), set(), set(), 0, set()
+    at = now_ms() if at is None else at
+    connected = c.execute("SELECT 1 FROM intel_sources WHERE issued<=? AND expires>? LIMIT 1", (at,at)).fetchone()
+    levels, agents, users, ips, tactics, alerts, indicators = [], set(), set(), set(), set(), 0, set()
     for e in ev:
         j = loads(e["snapshot"])
         rule, data, f = _dict(j.get("rule")), _dict(j.get("data")), fields(j)
@@ -117,8 +119,8 @@ def score(c, incident_id):
             levels.append(rule.get("level") if isinstance(rule.get("level"), int) else 0)
             tactic = _dict(rule.get("mitre")).get("tactic")
             tactics.update(t for t in ([tactic] if isinstance(tactic, str) else tactic if isinstance(tactic, list) else ()) if isinstance(t, str))
-            if _dict(_dict(data.get("sca")).get("check")).get("result") != "passed":  # 통과한 설정 점검이 인용한 CVE는 취약점이 아니다
-                cves.update(CVE_RE.findall(e["snapshot"]))
+            if connected:
+                intelligence.observe(j, f, indicators)
         agents.add(str(f["agent_name"]))
         users.update(users_of(j, f))
         ips.update(v for v in (f["src_ip"], f["dst_ip"]) if v and isinstance(v, str))
@@ -136,9 +138,14 @@ def score(c, incident_id):
         if (same_ip(w["value"]) if w["type"] == "ip" else w["value"]) in hit:
             name = {"asset": "자산 중요도", "user": "주요 사용자", "ip": "워치리스트 IP"}[w["type"]]
             items.append((name, w["weight"], f"{w['value']} — {w['label'] or '워치리스트'}"))
-    if cves:
-        items.append(("취약점", 10, "증거 경보에 나온 CVE: " + ", ".join(sorted(cves)[:5])))
+    if connected:
+        items.extend(intelligence.contributions(c, indicators, at))
     total = sum(i[1] for i in items)
+    if not persist:
+        return total, items
+    if ev:
+        c.execute("INSERT OR IGNORE INTO first_risk VALUES(?,?,?,?,?)",
+                  (incident_id, at, intelligence.VERSION, total, json.dumps(items,ensure_ascii=False)))
     sev = "critical" if total >= 90 else "high" if total >= 65 else "medium" if total >= 40 else "low"
     c.execute("UPDATE incidents SET risk_score=?, risk_detail=?, severity=?, updated=? WHERE id=?",
               (total, json.dumps(items, ensure_ascii=False), sev, now_ms(), incident_id))
