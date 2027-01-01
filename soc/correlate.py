@@ -5,7 +5,7 @@ import sqlite3
 import threading
 import time
 
-from . import auth, incidents, related, store
+from . import auth, incidents, related, store, detection
 from .db import now_ms
 from .normalize import same_ip
 from .related import AUTH_FAIL, SUCCESS_RULES, groups, is_fail, is_success
@@ -53,6 +53,20 @@ def _not_just_an_update(c, a, members, lo, at):
     return any(not {"dpkg", "yum", "syscheck"} & set(groups(m)) for m in members)
 
 
+def _sparse_key(a):
+    # Deliberately narrower than multi-host volume correlation.
+    return ("sparse:"+str((a["agent_id"],a["agent_name"],a["src_ip"])),
+            "agent_id=? AND agent_name=? AND src_ip=?", [a["agent_id"],a["agent_name"],a["src_ip"]])
+
+
+def _irregular(c, a, members, lo, at):
+    if not detection.sparse(members):
+        return False
+    _,cond,args = _sparse_key(a)
+    return not c.execute(f"SELECT 1 FROM ev.events WHERE {cond} AND test=0 AND kind='alert' "
+                         f"AND ts BETWEEN ? AND ? AND {_success_sql} LIMIT 1",[*args,lo,at]).fetchone()
+
+
 # 각 규칙: match(경보) → 평가 대상인가, key(경보) → (묶음 키, SQL 조건, 파라미터), members → 같은 묶음의 구성원 조건
 # distinct: 건수가 아니라 이 칸의 서로 다른 값을 센다. fresh: 다른 사건에 이미 들어간 경보는 세지 않는다. ok: 센 것을 마지막으로 한 번 더 본다
 RULES = [
@@ -79,6 +93,10 @@ RULES = [
      "match": lambda a: (a["rule_level"] or 0) >= 7 and "sca" not in groups(a),
      "key": _host_key, "ok": _not_just_an_update,
      "members": "rule_level>=7 AND ifnull(rule_groups,'') NOT LIKE '%,sca,%'"},
+    {"id": "auth_sparse", "name": "비정기적인 미등록 계정 시도 · 조사 후보", "window":86400,
+     "threshold":3, "fresh":True, "desc":"한 자산·출발지에서 24시간 안에 없는 계정 3개 이상, 간격 불규칙, 성공 관측 없음",
+     "match": lambda a: a["rule_id"]=="5710" and is_fail(a) and all(a[k] for k in ("src_ip","user","agent_id","agent_name")),
+     "key":_sparse_key, "members":"rule_id='5710' AND user IS NOT NULL AND "+_fail_sql, "ok":_irregular},
 ]
 AUTH = [r["id"] for r in RULES if r["id"].startswith("auth_")]      # 같은 출발지의 인증 계열은 한 공격이다
 _AUTH_IN = "corr_rule IN (" + ",".join(f"'{x}'" for x in AUTH) + ")"
@@ -159,7 +177,7 @@ def _judge(c, r, a, end, key, cond, params, stale):
                     [lo, at, max(a["id"], end["id"])] + params)
     if r.get("fresh") and c.execute("SELECT 1 FROM alert_state WHERE uid=? AND incident_id IS NOT NULL AND incident_id IS NOT ?", (a["uid"], own and own["id"])).fetchone():
         return None      # 앞의 규칙이 이미 사건에 넣었다
-    members = c.execute(f"SELECT id, uid, rule_id, src_ip, rule_groups {within} ORDER BY ts DESC LIMIT {MEMBERS}", args).fetchall()
+    members = c.execute(f"SELECT id, uid, rule_id, src_ip, rule_groups, user, ts {within} ORDER BY ts DESC LIMIT {MEMBERS}", args).fetchall()
     kind = r.get("distinct")
     n = len({m[kind] for m in members}) if kind else len(members)
     if kind and len(members) == MEMBERS and n < r["threshold"] and not any(m[kind] == a[kind] and m["id"] < a["id"] for m in members):
@@ -307,6 +325,7 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
         cursor = restart
     rows, stale, hops = store.alerts_after(c, cursor, limit), set(), None
     seen, late = auth.setting(c, "corr_seen_ts") or 0, []
+    eligible = []
     for a in rows:
         before, seen = seen, max(seen, a["ts"])
         if a["test"]:
@@ -318,6 +337,7 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
                 c.execute("UPDATE suppressions SET hits=hits+1 WHERE id=?", (s["id"],))   # 같은 경보를 다시 처리해도 한 번만 센다
             continue
         try:
+            eligible.append(a)
             hits = evaluate(c, a, stale, before)
             if related.is_login(a):
                 hops = hops or Hops(c, rows, agents, seen)      # 로그인 성공이 있는 주기에만 읽는다
@@ -337,6 +357,7 @@ def run_once(c, on_incident=None, limit=2000, agents=()):
                     on_incident(c, iid)
                 except Exception:
                     log.exception("on_incident hook failed for incident %s", iid)
+    detection.apply(c, eligible)
     if late:
         hops = hops or Hops(c, rows, agents, seen)
         stale.update(hops.again(min(late), rows[-1]["id"]))

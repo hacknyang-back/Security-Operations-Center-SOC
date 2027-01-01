@@ -110,3 +110,70 @@ def test_wazuh_finding_and_other_indicators(lab):
     incidents.add_evidence(c,iid,[uid],'test')
     total,items=incidents.score(c,iid,at=300)
     assert total==40 and 'lab.example' in str(items) and 'a'*64 in str(items)
+
+from soc import detection
+
+
+@pytest.mark.parametrize("name,rr,aa,mm,ids,truth",HOLDOUT)
+def test_sparse_holdout(lab,name,rr,aa,mm,ids,truth):
+    c,add=lab
+    uids=[add(i,*row) for i,row in enumerate(zip(rr,aa,mm,ids))]
+    correlate.run_once(c)
+    correlate.run_once(c)
+    cases=c.execute("SELECT id FROM incidents").fetchall()
+    assert len(cases)==int(truth=='investigate')
+    if cases:
+        assert {r[0] for r in c.execute('SELECT event_uid FROM evidence')}==set(uids)
+
+
+@pytest.mark.parametrize('bad',["User|re: x","User|all: x","foo: x","User: '*'","User: null",
+                                "User: &anchor x","User: [A, *anchor]","User: 42","User: x\n        User: y"])
+def test_sigma_rejected(bad):
+    with pytest.raises(ValueError):
+        detection.convert(detection.DEFAULT.replace("rule.id: '5710'",bad))
+
+
+def test_sigma_replay_versions_live_and_duplicate(lab):
+    c,add=lab
+    broad=detection.convert(detection.BROAD)
+    narrow=detection.convert(detection.DEFAULT)
+    a,b=[detection.replay(rule,detection.training()) for rule in (broad,narrow)]
+    assert a['counts']==dict(tp=1,fp=1,fn=0,tn=1,hold=1,unlabelled=0)
+    assert b['counts']==dict(tp=1,fp=0,fn=0,tn=2,hold=1,unlabelled=0)
+    rev=detection.activate(c,detection.BROAD,'admin',0)
+    with pytest.raises(ValueError):
+        detection.activate(c,detection.DEFAULT,'admin',0)
+    rev2=detection.activate(c,detection.DEFAULT,'admin',rev)
+    detection.activate(c,detection.DEFAULT.replace('SSH review','Other'),'admin',0)
+    add(1)
+    add(2,'5716')
+    correlate.run_once(c)
+    auth.set_setting(c,"corr_cursor",0)
+    correlate.run_once(c)
+    assert c.execute('select count(distinct uid),count(*) from detection_matches').fetchone()[:]==(1,2)
+    assert c.execute('select count(*) from incidents').fetchone()[0]==0
+    detection.activate(c,detection.BROAD,'admin',rev2)
+    assert c.execute('select count(*) from detection_rules where active').fetchone()[0]==2
+
+
+def test_history_replay_is_read_only_and_checks_integrity(lab):
+    c,add=lab
+    iid=incidents.create(c,'replay','manual','test')
+    incidents.add_evidence(c,iid,[add(),add(1,'5716')],'test')
+    incidents.set_status(c,iid,'closed','test','false_positive','fixture')
+    n=c.total_changes
+    data=detection.historical(c,iid)
+    rule=detection.convert(detection.DEFAULT)
+    report=detection.replay(rule,data)
+    assert report['counts']['fp']==1 and report['rows'][0]['hit']==['1']
+    assert c.total_changes==n
+    c.execute("UPDATE evidence SET snapshot='{}'")
+    with pytest.raises(ValueError,match='integrity'):
+        detection.historical(c,iid)
+
+
+def test_logic_and_hold():
+    r=detection.convert(detection.DEFAULT.replace('    condition: selection',
+        '    service_account:\n        User|startswith: batch\n    condition: selection and not service_account'))
+    for user,decision in [('BATCH2',False),('temp',True),(None,None)]:
+        assert r.check(dict(rule_id='5710',user=user))[0] is decision
