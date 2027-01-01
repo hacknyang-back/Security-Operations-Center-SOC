@@ -9,7 +9,7 @@
       "SEVERITY.LOW": 92,
       "SEVERITY.MEDIUM": 62,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 11203,
+      "loc": 11207,
       "nosec": 0,
       "skipped_tests": 0
     }
@@ -1177,7 +1177,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 637,
+      "line_number": 645,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",
@@ -1185,7 +1185,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 712,
+      "line_number": 720,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",
@@ -1193,7 +1193,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 782,
+      "line_number": 790,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",
@@ -1201,7 +1201,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 798,
+      "line_number": 806,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",
@@ -1209,7 +1209,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 804,
+      "line_number": 812,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",
@@ -1217,7 +1217,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 876,
+      "line_number": 884,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",
@@ -1225,7 +1225,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 880,
+      "line_number": 888,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",
@@ -1233,7 +1233,7 @@
     },
     {
       "filename": "soc/store.py",
-      "line_number": 882,
+      "line_number": 890,
       "test_id": "B608",
       "test_name": "hardcoded_sql_expressions",
       "issue_severity": "MEDIUM",

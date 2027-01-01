@@ -589,17 +589,25 @@ def sources(c, now=None):
     24시간 창 안의 온전한 시간은 시간별 집계(source_hours)에서, 창의 앞쪽 끝이 잘라 낸 한 시간 조각만 로그에서 센다. 숫자는 sources_scan과 같다."""
     now = now or int(time.time() * 1000)
     t24, t1 = now - 86400_000, now - 3600_000
-    h24, h1 = -(-t24 // 3600_000), -(-t1 // 3600_000)   # 창 안에 통째로 드는 첫 시간
+    # Only the 1h boundary can reuse a whole bucket when the excluded
+    # prefix is empty. At 24h, retention may have removed that prefix from
+    # events while leaving its counts in the summary until the next hour.
+    # Probe and read in one statement so a late insert cannot race the check.
+    h24 = -(-t24 // 3600_000)
+    floor, part = divmod(t1, 3600_000)
     try:
         return c.execute(
+            "WITH bounds(h1) AS (SELECT CASE WHEN EXISTS("
+            "SELECT 1 FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<? AND test=0) THEN ? ELSE ? END) "
             "SELECT nullif(agent_id,x'') agent_id, agent_name, nullif(location,x'') location, decoder, max(last_ts) last_ts,"
             " sum(n) n24, sum(n>0) hours, sum(n1h) n1h, sum(alerts) alerts FROM ("
-            "SELECT agent_id, location, agent_name, decoder, last_ts, n, iif(hour>=?,n,0) n1h, alerts FROM ev.source_hours WHERE hour>=?"
+            "SELECT agent_id, location, agent_name, decoder, last_ts, n, iif(hour>=(SELECT h1 FROM bounds),n,0) n1h, alerts FROM ev.source_hours WHERE hour>=?"
             " UNION ALL SELECT ifnull(agent_id,x''), ifnull(location,x''), agent_name, decoder, max(ts), count(*), 0, sum(kind='alert')"
             " FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<? AND test=0 GROUP BY agent_id, location"
             " UNION ALL SELECT ifnull(agent_id,x''), ifnull(location,x''), NULL, NULL, 0, 0, count(*), 0"
-            " FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<? AND test=0 GROUP BY agent_id, location"
-            ") GROUP BY 1, 3 ORDER BY 1, n24 DESC", (h1, h24, t24, h24 * 3600_000, t1, h1 * 3600_000)).fetchall()
+            " FROM ev.events INDEXED BY ev_ts WHERE ts>=? AND ts<(SELECT h1*3600000 FROM bounds) AND test=0 GROUP BY agent_id, location"
+            ") GROUP BY 1, 3 ORDER BY 1, n24 DESC",
+            (floor * 3600_000, t1, floor + bool(part), floor, h24, t24, h24 * 3600_000, t1)).fetchall()
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e):
             raise
