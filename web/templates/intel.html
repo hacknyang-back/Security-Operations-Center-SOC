@@ -12,7 +12,7 @@
 <h2>{{ _('공급원별 전체 자료 갱신') }}</h2>
 <p>{{ _('더 최신인 파일로 같은 공급원의 전체 목록을 교체합니다. 빠진 항목은 삭제됩니다. 출처를 먼저 확인하세요. 시각은 UTC epoch 밀리초입니다.') }}</p>
 <label>JSON <input type="file" accept=".json" data-load="intel-input"></label>
-<label>soc-intel/1 · wazuh-findings/1<textarea name="body" id="intel-input" required rows="8" spellcheck="false" placeholder='{"format":"soc-intel/1","source":"training","basis":"reviewed","issued":{{ now }},"expires":{{ now+86400000 }},"items":[{"type":"ip","value":"192.0.2.12","state":"active"}]}'></textarea></label>
+<label>soc-intel/1 · wazuh-findings/1 · wazuh-inventory/1<textarea name="body" id="intel-input" required rows="8" spellcheck="false" placeholder='{"format":"soc-intel/1","source":"training","basis":"reviewed","issued":{{ now }},"expires":{{ now+86400000 }},"items":[{"type":"ip","value":"192.0.2.12","state":"active"}]}'></textarea></label>
 <button class="primary">{{ _('검증 후 교체') }}</button></form>
 <script src="/static/observation.js?v={{ asset }}" defer></script>{% endif %}
 <section class="panel"><h2>{{ _('최근 관측 100건') }}</h2>

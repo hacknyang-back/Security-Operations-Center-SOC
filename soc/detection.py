@@ -18,8 +18,8 @@ CREATE TABLE IF NOT EXISTS detection_rules(
  matched INTEGER DEFAULT 0, elapsed_us INTEGER DEFAULT 0, recent INTEGER);
 CREATE UNIQUE INDEX IF NOT EXISTS one_revision ON detection_rules(family) WHERE active=1;
 CREATE TABLE IF NOT EXISTS detection_matches(
- uid TEXT, ts INTEGER, revision INTEGER REFERENCES detection_rules, reason TEXT, evaluated INTEGER,
- PRIMARY KEY(uid,ts,revision)) WITHOUT ROWID;
+ uid TEXT, ts INTEGER, revision INTEGER REFERENCES detection_rules, reason TEXT, evaluated INTEGER, digest TEXT,
+ PRIMARY KEY(uid,ts,revision,digest)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS matches_time ON detection_matches(evaluated DESC);
 CREATE TABLE IF NOT EXISTS playbook_history(
  revision INTEGER PRIMARY KEY, name TEXT, body TEXT, actor TEXT, created INTEGER);
@@ -63,7 +63,11 @@ def safe_yaml(text):
             if isinstance(e,(yaml.events.MappingEndEvent,yaml.events.SequenceEndEvent)):
                 depth-=1
             require(depth<=10,'YAML depth > 10')
-        obj=yaml.load(text,Loader=Loader)
+        loader=Loader(text)
+        try:
+            obj=loader.get_single_data()
+        finally:
+            loader.dispose()
         require(isinstance(obj,dict),'YAML mapping')
         json.dumps(obj,allow_nan=False,ensure_ascii=False).encode()
         return obj
@@ -202,6 +206,7 @@ def apply(c,rows):
         return
     now=db.now_ms()
     records=[dict(r) for r in rows]
+    digests={}
     for rid,rule in rules:
         start=time.perf_counter_ns()
         hits=[]
@@ -209,12 +214,19 @@ def apply(c,rows):
         for r in records:
             matched,why=rule.check(r)
             if matched:
-                hits.append((r['uid'],r['ts'],rid,why,now))
+                if r['id'] not in digests:
+                    raw=c.execute("SELECT raw FROM ev.events WHERE id=? AND uid=? AND ts=?",
+                                  (r['id'],r['uid'],r['ts'])).fetchone()
+                    if raw is None:
+                        skipped+=1
+                        continue
+                    digests[r['id']]=hashlib.sha256(raw[0].encode()).hexdigest()
+                hits.append((r['uid'],r['ts'],rid,why,now,digests[r['id']]))
             skipped+=matched is None
         elapsed=(time.perf_counter_ns()-start)//1000
         c.execute('BEGIN IMMEDIATE')
         try:
-            n=c.executemany('INSERT OR IGNORE INTO detection_matches VALUES(?,?,?,?,?)',hits).rowcount
+            n=c.executemany('INSERT OR IGNORE INTO detection_matches VALUES(?,?,?,?,?,?)',hits).rowcount
             c.execute("""UPDATE detection_rules SET checked=checked+?, missed=missed+?, matched=matched+?,
                        elapsed_us=elapsed_us+?, recent=coalesce(?,recent) WHERE id=?""",
                       (len(rows),skipped,n,elapsed,now if n else None,rid))
@@ -260,3 +272,8 @@ def historical(c,iid=0):
         truth={'true_positive':True,'false_positive':False,'benign':False}.get(inc['classification'])
         cases.append((ident,truth,rows))
     return cases
+
+def evidence_matches(c,iid):
+    return c.execute("""SELECT DISTINCT d.family,d.id,m.reason FROM evidence e
+                    JOIN detection_matches m ON e.event_uid=m.uid AND e.event_ts=m.ts AND e.sha256=m.digest
+                    JOIN detection_rules d ON d.id=m.revision WHERE e.incident_id=? LIMIT 20""",(iid,)).fetchall()

@@ -37,10 +37,10 @@ def lab(ctx,**data):
     if ctx.can('triage'):
         rules=ctx.db.execute('SELECT * FROM detection_rules ORDER BY active DESC,id DESC LIMIT 60').fetchall()
         matches=ctx.db.execute("""WITH recent AS (
-            SELECT uid,ts,revision,reason,evaluated FROM detection_matches ORDER BY evaluated DESC LIMIT 200)
+            SELECT uid,ts,revision,reason,evaluated,digest FROM detection_matches ORDER BY evaluated DESC LIMIT 200)
             SELECT m.uid,m.ts,group_concat(m.revision || ' · ' || m.reason,' / ') reasons,
-                   (SELECT min(incident_id) FROM evidence WHERE event_uid=m.uid AND event_ts=m.ts) iid
-            FROM recent m GROUP BY uid,ts ORDER BY max(evaluated) DESC LIMIT 30""").fetchall()
+                   (SELECT min(incident_id) FROM evidence WHERE event_uid=m.uid AND event_ts=m.ts AND sha256=m.digest) iid
+            FROM recent m GROUP BY uid,ts,digest ORDER BY max(evaluated) DESC LIMIT 30""").fetchall()
     return render(ctx,'sigma.html',rules=rules,matches=matches,fields=engine.FIELDS,**data)
 
 

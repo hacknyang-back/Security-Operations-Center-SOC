@@ -57,18 +57,28 @@ def value(kind,s):
     return s.lower()
 
 
-def finding(x):
+def finding(x,inventory=False):
     # Elastic/OpenSearch hit or an individual Wazuh finding from a trusted offline export.
     x=x.get('_source',x)
-    action=_get(x,'event.action')
-    state={'vulnerability-detected':'active','vulnerability-resolved':'resolved'}.get(action)
-    require(state and (state=='resolved' or _get(x,'vulnerability.severity') in
+    agent=_get(x,'wazuh.agent') or x.get('agent')
+    if _get(x,'wazuh.agent'):
+        require(_get(x,'wazuh.schema.version') in (None,'1.0.0') and 'agent' not in x,'schema')
+    if inventory:
+        require(not _get(x,'event.action'),'state document')
+        state='active'
+        t=x['vulnerability']['detected_at']
+    else:
+        action=_get(x,'event.action')
+        state={'vulnerability-detected':'active','vulnerability-resolved':'resolved'}.get(action)
+        t=x['@timestamp']
+    if state=='active' and (_get(x,'vulnerability.severity')=='-' or _get(x,'vulnerability.score.base')==-1):
+        state='unknown'
+    require(state and (state!='active' or _get(x,'vulnerability.severity') in
                        ('Low','Medium','High','Critical')),'finding action or severity')
-    stamp=datetime.fromisoformat(x['@timestamp'].removesuffix('Z')+'+00:00'
-                                 if x['@timestamp'].endswith('Z') else x['@timestamp'])
+    stamp=datetime.fromisoformat(t.removesuffix('Z')+'+00:00' if t.endswith('Z') else t)
     require(stamp.tzinfo,'timezone')
-    return dict(type='cve',value=x['vulnerability']['id'],state=state,asset=x['agent']['id'],
-                host=x['agent']['name'],package=x['package']['name'],version=x['package']['version'],
+    return dict(type='cve',value=x['vulnerability']['id'],state=state,asset=agent['id'],
+                host=agent['name'],package=x['package']['name'],version=x['package']['version'],
                 observed=int(stamp.timestamp()*1000))
 
 
@@ -77,7 +87,7 @@ def parse(raw,now):
     try:
         doc=json.loads(raw,object_pairs_hook=unique)
         require(isinstance(doc,dict) and set(doc)=={'format','source','issued','expires','basis','items'}
-                and doc['format'] in ('soc-intel/1','wazuh-findings/1'),'format')
+                and doc['format'] in ('soc-intel/1','wazuh-findings/1','wazuh-inventory/1'),'format')
         src=token(doc['source'])
         start,end=doc['issued'],doc['expires']
         require(type(start) is type(end) is int and 0<start<=now<end<=start+90*86400000,'time')
@@ -85,8 +95,8 @@ def parse(raw,now):
         records={}
         for i,x in enumerate(doc['items'],1):
             require(isinstance(x,dict),'object')
-            if doc['format']=='wazuh-findings/1':
-                x=finding(x)
+            if doc['format']!='soc-intel/1':
+                x=finding(x,doc['format']=='wazuh-inventory/1')
             k,state=x['type'],x['state']
             if k=='cve':
                 require(set(x)=={'type','state','value','asset','host','package','version','observed'},'CVE fields')

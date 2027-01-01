@@ -51,5 +51,5 @@
 <span>{{ (_('활성')) if r.active else '—' }} · {{ r.matched }} / {{ r.checked }} / {{ r.missed }} · {{ r.elapsed_us }} μs · {{ r.recent|ts if r.recent else '—' }}</span>
 {% if r.active and can('admin') %}<form method="post" action="/sigma/pause">{{ csrf_field }}<button name="revision" value="{{ r.id }}">{{ _('일시정지') }}</button></form>{% endif %}</div>{% endfor %}
 <h2>{{ _('SOC 일치 기록 · 최근 30건') }}</h2>
-{% for r in matches %}<p>{{ r.ts|ts }} · {{ r.reasons }} {% if r.iid %}<a href="/incidents/{{ r.iid }}">#{{ r.iid }}</a>{% else %}<a href="/api/events/{{ r.uid|urlencode }}">{{ _('경보') }}</a>{% endif %}</p>{% else %}<p>—</p>{% endfor %}</section>{% endif %}
+{% for r in matches %}<p>{{ r.ts|ts }} · {{ r.reasons }} {% if r.iid %}<a href="/incidents/{{ r.iid }}">#{{ r.iid }}</a>{% else %}<a href="/alerts">{{ _('경보') }}</a>{% endif %}</p>{% else %}<p>—</p>{% endfor %}</section>{% endif %}
 {% endblock %}

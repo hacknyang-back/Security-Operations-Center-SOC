@@ -22,6 +22,10 @@ const heap=async()=>{if(!cdp)return;await cdp.send('HeapProfiler.collectGarbage'
 const stats=async()=>console.log(await heap(),await p.evaluate(()=>{const entries=performance.getEntriesByType('resource').concat(performance.getEntriesByType('navigation'));return [location.pathname,entries.length,entries.reduce((s,r)=>s+r.transferSize,0),entries.filter(r=>r.name.includes('academy')).length]}));
 const goto=async url=>{let r=await p.goto(url);assert.equal(r.status(),200,url)};
 const click=async(op,page=p)=>{await Promise.all([page.waitForNavigation(),page.click('[data-op='+op+']')]);assert(await page.locator('#academy').count())};
+if (process.argv.includes('--detection')) {
+ await require('./detection')(p,await login('tutor'));
+ return;
+}
 if (process.argv.includes('--views')) {
  const views = require('./academy_views');
  await views.screens({page:p, home, base, engine, goto, click, stats});

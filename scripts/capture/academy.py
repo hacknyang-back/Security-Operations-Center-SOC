@@ -39,6 +39,8 @@ def run(tmp, engine):
         tree.start('web')
         command = ['node', 'scripts/capture/academy.js', engine]
         data = None
+        if "--detection" in sys.argv:
+            command.append("--detection")
         if '--views' in sys.argv:
             from tests.test_products import EVE, NFT, LAC, REPORT
             command.append('--views')

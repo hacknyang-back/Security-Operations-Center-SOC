@@ -211,3 +211,36 @@ def test_sparse_becomes_volume_without_a_second_incident(lab,times,expected):
     correlate.run_once(c)
     assert [r[0] for r in c.execute("SELECT corr_rule FROM incidents")]==[expected]
     assert c.execute("SELECT count(*) FROM evidence").fetchone()[0]==25
+
+
+def test_state_index_identity_and_pending(lab):
+    c,add=lab
+    row=dict(wazuh={'agent':{'id':'012','name':'node-012'},'schema':{'version':'1.0.0'}},
+             vulnerability=dict(id=CVE['value'],severity='High',detected_at='1970-01-01T00:00:00.100Z'),
+             package=dict(name='demo',version='1.2'))
+    intelligence.refresh(c,feed({'_source':row},fmt='wazuh-inventory/1'),300)
+    iid=incidents.create(c,'review','manual','test')
+    incidents.add_evidence(c,iid,[add()],'test')
+    assert incidents.score(c,iid,at=300)[0]==30
+    row['vulnerability']['severity']='-'
+    intelligence.refresh(c,feed(row,fmt='wazuh-inventory/1',issued=299),300)
+    assert incidents.score(c,iid,at=300)[0]==20
+
+
+def test_same_alert_id_and_time_cannot_transfer_rule(lab):
+    c,add=lab
+    detection.activate(c,detection.DEFAULT,'admin',0)
+    uid=add()
+    correlate.run_once(c)
+    iid=incidents.create(c,'check','manual','test')
+    incidents.add_evidence(c,iid,[uid],'test')
+    assert len(detection.evidence_matches(c,iid))==1
+    c.execute("UPDATE evidence SET sha256='changed' WHERE incident_id=?",(iid,))
+    assert not detection.evidence_matches(c,iid)
+
+
+def test_wrong_rule_exposes_miss_and_false_positive():
+    wrong=detection.convert(detection.DEFAULT.replace('5710','5716'))
+    result=detection.replay(wrong,detection.training())
+    assert result['counts']==dict(tp=0,fp=1,tn=1,fn=1,hold=1,unlabelled=0)
+    assert result['precision']==result['recall']==0
