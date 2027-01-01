@@ -3,6 +3,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 async function screens({page, home, base, engine, goto, click, stats}) {
+  await goto('/integrations/events');
+  assert.equal(await page.locator('form[action$="/control"],form[action$="/preview"]').count(),0);
+  const csrf = await page.getAttribute('meta[name="csrf"]','content');
+  const denied = await page.request.post('/integrations/events/control',{
+    form:{_csrf:csrf,operation:'pause'},headers:{Origin:base}
+  });
+  assert.equal(denied.status(),403);
+  console.log('viewer control denied PASS');
   await goto('/alerts');
   await stats();
   assert.equal(await page.evaluate(() =>
@@ -128,6 +136,28 @@ async function imports(page) {
   await page.click('a[href*="?source="]');
   assert((await page.innerText('main')).includes('automatic-node'));
   console.log('automatic imports PASS');
+  const input = process.env.INBOX+'/audit.json';
+  const publish = body => {
+    fs.writeFileSync(input+'.tmp',body);
+    fs.renameSync(input+'.tmp',input);
+  };
+  const waitFor = async text => {
+    for(let i=0;i<12;i++){
+      await page.reload();
+      const body=await page.innerText('main');
+      assert(!body.includes('audit.json') && !body.includes('private-canary'));
+      if(body.includes(text)) return;
+      await page.waitForTimeout(1000);
+    }
+    assert.fail(text);
+  };
+  publish('{"private-canary":');
+  await waitFor('형식 오류');
+  sample.items[0].id += 100;
+  sample.items[0].target = 'recovered-node';
+  publish(JSON.stringify(sample));
+  await waitFor('recovered-node');
+  console.log('invalid file recovery PASS');
   for (const width of [320,390,768,1366,1920,1093,911,683]) {
     await page.setViewportSize({width, height:850});
     for (const route of [path,path+'?id=1','/alerts','/incidents/1?tab=timeline']) {
@@ -145,8 +175,8 @@ async function imports(page) {
         await page.goto(path);
         const panel = await page.innerText('main');
         const labels = lang==='ko'
-          ? ['자동 파일 수집','최근 확인','마지막 신규 이벤트 반입','마지막 처리 위치 갱신','최근 처리 지연']
-          : ['Automatic file collection','Last check','Last new event import','Last processing advance','Latest receipt lag'];
+          ? ['자동 파일 수집','최근 확인','마지막 신규 이벤트 반입','마지막 처리 위치 갱신','최근 처리 지연','최근 처리 속도','마지막 신규 묶음의 최근 발생']
+          : ['Automatic file collection','Last check','Last new event import','Last processing advance','Latest receipt lag','Recent processing rate','Latest occurrence in last new batch'];
         for (const label of labels) assert(panel.includes(label),label);
         assert(!panel.includes('audit.json') && !panel.includes('private-canary'));
         assert.equal(await page.getAttribute('html','data-theme'),theme);
