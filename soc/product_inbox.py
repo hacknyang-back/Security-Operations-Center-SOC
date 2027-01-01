@@ -246,9 +246,13 @@ def scheduled(parent, page, deadline, budget):
         yield first,page[index-1][0]
 
 
-def next_allowance(count, elapsed, saved):
+def next_allowance(count, elapsed, saved, verification=0.):
     """지난 묶음의 파싱과 쓰기 실측치에 따라 조금씩 증감한다. 바이트 상한은 고정."""
-    factor = min(PARSE_SECONDS/max(elapsed,.001),SAVE_SECONDS/max(saved,.001))
+    # Prefix verification is independent of batch size. Still bound the
+    # total observed lock interval, including verification and commits.
+    variable = max(.001, saved-verification)
+    factor = min(PARSE_SECONDS/max(elapsed,.001), SAVE_SECONDS/variable,
+                 .35/max(saved,.001))
     # 고정 검증 비용 때문에 작은 묶음으로 계속 축소되는 현상을 제한한다.
     floor = 8 if count>=8 and elapsed+saved<.7 else 4
     return min(CHUNKS, max(floor, min(count+6,int(count*factor))))
@@ -261,7 +265,9 @@ class Collector:
         # Dedicated writer: amortize checkpoints for scattered fingerprint pages.
         # Keep FULL durability and the original file/transaction boundaries.
         if self.feeds:
-            c.execute("PRAGMA wal_autocheckpoint=4096")
+            c.execute("PRAGMA wal_autocheckpoint=2048")
+            # Applied on WAL reuse, never truncate active readers' history.
+            c.execute("PRAGMA journal_size_limit=16777216")
         self.fixed_clock = False
         self.faults = {}
         self.offline = set()
@@ -392,7 +398,10 @@ class Collector:
             done = finish==st.st_size
             record = (*key,stamp,finish,digest.digest(),int(done),reason)
 
+            verification = 0.
             def guard():
+                nonlocal verification
+                checking = time.monotonic()
                 # 저장 중 이름 교체·부분 덮어쓰기·링크 변경도 위치와 함께 롤백한다.
                 with directory(feed.directory) as live:
                     if not os.path.samestat(os.fstat(parent),os.fstat(live)):
@@ -404,6 +413,7 @@ class Collector:
                         raise Unstable
                     current = check(current)
                 progress['remaining'] = current.st_size-finish
+                verification = time.monotonic()-checking
 
             save_started = time.monotonic()
             progress['added'] = self._save(feed,state['generation'],source['revision'],label,old,record,batches,now,guard)
@@ -412,7 +422,7 @@ class Collector:
             if stream:
                 self.hashes[key]=(stamp,finish,digest)
                 if len(batches)>=4 and (end<size or len(batches)==limit):
-                    self.allowances[key] = next_allowance(len(batches),parsed,time.monotonic()-save_started)
+                    self.allowances[key] = next_allowance(len(batches),parsed,time.monotonic()-save_started,verification)
             if reason or done:
                 return reason or ('reading' if progress['remaining'] else None)
             if size-end>products.MAX_FILE and not chunk(data,end):

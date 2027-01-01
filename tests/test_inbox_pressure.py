@@ -216,3 +216,19 @@ def test_unchanged_completed_inputs_do_not_query_pending_history(tmp_path,monkey
     assert len(lookups)==1 and totals(c)==(2,0)
     assert c.execute('SELECT checked FROM product_feeds').fetchone()[0]==NOW+6000
     c.close()
+
+
+def test_fixed_integrity_cost_does_not_collapse_capacity():
+    # 110 ms hashing is paid once, even when writing only one row.
+    assert inbox.next_allowance(12, .25, .18, .11) > 12
+    assert inbox.next_allowance(12, .25, .65, .46) < 12
+    assert inbox.next_allowance(12, .25, .36, .10) < 12
+
+
+def test_wal_reuse_budget_and_durability(tmp_path):
+    c, cfg, _ = setup(tmp_path)
+    initial = c.execute("PRAGMA synchronous").fetchone()[0]
+    inbox.Collector(c, cfg)
+    assert 0 < c.execute("PRAGMA journal_size_limit").fetchone()[0] <= 16 << 20
+    assert c.execute("PRAGMA synchronous").fetchone()[0] == initial
+    c.close()

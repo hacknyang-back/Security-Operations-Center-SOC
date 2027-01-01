@@ -192,7 +192,7 @@ def collect(tree,opts,rates):
         time.sleep(max(0,start-time.monotonic()))
         cpu=time.process_time()
         blocks=physical()
-        pss=0
+        pss=wal_peak=0
         target=sum(rates)*len(sources)
         finish=start+len(rates)
         with patch.object(os,'pread',meter.read_file),patch.object(inbox,'prefix',meter.hash):
@@ -216,6 +216,7 @@ def collect(tree,opts,rates):
                 tick=before+(wake if opts.control else getattr(worker,'interval',wake))
                 tick=max(tick,after+.1)
                 pss=max(pss,int(re.search(r'^Pss:\s+(\d+)',Path('/proc/self/smaps_rollup').read_text(),re.M)[1]))
+                wal_peak=max(wal_peak,(root/"soc.db-wal").stat().st_size)
                 stored=c.execute('SELECT coalesce(sum(added),0) FROM product_batches').fetchone()[0]
                 produced=sum(n.value for _,n in sources.values())+small*3
                 pending=c.execute('SELECT coalesce(sum(remaining),0) FROM product_wait').fetchone()[0]
@@ -270,6 +271,7 @@ def collect(tree,opts,rates):
         cpu=round(cpu_pct,2),rss=round(rss,2),pss=round(pss/1024,2),logical=meter.read,physical=physical_bytes,
         size=size,ratio=round(meter.read/size,2),prefix=meter.hash_bytes,hash_ms=round(meter.hash_ms,1),
         retry_read=meter.rolled_read,retry_ms=round(meter.rolled_ms,1),
+        wal_peak=wal_peak,lock_percentiles=percentiles(meter.locks),
         lock_ms=round(sum(meter.locks),1),lock_max=round(max(meter.locks),1),
         screens={k:[len(v),*percentiles(v)] for k,v in ui.items()},load=os.getloadavg()[0])),flush=True)
 
