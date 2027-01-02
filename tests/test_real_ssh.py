@@ -115,11 +115,52 @@ def test_a_scheduled_job_and_repeating_sources_stay_quiet(feed):
     assert feed(*job, *again) == []
 
 
-def test_a_source_in_an_open_case_does_not_get_a_second_one(feed):
-    """먼저 몰아서 두드린 출발지가 나중에 드문드문 온다. 이 사건을 맡은 사람에게 같은 출발지의 사건을 하나 더 만들지 않는다."""
+def unseen(c):
+    return c.execute("SELECT count(*) FROM ev.events e WHERE rule_groups LIKE '%authentication_failed%' AND NOT EXISTS (SELECT 1 FROM evidence v WHERE v.event_uid=e.uid)").fetchone()[0]
+
+
+def test_slow_probing_after_a_burst_is_not_dropped(feed):
+    """몰아서 두드린 출발지가 나중에 드문드문 다른 이름으로 온다. 뒤의 것이 어느 사건에도 없으면 아무도 보지 못한다."""
     burst = [("known_one", i / 4, "198.51.100.7", "root") for i in range(4)]
     sparse = [("unknown_one", 60 + t, "198.51.100.7", f"name{i}") for i, t in enumerate((0, 20, 80, 110))]
-    assert feed(*burst, *sparse) == ["auth_bruteforce"]
+    assert feed(*burst, *sparse, each=True) == ["auth_bruteforce", "auth_sparse"] and unseen(feed.c) == 0
+
+
+@pytest.mark.parametrize("status", ["closed", "contained"])
+def test_a_case_a_person_settled_is_not_counted_again(feed, status):
+    """여덟 시도의 경보 24건을 사람이 판단했다. 다음 한 번이 그 24건을 끌어와 새 사건이 되면 닫아도 닫히지 않는다."""
+    times = [0, 20, 80, 110, 170, 190, 260, 300]
+    assert feed(*[("unknown_one", t, "198.51.100.7", f"name{i}") for i, t in enumerate(times)], each=True) == ["auth_sparse"]
+    feed.c.execute("UPDATE incidents SET status=?, closed_at=CASE ?1 WHEN 'closed' THEN ? END", (status, int(START.timestamp() * 1000) + 301 * 60000))
+    assert feed(("unknown_one", 330, "198.51.100.7", "name9"), each=True) == ["auth_sparse"]
+
+
+def test_an_open_case_of_the_last_version_keeps_growing(feed):
+    """v1.5.0은 묶음 이름에 계정의 대소문자를 그대로 적었다."""
+    times = slow(1, 20, 5, 20)
+    first = [("upper_one", t, f"198.51.100.{i + 1}", "Root") for i, t in enumerate(times)]
+    assert feed(*first[:16]) == ["auth_distributed"]
+    feed.c.execute("UPDATE incidents SET corr_key=replace(corr_key, '/root', '/Root')")
+    assert feed(*first[16:]) == ["auth_distributed"]
+    assert feed.c.execute("SELECT count(DISTINCT e.src_ip) FROM evidence v JOIN ev.events e ON e.uid=v.event_uid").fetchone()[0] == 20
+
+
+def test_thousands_of_names_from_one_source_do_not_slow_the_judgement():
+    import time
+    rows = [alert("5710", i / 10000, f"n{i}") for i in range(20000)]
+    start = time.perf_counter()
+    assert len(detection.attempts(rows)) == 20000
+    assert time.perf_counter() - start < 2      # 이름 수의 제곱이면 몇 분이 걸린다
+
+
+def test_one_spraying_source_does_not_hold_up_the_rest(feed, monkeypatch):
+    """한 출발지가 이름을 수천 개 바꿔 보낸 뒤에 온 경보마다 그 수천 건을 다시 읽으면 탐지 전체가 밀린다."""
+    spray = [("unknown_one", 200 + i / 500, "198.51.100.1", f"n{i}") for i in range(600)]
+    feed(*[("known_one", t, f"198.51.100.{i + 1}", "root") for i, t in enumerate(slow(1, 14, 5, 12))], *spray)
+    sizes, real = [], detection.attempts
+    monkeypatch.setattr(detection, "attempts", lambda rows: sizes.append(len(rows)) or real(rows))
+    feed(*[("known_one", 210 + i * 6, f"198.51.100.{i + 50}", "root") for i in range(3)], each=True)
+    assert sizes and max(sizes) <= correlate.MEMBERS
 
 
 def test_the_slow_rule_still_counts_what_the_sparse_rule_collected(feed):
@@ -159,4 +200,6 @@ def test_what_one_attempt_is():
     assert len(a([alert("5710", 0, "x"), alert("5710", 1.9, "x"), alert("5710", 2.1, "x")])) == 2      # 첫 경보부터 2분. 이어 붙여 늘이지 않는다
     assert len(a([alert("5710", 0, "x"), alert("5710", 0, "x", src="192.0.2.2")])) == 2
     assert a([alert("5503", 0, None)])[0]["user"] == ""                                  # 이름 없이 온 sshd 시도
-    assert a([alert("5710", 0, "x"), alert("60122", 30, "x")]) is None                     # SSH가 아닌 실패가 섞였다
+    mixed = a([alert("5710", 0, "x"), alert("11402", 0.1, "x", program="vsftpd"), alert("11402", 0.2, "x", program="vsftpd")])
+    assert [t["ssh"] for t in mixed] == [True, False, False]                             # sshd의 것이 아니면 묶지 않고 한 건씩 센다
+    assert not detection.sparse([alert("5710", m, u) for m, u in ((0, "x"), (20, "y"), (80, "z"))] + [alert("11402", 120, "w", program="vsftpd")])

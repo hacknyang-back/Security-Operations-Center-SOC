@@ -86,6 +86,9 @@ def test_block_playbook_full_path(env):
     assert "차단 명령을 받은 기록 관측" in notes and "차단 해제 명령을 받은 기록 관측" in notes  # 관측 경보가 증거로 남는다
     said = " ".join(s[0] or "" for s in c.execute("SELECT verification FROM run_steps WHERE run_id=?", (rid,)))
     assert "방화벽 규칙과 접속" in said and "차단 적용" not in said      # 651은 명령을 받은 기록이지 막힌 증거가 아니다
+    from soc import i18n
+    for text in [s[0] for s in c.execute("SELECT verification FROM run_steps WHERE run_id=? AND action LIKE 'wazuh.%'", (rid,))]:
+        assert "firewall rule" in i18n.to_en(text) or "connection works" in i18n.to_en(text), text      # 영어 화면에도 같은 말이 나온다
 
 
 def test_api_success_without_observation_is_failure(env, monkeypatch):

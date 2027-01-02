@@ -84,14 +84,15 @@ def update(ctx, demo, form):
             restored = verified(c, form['backup'])
             if set(restored) - {'owner'} != {'units','last','project'}:
                 raise ValueError
-            out['restored'] = 'all' if 'owner' in restored else 'study'
+            out['restored'] = 'all'
             if 'owner' not in restored:
                 # v1.5.0까지의 파일에는 주인이 없다. 누구의 것인지 알 수 없으므로 합격과 강사 평가는 옮기지 않고, 내게 없는 단원만 더한다
                 restored['project'] = False
                 restored['units'] = {k: dict(r, passed=False, phase='review' if r['phase']=='passed' else r['phase'])
                                      for k, r in restored['units'].items() if k not in state['units']}
+                out['restored'] = 'study' if restored['units'] or restored['last'] and not state['last'] else 'none'
             elif not hmac.compare_digest(restored['owner'], owner(ctx)):
-                raise HTTPException(403, "다른 계정의 진도 파일입니다. 아무것도 바꾸지 않았습니다.")
+                raise HTTPException(422, "다른 계정의 진도 파일입니다. 아무것도 바꾸지 않았습니다.")
             for k, r in restored['units'].items():
                 current = state['units'].get(k)
                 if not current or current['attempt'] < r['attempt']:

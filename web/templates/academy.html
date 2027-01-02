@@ -16,7 +16,8 @@
 {% if demo %}<p class="flash">{{ t("강사 시연 · 학생 기록과 분리됩니다. 진급에 반영되지 않습니다.","Demo · Separate from student progress. No credit.") }}</p>{% endif %}
 <p class="hint">{{ t("교육 전용 예시 · 현재 관측 자료와 분리됩니다. 실명, 원본 로그, 비밀값을 입력하지 마세요.","Teaching examples only · Separate from live observations. Never enter names, logs or secrets.") }}</p>
 {% if restored=='all' %}<p class="flash" role="status">{{ t("내 진도 파일을 복원했습니다. 합격, 강사 평가, 마지막 위치를 확인하세요.","Your progress file was restored. Check your passes, grade and last position.") }}</p>
-{% elif restored=='study' %}<p class="flash" role="status">{{ t("예전 진도 파일이라 공부한 단원과 마지막 위치만 복원했습니다. 합격과 강사 평가는 복원하지 않았습니다.","This is an older progress file: only studied units and the last position were restored. Passes and the instructor’s grade were not.") }}</p>{% endif %}
+{% elif restored=='study' %}<p class="flash" role="status">{{ t("예전 진도 파일이라 지금 기록에 없는 단원과, 비어 있던 마지막 위치만 더했습니다. 합격과 강사 평가는 복원하지 않았습니다.","This is an older progress file: only units you did not have yet and, if you had none, the last position were added. Passes and the instructor’s grade were not.") }}</p>
+{% elif restored=='none' %}<p class="flash" role="status">{{ t("예전 진도 파일에서 새로 더할 것이 없었습니다. 지금 기록은 그대로입니다.","Nothing new to add from this older progress file. Your record is unchanged.") }}</p>{% endif %}
 <div id="ac-error" role="alert" class="err" hidden></div>
 {% if project %}
 <h1>{{ t("종합 관제 프로젝트","Capstone investigation") }}</h1>

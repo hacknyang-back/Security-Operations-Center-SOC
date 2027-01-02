@@ -2,7 +2,7 @@
 
 pending → running → waiting_approval → running → verifying → succeeded | failed | cancelled
 서비스 재시작 시 진행 중이던 실행은 interrupted로 표시하고 자동 재실행하지 않는다.
-API 성공 ≠ 대응 성공: verify가 독립 관측으로 효과를 확인한 경우에만 succeeded.
+API 성공 ≠ 대응 성공: verify가 독립 관측(차단은 대상이 명령을 받은 기록)을 찾은 경우에만 succeeded.
 """
 import collections
 import glob

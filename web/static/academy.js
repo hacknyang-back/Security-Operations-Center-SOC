@@ -74,8 +74,8 @@
         'X-CSRF-Token':document.querySelector('meta[name=csrf]').content}, body:JSON.stringify(body)});
       if (r.redirected || !r.ok || !r.headers.get('content-type')?.includes('application/json')) {
         throw Object.assign(Error(r.status === 409 ? (en ? 'Reload to review changes in another tab.' : '다른 탭의 변경을 확인한 후 새로고침하세요.')
-          : r.status === 403 && op === 'restore' ? (en ? 'This progress file belongs to another account. Nothing was changed.' : '다른 계정의 진도 파일입니다. 아무것도 바꾸지 않았습니다.')
-          : r.status === 400 ? (en ? 'Check the file, answers and sensitive values.' : '파일, 미작성 문항, 민감한 값 포함 여부를 확인하세요.') : 'HTTP ' + r.status), {refused: r.status === 403 && op === 'restore'});
+          : r.status === 422 ? (en ? 'This progress file belongs to another account. Nothing was changed.' : '다른 계정의 진도 파일입니다. 아무것도 바꾸지 않았습니다.')
+          : r.status === 400 ? (en ? 'Check the file, answers and sensitive values.' : '파일, 미작성 문항, 민감한 값 포함 여부를 확인하세요.') : 'HTTP ' + r.status), {refused: r.status === 422});
       }
       const saved = await r.json();
       if (draft) {

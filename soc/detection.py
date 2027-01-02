@@ -278,32 +278,39 @@ ATTEMPT_MS = 120000      # sshd의 LoginGraceTime 기본값. 한 연결은 이 �
 def attempts(rows):
     """실패 경보를 한 번의 시도로 묶는다. 비밀번호를 한 번 틀려도 Wazuh 경보는 여러 건이다(없는 계정은 5710 · 5503 · 5710, 있는 계정은 5503 · 5760).
     한 시도 = 한 출발지가 한 계정 이름으로, 첫 경보부터 2분 안에 낸 실패 전부. 이름은 대소문자를 가리지 않는다.
-    이름이 없는 경보(PAM 등)는 같은 출발지의 그 2분 안의 시도에 넣고, 넣을 곳이 없는 sshd의 PAM 경보는 이름 없는 시도로 센다.
-    SSH 시도에 넣을 수 없는 다른 실패가 섞이면 None이다. 반환: [{ts, user, rules, rows, src_ip}] (시각 순)"""
-    out, recent = [], {}
+    이름이 없는 경보(PAM 등)는 같은 출발지의 그 2분 안의 마지막 시도에 넣고, 넣을 곳이 없으면 이름 없는 시도로 센다.
+    sshd의 것이 아닌 실패는 묶지 않고 한 건을 한 시도로 센다(ssh=False). 반환: [{ts, user, rules, rows, src_ip, ssh}] (시각 순)
+    이름을 수만 개 바꿔 보내도 느려지지 않게 출발지마다 이름별 마지막 시도만 기억한다."""
+    out, last, named = [], {}, {}
     for r in sorted(rows, key=lambda r: r['ts']):
+        ssh = r['rule_id'] in SSH_FAILURES or r.get('program') == 'sshd'
+        src = r['src_ip']
         name = r['user'].strip().casefold() if r.get('user') else '' if r['rule_id'] == '5710' else None
-        near = recent[r['src_ip']] = [t for t in recent.get(r['src_ip'], ()) if r['ts'] - t['ts'] <= ATTEMPT_MS]
-        for t in reversed(near):
-            if name is None or t['user'] is None or t['user'] == name:
-                break
-        else:
-            t = dict(ts=r['ts'], user=None, rules=set(), rows=[], src_ip=r['src_ip'], pam=False)
+        t = None
+        if ssh:
+            t = last.get(src)      # 이름 없는 시도가 있다면 그것은 늘 마지막 시도다
+            if t and name is not None and t['user'] not in (None, name):
+                t = named.get((src, name))
+            if t and r['ts'] - t['ts'] > ATTEMPT_MS:
+                t = None
+        if t is None:
+            t = dict(ts=r['ts'], user=name, rules=set(), rows=[], src_ip=src, ssh=ssh)
             out.append(t)
-            near.append(t)
-        t['user'] = name if t['user'] is None else t['user']
+            if ssh:
+                last[src] = t
+        if t['user'] is None:
+            t['user'] = name
+        if ssh and t['user'] is not None:
+            named[src, t['user']] = t
         t['rules'].add(r['rule_id'])
         t['rows'].append(r)
-        t['pam'] |= r['rule_id'] == '5503' and r.get('program') == 'sshd'
-    if any(not t['rules'] & set(SSH_FAILURES) and not t['pam'] for t in out):
-        return None
     return [dict(t, user=t['user'] or '') for t in out]
 
 
 def sparse(rows):
     """A review signal, never proof of compromise. The caller isolates one asset and source."""
     tries = attempts(rows)
-    if tries is None or not 3<=len(tries)<=24:
+    if not 3<=len(tries)<=24 or not all(t['ssh'] for t in tries):
         return False
     # Count unknown accounts only for the threshold, but measure spacing on the
     # entire failure sequence. Otherwise a subset of a scheduled job looks irregular.

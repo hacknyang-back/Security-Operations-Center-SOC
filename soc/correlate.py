@@ -77,23 +77,26 @@ def _distributed_key(a):
     return (f"distributed:user:{host}/{u.casefold()}", f"{cond} AND user IN ({','.join('?' * len(same))}) AND agent_name=?", [*args, *same, a["agent_name"]])
 
 
-def _repeated(rows):
-    """두 번 이상 시도한 출발지. 경보 수가 아니라 시도 수로 센다. SSH 시도로 묶이지 않는 실패가 섞인 출발지도 여기에 든다."""
-    by = {}
-    for r in rows:
-        by.setdefault(r["src_ip"], []).append(r)
-    many = set()
-    for ip, got in by.items():
-        tries = detection.attempts([dict(r) for r in got])
-        if tries is None or len(tries) > 1:
+def _repeated(c, where, args):
+    """두 번 이상 시도한 출발지. 경보 수가 아니라 시도 수로 센다. 2분 넘게 이어졌거나 200건이 넘으면 읽어 볼 것도 없이 여러 번이다:
+    한 출발지가 이름을 수만 개 바꿔 가며 보낸 것을 경보마다 모두 읽으면 탐지 전체가 밀린다."""
+    many, few = set(), []
+    for ip, n, first, final in c.execute(f"SELECT src_ip, count(*), min(ts), max(ts) {where} GROUP BY src_ip HAVING count(*)>1", args).fetchall():
+        if n > MEMBERS or final - first > detection.ATTEMPT_MS:
             many.add(ip)
+        else:
+            few.append(ip)
+    if few:
+        rows = [dict(r) for r in c.execute(f"SELECT rule_id, src_ip, user, program, ts {where} AND src_ip IN ({','.join('?' * len(few))})", [*args, *few])]
+        n = Counter(t["src_ip"] for t in detection.attempts(rows))
+        many |= {ip for ip, k in n.items() if k > 1}
     return many
 
 
 def _distributed(c, a, members, lo, at):
     # Exclude scheduled work and dense retries. A positive observation is a
     # reason for review, not a verdict about the owner of an address.
-    tries = detection.attempts(members) or []
+    tries = detection.attempts(members)
     times = [t["ts"] for t in tries]
     if len(tries) < BY_ID["auth_distributed"]["threshold"]:
         return False
@@ -228,8 +231,9 @@ def _judge(c, r, a, end, key, cond, params, stale):
                        ([] if family else [r["id"]]) + [key]).fetchone()[0]
     lo = max(lo, (closed or 0) + 1)
     # 억제된 경보는 근거에서 뺀다. 200건을 고른 뒤에 빼면 억제된 것이 쏟아질 때 진짜 근거가 밀려난다. 아직 처리하지 않은 뒤쪽 줄(id)도 세지 않는다: 억제할 것인지 아직 모른다
-    own = c.execute("SELECT id FROM incidents WHERE corr_rule=? AND corr_key=? AND status!='closed' AND ifnull(last_event_ts,created)>=?"
-                    " AND ifnull(first_event_ts,created)<=? ORDER BY id DESC LIMIT 1", (r["id"], key, lo, at + r["window"] * 1000)).fetchone()
+    old = f"distributed:{_user_key(a)[0]}" if r["id"] == "auth_distributed" else key      # v1.5.0은 계정 이름의 대소문자를 그대로 적었다
+    own = c.execute("SELECT id FROM incidents WHERE corr_rule=? AND corr_key IN (?,?) AND status!='closed' AND ifnull(last_event_ts,created)>=?"
+                    " AND ifnull(first_event_ts,created)<=? ORDER BY id DESC LIMIT 1", (r["id"], key, old, lo, at + r["window"] * 1000)).fetchone()
     # A sparse review may later cross the ordinary volume threshold. Keep its evidence
     # eligible on the same asset and upgrade that one open incident in place.
     candidate = None
@@ -242,29 +246,33 @@ def _judge(c, r, a, end, key, cond, params, stale):
             own=candidate
     taken = f"OR (s.incident_id IS NOT NULL AND s.incident_id IS NOT {own['id'] if own else 'NULL'})" if r.get("fresh") else ""
     if taken and r["id"] in ("auth_slow", "auth_many_sources"):
-        # '드문 시도' 후보가 먼저 모아 둔 경보도 그대로 센다. 그 규칙이 없을 때와 같은 수에서 울려야 한다
-        taken = taken[:-1] + f" AND NOT EXISTS (SELECT 1 FROM evidence v WHERE v.incident_id=s.incident_id AND v.event_uid=s.uid AND v.note='{BY_ID['auth_sparse']['desc']}'))"
+        # '드문 시도' 후보가 먼저 모아 둔 경보도 그대로 센다. 그 규칙이 없을 때와 같은 수에서 울려야 한다.
+        # 사람이 그 사건을 닫거나 격리로 둔 것은 이미 판단한 것이므로 세지 않는다
+        taken = taken[:-1] + (" AND NOT EXISTS (SELECT 1 FROM evidence v JOIN incidents i ON i.id=v.incident_id WHERE v.incident_id=s.incident_id AND v.event_uid=s.uid"
+                              f" AND i.status IN ('new','investigating') AND v.note='{BY_ID['auth_sparse']['desc']}'))")
     within, args = (f"FROM ev.events e WHERE kind='alert' AND test=0 AND ts BETWEEN ? AND ? AND id<=? AND {cond} AND {r['members']}"
                     f" AND NOT EXISTS (SELECT 1 FROM alert_state s WHERE s.uid=e.uid AND (s.suppressed_by IS NOT NULL {taken}))",
                     [lo, at, max(a["id"], end["id"])] + params)
     if r.get("fresh") and c.execute("SELECT 1 FROM alert_state WHERE uid=? AND incident_id IS NOT NULL AND incident_id IS NOT ?", (a["uid"], own and own["id"])).fetchone():
         return None      # 앞의 규칙이 이미 사건에 넣었다
-    members = [dict(m) for m in c.execute(f"SELECT id, uid, rule_id, src_ip, rule_groups, user, program, ts {within} ORDER BY ts DESC LIMIT {MEMBERS}", args)]
+    members = c.execute(f"SELECT id, uid, rule_id, src_ip, rule_groups, user, program, ts {within} ORDER BY ts DESC LIMIT {MEMBERS}", args).fetchall()
+    if r.get("attempts"):
+        members = [dict(m) for m in members]
     if r["id"] == "auth_distributed" and len(members) >= r["threshold"]:
         # One attempt per source on the asset across accounts. Otherwise an
         # account rotation by a single origin contaminates a distributed case.
         _, asset, asset_args = node(a)
         sources = sorted({m["src_ip"] for m in members})
-        repeated = _repeated(c.execute(
-            f"SELECT rule_id, src_ip, user, program, ts FROM ev.events e WHERE {asset} AND agent_name=? AND kind='alert' "
+        repeated = _repeated(c,
+            f"FROM ev.events e WHERE {asset} AND agent_name=? AND kind='alert' "
             f"AND test=0 AND ts BETWEEN ? AND ? AND id<=? AND {_fail_sql} "
             f"AND src_ip IN ({','.join('?' * len(sources))})",
-            [*asset_args, a["agent_name"],lo,at,max(a["id"],end["id"]),*sources]))
+            [*asset_args, a["agent_name"],lo,at,max(a["id"],end["id"]),*sources])
         members = [m for m in members if m["src_ip"] not in repeated]
         if a["src_ip"] in repeated or end["src_ip"] in repeated:
             return None
     kind = r.get("distinct")
-    n = len({m[kind] for m in members}) if kind else len(detection.attempts(members) or ()) if r.get("attempts") else len(members)
+    n = len({m[kind] for m in members}) if kind else len(detection.attempts(members)) if r.get("attempts") else len(members)
     if kind and len(members) == MEMBERS and n < r["threshold"] and not any(m[kind] == a[kind] and m["id"] < a["id"] for m in members):
         # 한 규칙이 쏟아져 앞의 다른 규칙이 최근 200건 밖으로 밀렸을 수 있다. 종류마다 최신 1건씩 더 본다. 종류가 늘 수 있는 것은
         # 앞서 판단한 경보 가운데 없던 규칙이 왔을 때뿐이므로 그때만 창 전체를 읽는다(경보마다 읽으면 제곱으로 느려진다)
@@ -272,11 +280,6 @@ def _judge(c, r, a, end, key, cond, params, stale):
         members += [m for m in c.execute(f"SELECT id, uid, rule_id, src_ip, rule_groups, max(ts) {within} GROUP BY {kind}", args) if m["uid"] not in have]
         n = len({m[kind] for m in members})
     if n < r["threshold"] or r.get("ok") and not r["ok"](c, a, members, lo, at):
-        return None
-    if r["id"] == "auth_sparse" and not own and c.execute(      # 이 출발지를 이미 이 자산의 열린 인증 사건에서 보고 있다. 사건을 하나 더 만들면 뒤의 경보가 둘로 갈라진다
-            f"SELECT 1 FROM incidents i WHERE {_AUTH_IN} AND corr_key=? AND status IN ('new','investigating') AND last_event_ts>=? AND first_event_ts<=?"
-            " AND EXISTS (SELECT 1 FROM evidence v JOIN ev.events e ON e.uid=v.event_uid WHERE v.incident_id=i.id AND e.agent_id=? AND e.agent_name=?)",
-            (_actor_key(a)[0], lo, at, a["agent_id"], a["agent_name"])).fetchone():
         return None
     if r["id"] == "auth_many_sources":
         # Keep a source with its own three-failure sequence separate from
@@ -296,9 +299,9 @@ def _judge(c, r, a, end, key, cond, params, stale):
         if own and a["ts"] == at and c.execute(
                 "SELECT 1 FROM incidents WHERE id=? AND last_event_ts<?",
                 (own["id"], at - 300000)).fetchone() and c.execute(
-                "SELECT 1 FROM incidents WHERE corr_rule='auth_distributed' AND corr_key=? "
+                "SELECT 1 FROM incidents WHERE corr_rule='auth_distributed' AND corr_key IN (?,?) "
                 "AND status IN ('new','investigating') AND last_event_ts BETWEEN ? AND ?",
-                (_distributed_key(a)[0], at-86400000, at)).fetchone():
+                (_distributed_key(a)[0], f"distributed:{_user_key(a)[0]}", at-86400000, at)).fetchone():
             return None
     if candidate:
         c.execute("UPDATE incidents SET corr_rule=?,corr_key=?,title=? WHERE id=?",

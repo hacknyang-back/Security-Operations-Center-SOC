@@ -126,7 +126,7 @@ def test_another_learners_file_gives_nothing(student):
     student.user = {'id': student.db.execute("SELECT id FROM users WHERE username='other'").fetchone()[0]}
     with pytest.raises(HTTPException) as denied:
         records.update(student, False, dict(op='restore', rev=0, backup=file))
-    assert denied.value.status_code == 403
+    assert denied.value.status_code == 422
     assert records.read(student, False) == dict(rev=0, units={}, project=False, last=0)
 
 
@@ -138,7 +138,7 @@ def test_a_new_account_with_the_old_number_is_another_person(student):
     c.execute('UPDATE users SET created=created+1')
     with pytest.raises(HTTPException) as denied:
         records.update(student, False, dict(op='restore', rev=0, backup=file))
-    assert denied.value.status_code == 403
+    assert denied.value.status_code == 422
 
 
 def test_a_file_without_an_owner_gives_no_credit(student):
@@ -159,7 +159,7 @@ def test_a_file_without_an_owner_gives_no_credit(student):
 def test_an_old_file_does_not_touch_what_is_already_earned(student):
     earned(student)
     old, before = copy_of(student, owner=False), records.read(student, False)
-    records.update(student, False, dict(op='restore', rev=before['rev'], backup=old))
+    assert records.update(student, False, dict(op='restore', rev=before['rev'], backup=old))['restored'] == 'none'      # 더한 것이 없으면 복원했다고 하지 않는다
     assert records.read(student, False) == dict(before, rev=before['rev'] + 1)
 
 

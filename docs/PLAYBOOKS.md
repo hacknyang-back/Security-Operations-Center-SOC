@@ -153,7 +153,7 @@ pending → running → waiting_approval → running → verifying → running �
 | `pending` | 실행 요청이 기록된 직후 |
 | `running` | 실행기가 단계를 처리하는 중. 승인 뒤, 검증 성공 뒤에도 이 상태로 돌아온다 |
 | `waiting_approval` | `type: approval` 단계에 도달해 멈춘 상태 |
-| `verifying` | 검증 함수가 있는 Action을 실행한 뒤 효과를 확인하는 중 |
+| `verifying` | 검증 함수가 있는 Action을 실행한 뒤 독립 기록을 확인하는 중(차단은 대상이 명령을 받은 기록) |
 | `succeeded` | 모든 단계가 `succeeded` 또는 `skipped`로 끝남 |
 | `failed` | 입력 검사 실패, Action 예외(재시도 소진), 검증 시간 초과, 승인 없는 승인 필요 Action, 무결성 검사 실패, 실행기 자체 오류 |
 | `cancelled` | 사용자 중지 또는 승인 거부 |
@@ -172,7 +172,7 @@ pending → running → waiting_approval → running → verifying → running �
 7. Action을 실행한다. 단계에 `retries`가 있으면 예외가 났을 때 2초 뒤 재시도한다(최대 2회, 기본 0회). "서버 측 차단" 오류와, 요청을 보낸 뒤 응답을 받지 못한 경우(대상에서 실행됐을 수 있음)는 재시도하지 않는다.
 8. 검증 함수가 있으면 `verifying`으로 바꾸고 2초마다 확인한다. 제한 시간 안에 확인되면 `succeeded`, 아니면 단계와 실행이 `failed`다.
 
-**API 성공은 대응 성공이 아니다.** 검증 함수가 독립 관측으로 효과를 확인한 경우에만 단계가 `succeeded`가 된다.
+**API 성공은 대응 성공이 아니다.** 검증 함수가 독립 관측을 찾은 경우에만 단계가 `succeeded`가 된다. 차단의 독립 관측은 규칙 651(Windows는 657) 경보이고, 에이전트가 명령을 받았다는 기록이다. Wazuh 4.14의 `firewall-drop`은 받은 명령을 먼저 적고 그다음 `iptables`를 부르므로, 실제로 막혔는지는 대상에서 `sudo iptables -S INPUT`과 접속으로 확인한다.
 
 실행이 `succeeded`가 아닌 상태로 끝났는데 차단 요청이 이미 나갔다면, 타임라인에 "이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음"을 덧붙인다(`_finish`). 응답을 받지 못했거나 저장하지 못한 요청, 확인하는 중에 중지한 요청도 여기에 든다.
 
