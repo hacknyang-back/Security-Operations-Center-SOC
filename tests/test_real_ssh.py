@@ -122,6 +122,19 @@ def test_a_source_in_an_open_case_does_not_get_a_second_one(feed):
     assert feed(*burst, *sparse) == ["auth_bruteforce"]
 
 
+def test_the_slow_rule_still_counts_what_the_sparse_rule_collected(feed):
+    """드문 시도가 먼저 가져간 경보를 빼고 세면, 전에는 한 사건이던 느린 반복이 둘로 갈라지고 경보 일부는 어디에도 남지 않았다."""
+    tries = [("unknown_one", t, "198.51.100.7", f"name{i}") for i, t in enumerate((0, 27, 118, 140, 191, 247, 272, 277, 295, 316, 417, 422))]
+    assert feed(*tries, each=True) == ["auth_bruteforce"]
+    assert feed.c.execute("SELECT count(*) FROM evidence").fetchone()[0] == 36
+
+
+def test_many_sources_still_counts_a_source_the_sparse_rule_collected(feed):
+    sparse = [("unknown_one", t, "198.51.100.1", f"name{i}") for i, t in enumerate((0, 20, 80))] + [("known_one", 200, "198.51.100.1", "root")]
+    burst = [("known_one", 200.5 + i / 2, f"198.51.100.{i + 2}", "root") for i in range(9)]
+    assert "auth_many_sources" in feed(*sparse, *burst, each=True)
+
+
 def test_late_alerts_give_the_same_answer(feed):
     tries = [("unknown_one", t, "198.51.100.7", f"name{i}") for i, t in enumerate(slow(8, 6, 15, 90))]
     assert feed(*tries, each=True, order=lambda x: x[::-1]) == ["auth_sparse"]

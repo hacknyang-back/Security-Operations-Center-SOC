@@ -241,6 +241,9 @@ def _judge(c, r, a, end, key, cond, params, stale):
         if candidate:
             own=candidate
     taken = f"OR (s.incident_id IS NOT NULL AND s.incident_id IS NOT {own['id'] if own else 'NULL'})" if r.get("fresh") else ""
+    if taken and r["id"] in ("auth_slow", "auth_many_sources"):
+        # '드문 시도' 후보가 먼저 모아 둔 경보도 그대로 센다. 그 규칙이 없을 때와 같은 수에서 울려야 한다
+        taken = taken[:-1] + f" AND NOT EXISTS (SELECT 1 FROM evidence v WHERE v.incident_id=s.incident_id AND v.event_uid=s.uid AND v.note='{BY_ID['auth_sparse']['desc']}'))"
     within, args = (f"FROM ev.events e WHERE kind='alert' AND test=0 AND ts BETWEEN ? AND ? AND id<=? AND {cond} AND {r['members']}"
                     f" AND NOT EXISTS (SELECT 1 FROM alert_state s WHERE s.uid=e.uid AND (s.suppressed_by IS NOT NULL {taken}))",
                     [lo, at, max(a["id"], end["id"])] + params)
@@ -302,6 +305,9 @@ def _judge(c, r, a, end, key, cond, params, stale):
                   (r["id"],key,incidents.mask(_title(r,key))[0],candidate["id"]))
         incidents.tl(c,candidate["id"],"analysis","correlation",r["name"],"automation")
     uids = [m["uid"] for m in members] + [a["uid"], end["uid"]]
+    if candidate:      # 이제 이 경보들의 까닭은 드문 시도가 아니라 이 규칙이다
+        c.executemany("UPDATE evidence SET note=? WHERE incident_id=? AND event_uid=? AND note=?",
+                      [(r["desc"], candidate["id"], u, BY_ID["auth_sparse"]["desc"]) for u in uids])
     if r["id"] == "auth_many_sources":
         uids = [m["uid"] for m in members]  # triggering row can itself be ambiguous
     join = None if own or not auth_rule else c.execute(      # 같은 출발지의 인증 계열 사건이 열려 있으면 거기에 잇는다. 사람이 '격리됨'으로 둔 것은 건드리지 않는다: 그 뒤의 일은 새로 알려야 한다
