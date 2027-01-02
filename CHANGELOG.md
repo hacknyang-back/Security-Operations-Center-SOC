@@ -1,5 +1,17 @@
 # Changelog — HackNyang SOC Sentinel
 
+## 1.5.1 · 2027-01-03
+
+수리판이다. 새 기능은 없고, 잘못 말하거나 말없이 놓치던 것 넷을 고쳤다.
+
+- **고침: 드문 시도와 분산 시도가 진짜 SSH 공격에 울리지 않던 것.** 비밀번호를 한 번 틀려도 Wazuh 경보는 두세 건 온다. 두 규칙은 경보를 시도로 셌기 때문에 모든 공격을 "빽빽한 재시도"로 보고 넘겼다. 이제 한 출발지가 한 계정으로 2분 안에 낸 경보를 시도 한 번으로 센다. 진짜 경보 순서로 만든 공격 30번에서 0번 → 30번. 다른 인증 규칙의 결과는 같다(만든 450일 대조).
+- **고침: 규칙 651을 "차단이 적용됐다"고 하던 것.** 651은 에이전트가 차단 명령을 받았다는 기록이고, 방화벽이 바뀌기 전에 남는다. 19단원, 실행 화면, 경보 문장, 플레이북이 그렇게 말하고, 실제로 막혔는지는 방화벽 규칙과 접속으로 확인하게 안내한다. 해제(652)도 같다.
+- **고침(보안): 남의 진도 파일로 합격과 등급을 얻을 수 있던 것.** 이제 진도 파일은 내보낸 계정에서만 복원된다. v1.5.0까지의 파일은 공부한 단원과 위치만 돌아온다. 자세한 것은 `docs/SECURITY_LESSONS.md` 41번.
+- **고침: Sigma 규칙에서 빈 필드 하나 때문에 규칙 전체를 판단하지 않던 것.** 맞음, 안 맞음, 모름을 나눠 `A or B`는 하나가 맞으면 맞다고 한다. 모름은 화면에 모름이라고 나온다.
+- 더함: 설치 절차를 `docs/INSTALL.md`에 두었다. README의 링크가 옛 태그를 가리키고 있었다.
+- 올릴 때: DB와 설정은 그대로다. v1.5.0으로 되돌려도 된다. 단, v1.5.1에서 내보낸 진도 파일은 v1.5.0에서 복원되지 않는다.
+- In English: a repair release. Two rules now count login attempts instead of alerts and fire on real SSH attacks (0 → 30 of 30). Alert 651 is described as "the agent received the command", not as proof of a block. An Academy progress file restores only for the account that exported it. An empty field in a Sigma rule is "unknown" and no longer hides a sure match. No database change.
+
 ## 1.5.0 Lab Edition · 2027-01-01
 
 - STEP 08의 설치본별 수동·자동 반입과 사건 비교, STEP 09의 제한형 Sigma 변환·재생, 로컬 위협 지표·자산별 취약점 가점과 플레이북 편집을 포함한다. 승인은 기존 정책을 따른다. 24단원과 교육 레벨은 운영 권한에 영향을 주지 않는다.
