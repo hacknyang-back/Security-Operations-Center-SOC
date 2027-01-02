@@ -83,7 +83,9 @@ def test_block_playbook_full_path(env):
     assert w.calls == [("001", "firewall-drop180", {"data": {"srcip": IP}, "rule": {"id": "100900", "description": f"HNSOC SOAR run {rid}"}})]
     assert c.execute("SELECT status FROM incidents WHERE id=?", (iid,)).fetchone()[0] == "contained"
     notes = [e["note"] for e in c.execute("SELECT note FROM evidence WHERE incident_id=?", (iid,))]
-    assert "차단 적용 관측" in notes and "차단 해제 관측" in notes  # 관측 경보가 증거로 남는다
+    assert "차단 명령을 받은 기록 관측" in notes and "차단 해제 명령을 받은 기록 관측" in notes  # 관측 경보가 증거로 남는다
+    said = " ".join(s[0] or "" for s in c.execute("SELECT verification FROM run_steps WHERE run_id=?", (rid,)))
+    assert "방화벽 규칙과 접속" in said and "차단 적용" not in said      # 651은 명령을 받은 기록이지 막힌 증거가 아니다
 
 
 def test_api_success_without_observation_is_failure(env, monkeypatch):
@@ -327,14 +329,14 @@ def test_someone_always_reports_how_the_block_ended(env, monkeypatch, end, relea
         observe(w, "delete", t0 + 181_000)
     for _ in range(3):                                                      # 여러 번 봐도 한 번만 말한다
         soar.watch_unblocks(c, t0 + 3600_000)
-    got = [s for s in said(c, iid) if ("해제를 확인" in s)]
+    got = [s for s in said(c, iid) if ("해제를 확인" in s or "해제 기록을 확인" in s)]
     assert len(got) == 1 and ("확인하지 못했습니다" in got[0]) != released, got
     assert run_row(c, rid)["status"] == status                              # 지난 결과를 성공으로 고쳐 쓰지 않는다
     assert soar.unreleased(c, t0 + 3600_000) == ([] if released else [rid])
     if not released:                                                        # 늦게라도 해제 경보가 오면 다시 알린다
         observe(w, "delete", t0 + 181_000)
         soar.watch_unblocks(c, t0 + 3700_000)
-        assert "해제를 확인했습니다" in said(c, iid)[-1] and soar.unreleased(c, t0 + 3700_000) == []
+        assert "해제 기록을 확인했습니다" in said(c, iid)[-1] and soar.unreleased(c, t0 + 3700_000) == []
 
 
 def test_a_refused_request_is_not_an_open_block(env):

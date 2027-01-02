@@ -82,6 +82,96 @@ def test_project_and_damaged_file(student):
     assert auth.setting(student.db,records.key(student,False))=={'broken':1}
 
 
+def copy_of(student, owner=True):
+    """화면에서 내려받는 진도 파일. owner=False는 v1.5.0까지의 파일(주인 표시가 없다)."""
+    from soc.routes import academy
+    data = json.loads(academy.export(student).body)
+    if not owner:
+        data = records.sealed(student.db, {k: data['data'][k] for k in ('units', 'last', 'project')})
+    return data
+
+
+def earned(student):
+    """1단원을 통과하고, 2단원은 해설을 열었고, 프로젝트 평가를 받은 학습자."""
+    def send(op, unit, **kw):
+        records.update(student, False, dict(unit=unit, rev=records.read(student, False)['rev'], op=op, **kw))
+    for unit in (1, 2):
+        send('predict', unit, prediction='?')
+    send('grade', 1, answers=[q['key'] for q in exam(1, 0, False)[1]])
+    send('reveal', 2)
+    records.update(student, False, dict(op='work', rev=records.read(student, False)['rev'], fields=['E1'] * 60))
+    records.mark(student, records.work(student.db, student.user['id']), dict(scores=[9] * 10, revision=1))
+
+
+def wiped(student):
+    student.db.execute("DELETE FROM settings WHERE key=?", (records.key(student, False),))
+
+
+def test_my_own_progress_file_brings_everything_back(student):
+    earned(student)
+    before, file = records.read(student, False), copy_of(student)
+    assert 'student' not in json.dumps(file)                  # 이름은 파일에 들어가지 않는다
+    wiped(student)
+    assert records.update(student, False, dict(op='restore', rev=0, backup=file))['restored'] == 'all'
+    after = records.read(student, False)
+    assert {k: after[k] for k in ('units', 'last', 'project')} == {k: before[k] for k in ('units', 'last', 'project')}
+    assert 'owner' not in after and after['project'] and summary(after)['done'] == {1}
+
+
+def test_another_learners_file_gives_nothing(student):
+    """v1.5.0까지: 이 SOC에서 만든 파일이면 누구의 것이든 합격, 강사 평가, 등급이 그대로 옮겨졌다."""
+    earned(student)
+    file = copy_of(student)
+    auth.create_user(student.db, 'other', 'only-a-fixture-3', 'viewer')
+    student.user = {'id': student.db.execute("SELECT id FROM users WHERE username='other'").fetchone()[0]}
+    with pytest.raises(HTTPException) as denied:
+        records.update(student, False, dict(op='restore', rev=0, backup=file))
+    assert denied.value.status_code == 403
+    assert records.read(student, False) == dict(rev=0, units={}, project=False, last=0)
+
+
+def test_a_new_account_with_the_old_number_is_another_person(student):
+    earned(student)
+    file, c = copy_of(student), student.db
+    c.execute('DELETE FROM users WHERE id=1')
+    auth.create_user(c, 'replacement', 'only-a-fixture-2', 'viewer')
+    c.execute('UPDATE users SET created=created+1')
+    with pytest.raises(HTTPException) as denied:
+        records.update(student, False, dict(op='restore', rev=0, backup=file))
+    assert denied.value.status_code == 403
+
+
+def test_a_file_without_an_owner_gives_no_credit(student):
+    """예전 파일은 누구의 것인지 알 수 없다. 공부한 단원과 위치만 되살리고 합격과 강사 평가는 되살리지 않는다."""
+    earned(student)
+    old = copy_of(student, owner=False)
+    wiped(student)
+    assert records.update(student, False, dict(op='restore', rev=0, backup=old))['restored'] == 'study'
+    after = records.read(student, False)
+    assert set(after['units']) == {'1', '2'} and after['last'] == 2
+    assert not after['project'] and not summary(after)['done'] and {r['phase'] for r in after['units'].values()} == {'review'}
+    # 다시 풀면 합격할 수 있다
+    records.update(student, False, dict(op='retry', unit=1, rev=1))
+    records.update(student, False, dict(op='grade', unit=1, rev=2, answers=[q['key'] for q in exam(1, 1, False)[1]]))
+    assert summary(records.read(student, False))['done'] == {1}
+
+
+def test_an_old_file_does_not_touch_what_is_already_earned(student):
+    earned(student)
+    old, before = copy_of(student, owner=False), records.read(student, False)
+    records.update(student, False, dict(op='restore', rev=before['rev'], backup=old))
+    assert records.read(student, False) == dict(before, rev=before['rev'] + 1)
+
+
+def test_an_owner_mark_cannot_be_written_by_hand(student):
+    earned(student)
+    file = copy_of(student)
+    for change in (dict(owner='x'), dict(owner=None)):
+        with pytest.raises(HTTPException) as denied:
+            records.update(student, False, dict(op='restore', rev=records.read(student, False)['rev'], backup=dict(file, data=dict(file['data'], **change))))
+        assert denied.value.status_code == 400
+
+
 def test_invalid_null_is_not_a_new_student(student):
     auth.set_setting(student.db, records.key(student, False), None)
     with pytest.raises(HTTPException) as conflict:

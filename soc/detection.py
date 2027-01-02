@@ -84,34 +84,48 @@ class Rule:
     condition: tuple
 
     def check(self,row):
+        """반환: (True 맞음 | False 안 맞음 | None 모름, 까닭). 값이 없거나 너무 긴 필드는 '안 맞음'이 아니라 '모름'이다.
+        모르는 값이 무엇이든 결과가 같을 때만 답한다: A or B는 하나가 맞으면 맞고, A and B는 하나가 안 맞으면 안 맞는다."""
         results={}
-        missing=[]
+        missing=set()
         for name,tests in self.tests.items():
-            passed=True
+            hits=[]
             for field,op,choices in tests:
                 val=row.get(field)
                 if val is None or len(str(val))>8192:
-                    missing.append(field)
+                    missing.add(field)
+                    hits.append(None)
                     continue
                 val=str(val).casefold()
                 if op=='eq':
-                    hit=val in choices
+                    hits.append(val in choices)
                 elif op=='contains':
-                    hit=any(x in val for x in choices)
+                    hits.append(any(x in val for x in choices))
                 elif op=='startswith':
-                    hit=val.startswith(choices)
+                    hits.append(val.startswith(choices))
                 else:
-                    hit=val.endswith(choices)
-                passed=passed and hit
-            results[name]=passed
-        if missing:
-            return None,', '.join(sorted(set(missing)))
+                    hits.append(val.endswith(choices))
+            results[name]=_all(hits)
         a,*rest=self.condition
         result=results[a]
         if rest:
             b=results[rest[-1]]
-            result=(result or b) if rest[0]=='or' else result and (not b if len(rest)==3 else b)
-        return result,' '.join(f'{k}={int(v)}' for k,v in results.items())
+            if rest[0]=='or':
+                result=_not(_all([_not(result),_not(b)]))
+            else:
+                result=_all([result,_not(b) if len(rest)==3 else b])
+        if result is None:
+            return None,', '.join(sorted(missing))
+        return result,' '.join(f"{k}={'?' if v is None else int(v)}" for k,v in results.items())
+
+
+def _all(values):
+    """세 값의 '그리고': 하나라도 안 맞으면 안 맞음, 아니면서 모르는 것이 있으면 모름."""
+    return False if False in values else None if None in values else True
+
+
+def _not(value):
+    return None if value is None else not value
 
 
 def convert(text):

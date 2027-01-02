@@ -111,7 +111,7 @@
 {% endif %}</section>{% endfor %}
 
 {% elif tab == 'response' %}
-{{ m.chain([(_('플레이북'), _('등록된 Action만')), (_('승인'), _('responder, 내용 해시 일치')), (_('실행'), 'Wazuh Active Response'), (_('검증'), _('대상 에이전트의 독립 관측')), (_('이력'), 'soc.db playbook_runs')], _('API가 성공했다고 대응이 성공한 것이 아닙니다. 검증 단계에서 실제 효과가 관측돼야 성공으로 표시합니다.')) }}
+{{ m.chain([(_('플레이북'), _('등록된 Action만')), (_('승인'), _('responder, 내용 해시 일치')), (_('실행'), 'Wazuh Active Response'), (_('검증'), _('대상 에이전트의 독립 관측')), (_('이력'), 'soc.db playbook_runs')], _('API가 성공했다고 대응이 성공한 것이 아닙니다. 대상 에이전트가 명령을 받은 기록까지 관측돼야 성공으로 표시합니다. 실제로 막혔는지는 대상의 방화벽 규칙과 접속으로 확인합니다.')) }}
 {% if can('respond') %}<form method="post" action="/runs" class="filters">{{ csrf_field }}<input type="hidden" name="incident_id" value="{{ inc.id }}">
 <select name="playbook" required aria-label="{{ _('플레이북') }}">{% for p in playbooks %}<option value="{{ p.id }}" {{ 'selected' if pre.get('playbook') == p.id }}>{{ _(p.name) }}{% if p.target %} — {{ _('대상 필요') }}{% endif %}</option>{% endfor %}</select>
 <select name="agent_id" aria-label="{{ _('대상 에이전트') }}"><option value="">{{ _('대상 에이전트(차단 플레이북만)') }}</option>{% for a in agents %}<option value="{{ a.id }}" {{ 'selected' if pre.get('agent_id') == a.id }}>{{ a.id }} {{ a.name }} ({{ _(names.get(a.status, a.status)) }})</option>{% endfor %}</select>

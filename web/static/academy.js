@@ -73,8 +73,9 @@
       const r = await fetch('/learn/academy', {method:'POST', headers:{'Content-Type':'application/json',
         'X-CSRF-Token':document.querySelector('meta[name=csrf]').content}, body:JSON.stringify(body)});
       if (r.redirected || !r.ok || !r.headers.get('content-type')?.includes('application/json')) {
-        throw Error(r.status === 409 ? (en ? 'Reload to review changes in another tab.' : '다른 탭의 변경을 확인한 후 새로고침하세요.')
-          : r.status === 400 ? (en ? 'Check the file, answers and sensitive values.' : '파일, 미작성 문항, 민감한 값 포함 여부를 확인하세요.') : 'HTTP ' + r.status);
+        throw Object.assign(Error(r.status === 409 ? (en ? 'Reload to review changes in another tab.' : '다른 탭의 변경을 확인한 후 새로고침하세요.')
+          : r.status === 403 && op === 'restore' ? (en ? 'This progress file belongs to another account. Nothing was changed.' : '다른 계정의 진도 파일입니다. 아무것도 바꾸지 않았습니다.')
+          : r.status === 400 ? (en ? 'Check the file, answers and sensitive values.' : '파일, 미작성 문항, 민감한 값 포함 여부를 확인하세요.') : 'HTTP ' + r.status), {refused: r.status === 403 && op === 'restore'});
       }
       const saved = await r.json();
       if (draft) {
@@ -82,11 +83,13 @@
       }
       const url = new URL(location.href);
       url.searchParams.set('saved', saved.rev ?? 'grade');
+      url.searchParams.delete('restored');
+      if (saved.restored) url.searchParams.set('restored', saved.restored);
       location.replace(url);
     } catch (err) {
       saving = false;
       error.hidden = false;
-      error.textContent = (en ? 'Save unconfirmed. Retry. ' : '저장 확인 불가. 다시 시도하세요. ') +
+      error.textContent = (err.refused ? '' : en ? 'Save unconfirmed. Retry. ' : '저장 확인 불가. 다시 시도하세요. ') +
         (err instanceof SyntaxError ? 'JSON' : err.message);
       error.scrollIntoView({block:'center'});
     }

@@ -27,7 +27,7 @@ def academy(ctx: Ctx = Depends(need())):
     q = ctx.request.query_params
     demo, en = q.get('demo')=='1', ctx.lang=='en'
     state = records.read(ctx,demo)
-    data = dict(en=en, t=lambda ko,eng: eng if en else ko, demo=demo, progress=state, result=summary(state),
+    data = dict(restored=q.get('restored'), en=en, t=lambda ko,eng: eng if en else ko, demo=demo, progress=state, result=summary(state),
                 parts=PARTS[en].split('|'), levels=LEVELS[en].split('|'), units=course(en))
     if demo and q.get('code'):
         raise HTTPException(403)
@@ -49,8 +49,7 @@ def academy(ctx: Ctx = Depends(need())):
 def export(ctx: Ctx = Depends(need())):
     from ..academy import records
     records.init(ctx.db)
-    state = records.read(ctx,False)
-    return JSONResponse(records.sealed(ctx.db,{k:state[k] for k in ('units','last','project')}),
+    return JSONResponse(records.portable(ctx),
                         headers={'Content-Disposition':'attachment; filename="soc-progress.json"'})
 
 

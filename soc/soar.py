@@ -234,7 +234,7 @@ def watch_unblocks(c, now=None):
         if not r and (not late or resp.get("release") == "missing"):
             continue
         done = c.execute("SELECT 1 FROM run_steps WHERE run_id=? AND action='wazuh.ar.await_unblock' AND status='succeeded'", (s["run_id"],)).fetchone()
-        text = (f"실행 #{s['run_id']}: {p['src_ip']} 차단 해제를 확인했습니다 (규칙 {r['rule_id']}, {r['uid']})" if r else
+        text = (f"실행 #{s['run_id']}: {p['src_ip']} 차단 해제 기록을 확인했습니다 (규칙 {r['rule_id']}, {r['uid']})" if r else
                 f"실행 #{s['run_id']}: {p['src_ip']} 차단이 풀릴 시간이 지났지만 해제를 확인하지 못했습니다. 에이전트 {p['agent_id']}에서 방화벽을 직접 확인하세요")
         c.execute("BEGIN IMMEDIATE")
         try:
@@ -267,7 +267,8 @@ def _dig(d, *keys):
 
 
 def _ar_alert(ctx, p, resp, command, after=0):
-    """대상 에이전트의 active-responses.log가 Wazuh를 거쳐 들어온 경보(독립 관측)로 효과를 확인.
+    """대상 에이전트의 active-responses.log가 Wazuh를 거쳐 들어온 경보(독립 관측)로 명령이 대상까지 갔는지 확인.
+    에이전트의 프로그램은 받은 명령을 먼저 적고 그다음 방화벽을 바꾼다(Wazuh active_responses.c). 그래서 이 경보는 차단이 된 증거가 아니다.
     요청한 프로그램의 규칙만 받고, 원문 JSON을 풀어 프로그램·명령·출발지가 모두 같은 경보만 근거로 삼는다."""
     program = resp.get("program", "firewall-drop")  # 이 필드가 생기기 전의 실행 기록은 모두 firewall-drop이다
     rows = ctx["db"].execute(
@@ -304,9 +305,9 @@ def _fw_verify(ctx, p, resp):
         return False, NO_EFFECT
     r = _ar_alert(ctx, p, resp, "add")
     if r:
-        incidents.add_evidence(ctx["db"], ctx["incident_id"], [r["uid"]], ctx["actor"], ctx["actor_type"], "차단 적용 관측")
-        return True, f"에이전트 {p['agent_id']}에서 차단 적용 관측 (규칙 {r['rule_id']}, {r['uid']})"
-    return False, "차단 적용 경보(규칙 651, Windows는 657)가 아직 관측되지 않음"
+        incidents.add_evidence(ctx["db"], ctx["incident_id"], [r["uid"]], ctx["actor"], ctx["actor_type"], "차단 명령을 받은 기록 관측")
+        return True, f"에이전트 {p['agent_id']}가 차단 명령을 받은 기록 관측 (규칙 {r['rule_id']}, {r['uid']}). 실제로 막혔는지는 대상의 방화벽 규칙과 접속 시험으로 확인하세요."
+    return False, "에이전트가 차단 명령을 받은 기록(규칙 651, Windows는 657)이 아직 관측되지 않음"
 
 
 def _await_unblock(ctx, p):
@@ -323,9 +324,9 @@ def _unblock_verify(ctx, p, resp):
         return False, NO_EFFECT
     r = _released(ctx, p, resp)
     if r:
-        incidents.add_evidence(ctx["db"], ctx["incident_id"], [r["uid"]], ctx["actor"], ctx["actor_type"], "차단 해제 관측")
-        return True, f"timeout 만료로 차단 해제 관측 (규칙 {r['rule_id']}, {r['uid']})"
-    return False, "차단 해제 경보(규칙 652, Windows는 657)가 아직 관측되지 않음"
+        incidents.add_evidence(ctx["db"], ctx["incident_id"], [r["uid"]], ctx["actor"], ctx["actor_type"], "차단 해제 명령을 받은 기록 관측")
+        return True, f"timeout 만료로 차단 해제 명령을 받은 기록 관측 (규칙 {r['rule_id']}, {r['uid']}). 접속이 다시 되는지도 확인하세요."
+    return False, "에이전트가 차단 해제 명령을 받은 기록(규칙 652, Windows는 657)이 아직 관측되지 않음"
 
 
 IP = {"type": "ip", "required": True}
@@ -352,13 +353,13 @@ ACTIONS = {
         effect="대상 에이전트의 호스트 방화벽에서 src_ip를 차단(Linux firewall-drop, Windows netsh). timeout 뒤 에이전트(execd)가 자동 해제",
         permission="approval", reversible="가역(timeout 자동 해제)",
         method="Wazuh Server API PUT /active-response (대응 전용 RBAC 계정)",
-        verify_desc="대상 에이전트 active-responses.log → 규칙 651(Windows는 657) 경보 관측",
+        verify_desc="대상 에이전트 active-responses.log → 규칙 651(Windows는 657) 경보: 명령을 받은 기록",
         rollback_desc="timeout 만료 시 자동 해제 → 규칙 652(Windows는 657) 경보로 확인(wazuh.ar.await_unblock)",
         schema={"agent_id": {"type": "str", "required": True, "pattern": r"[0-9]{3,}"}, "src_ip": IP},
         execute=_fw_drop, verify=_fw_verify, verify_timeout=90),
     "wazuh.ar.await_unblock": dict(
         title="차단 만료·복구 확인", target="agent", effect="변경 없음(관측만)", permission="auto",
-        reversible="해당 없음", method="events.db에서 해제 경보 대기", verify_desc="규칙 652(Windows는 657) 경보 관측", rollback_desc="-",
+        reversible="해당 없음", method="events.db에서 해제 경보 대기", verify_desc="규칙 652(Windows는 657) 경보: 해제 명령을 받은 기록", rollback_desc="-",
         schema={"agent_id": {"type": "str", "required": True, "pattern": r"[0-9]{3,}"}, "src_ip": IP},
         execute=_await_unblock, verify=_unblock_verify, verify_timeout=300),
 }
