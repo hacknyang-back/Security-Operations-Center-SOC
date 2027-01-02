@@ -28,7 +28,7 @@
 <details>
 <summary><strong>검증 결과와 한계 · 개발 기록</strong></summary>
 
-@@README_KO@@
+Ubuntu 22.04에서 1,029건 통과. 진짜 SSH 경보 순서로 만든 공격 30번에서 드문 시도와 분산 시도 규칙이 모두 울렸습니다(v1.5.0은 0번). Ubuntu 24.04와 실제 설치본에서는 이번 판을 아직 확인하지 않았습니다.
 
 [설치·사용](docs/INSTALL.md) · [검증](VERIFICATION.md) · [개발 기록](CHANGELOG.md) · [계획·남은 검증](docs/ROADMAP.md)
 

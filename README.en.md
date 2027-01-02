@@ -28,7 +28,7 @@ Put both files in one folder and run `sha256sum -c SHA256SUMS`. The release page
 <details>
 <summary><strong>Test results, limitations and development history</strong></summary>
 
-@@README_EN@@
+1,029 checks passed on Ubuntu 22.04. Against 30 attacks built from the real order of SSH alerts, the low-and-slow and distributed rules fired every time (v1.5.0: never). This version has not yet been checked on Ubuntu 24.04 or on a live installation.
 
 [Setup & usage](docs/INSTALL.en.md) · [Tests](VERIFICATION.md) · [History](CHANGELOG.md) · [Roadmap & gaps](docs/ROADMAP.md)
 
