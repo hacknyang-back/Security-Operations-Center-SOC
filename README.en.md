@@ -4,11 +4,13 @@
 
 [Download v1.5.0](https://github.com/hacknyang-back/Security-Operations-Center-SOC/releases/tag/v1.5.0)　·　Ubuntu 22.04 / 24.04　·　[한국어](README.ko.md)
 
-**Quick start**　Extract on an isolated server, follow the quick start and run scripts/verify_install.sh to check the installation.
+**Quick start**　Extract on an isolated server, follow the [release installation steps](https://github.com/hacknyang-back/Security-Operations-Center-SOC/blob/v1.5.0/README.md#빠른-시작) and run scripts/verify_install.sh to check the installation.
 
 Replay an incident in the 24-unit academy and explain how a rule change affects false positives.
 
 <p align="center"><img src="docs/screenshots/readme/dashboard.png" width="620" alt="HackNyang SOC · Sentinel — Trace an alert to its source and compare rules against the same evidence."></p>
+
+[Lab and operations guide](docs/SENTINEL_GUIDE.en.md)
 
 <details>
 <summary><strong>Files and SHA-256</strong></summary>

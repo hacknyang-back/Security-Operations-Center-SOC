@@ -4,11 +4,13 @@
 
 [다운로드 v1.5.0](https://github.com/hacknyang-back/Security-Operations-Center-SOC/releases/tag/v1.5.0)　·　Ubuntu 22.04 / 24.04　·　[한국어](README.ko.md)　·　[English](README.en.md)
 
-**빠른 시작**　격리 서버에 압축을 풀고 빠른 시작의 설치 절차를 따른 뒤 scripts/verify_install.sh로 점검합니다.
+**빠른 시작**　격리 서버에 압축을 풀고 [발행판 설치 절차](https://github.com/hacknyang-back/Security-Operations-Center-SOC/blob/v1.5.0/README.md#빠른-시작)를 따른 뒤 scripts/verify_install.sh로 점검합니다.
 
 24단원 과정에서 사건을 재생하고 규칙을 바꾼 뒤 오탐이 달라진 이유를 설명하세요.
 
 <p align="center"><img src="docs/screenshots/readme/dashboard.png" width="620" alt="HackNyang SOC · Sentinel · 센티넬 — 경보의 출처를 찾아 같은 증거로 탐지 규칙을 비교합니다."></p>
+
+[수업·운영 상세 안내](docs/SENTINEL_GUIDE.ko.md) · [English guide](docs/SENTINEL_GUIDE.en.md)
 
 <details>
 <summary><strong>설치 파일과 SHA-256</strong></summary>
