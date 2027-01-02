@@ -34,12 +34,12 @@
 {% for r in [a,b] %}<h3>{{ (_('변경 전')) if loop.first else (_('변경 후')) }} · {{ r.us }} μs</h3>
 <div class="kpis">{% for k,v in r.counts.items() %}<div class="kpi"><span>{{ k|upper }}</span><b>{{ v }}</b></div>{% endfor %}</div>
 <p>{{ _('정밀도') }} {{ r.precision if r.precision!=none else '—' }} · {{ _('재현율') }} {{ r.recall if r.recall!=none else '—' }} · {{ _('보류율') }} {{ r.hold if r.hold!=none else '—' }}</p>{% endfor %}
-<p class="hint">{{ _('아래 비교 점수는 일치 경보의 최고 레벨과 반복만 반영합니다. 필드가 없으면 보류하며 정답 미분류와 보류는 적중에 넣지 않습니다.') }}</p>
+<p class="hint">{{ _('아래 비교 점수는 일치 경보의 최고 레벨과 반복만 반영합니다. ✓는 맞음, ×는 안 맞음, ?는 모름입니다. 빈 필드의 값에 따라 결과가 달라지면 모름으로 두고 보류합니다. 정답 미분류와 보류는 적중에 넣지 않습니다.') }}</p>
 {% for oldrow,new in pairs %}<details><summary>{{ new.case }} · {{ oldrow.result|upper }} → {{ new.result|upper }} · {{ oldrow.priority }} → {{ new.priority }}</summary>
 {% if mode!='sample' %}<a href="/incidents/{{ new.case }}?tab=evidence">{{ _('원본 로그 보기') }}</a>{% endif %}
 <p>{{ _('저빈도 인증 가설') }} · {{ {'investigate':_('조사 후보'),'clear':_('동일 출처 실패 묶음 아님'),'hold':_('판단 보류')}[new.context] }}</p>
 <p>{{ _('일치 증거 번호') }} {{ oldrow.hit|join(', ') or '—' }} → {{ new.hit|join(', ') or '—' }}</p>
-{% for uid,matched,why in new.reasons %}<p>#{{ uid }} · {{ '?' if matched==none else '✓' if matched else '×' }} {{ why }}</p>{% endfor %}</details>{% endfor %}
+{% for uid,matched,why in new.reasons %}<p>#{{ uid }} · {{ '? ' ~ _('모름 · 빈 필드') if matched==none else '✓' if matched else '×' }} {{ why }}</p>{% endfor %}</details>{% endfor %}
 {% if mode=='sample' %}<p>{{ _('최초 예상') }} {{ prediction }} · {{ _('A는 정기적인 작업, B는 다른 미등록 계정에 대한 시도입니다. D는 규칙 번호가 없습니다.') }}</p>{% endif %}
 {% if can('admin') and ticket %}<form method="post" action="/sigma/activate">{{ csrf_field }}
 <textarea hidden name="body">{{ body }}</textarea>{% for k,v in [('expected',expected),('expiry',expiry),('ticket',ticket)] %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}

@@ -228,6 +228,30 @@ def test_state_index_identity_and_pending(lab):
     assert incidents.score(c,iid,at=300)[0]==20
 
 
+A, B = "{rule.id: '5710'}", "{User: root}"
+T, F, U = dict(rule_id='5710'), dict(rule_id='1'), dict()                       # A가 맞음, 안 맞음, 값이 없음
+def _b(v): return {} if v is None else dict(user='root' if v else 'kim')
+
+
+@pytest.mark.parametrize("condition,table", [
+    ("a or b",      {(1,1):1, (1,0):1, (1,None):1, (0,1):1, (0,0):0, (0,None):None, (None,1):1, (None,0):None, (None,None):None}),
+    ("a and b",     {(1,1):1, (1,0):0, (1,None):None, (0,1):0, (0,0):0, (0,None):0, (None,1):None, (None,0):0, (None,None):None}),
+    ("a and not b", {(1,1):0, (1,0):1, (1,None):None, (0,1):0, (0,0):0, (0,None):0, (None,1):0, (None,0):None, (None,None):None})])
+def test_an_empty_field_is_unknown_not_a_mismatch(condition, table):
+    """v1.5.0까지: 아무 필드나 하나 비면 규칙 전체를 판단하지 않아, 확실히 맞는 'A or B'도 빠졌다."""
+    rule = detection.convert(f"title: t\nlogsource: {{product: wazuh, service: alerts}}\ndetection:\n  a: {A}\n  b: {B}\n  condition: {condition}")
+    for (a, b), want in table.items():
+        got, why = rule.check({**{1: T, 0: F, None: U}[a], **_b(b)})
+        assert got is (None if want is None else bool(want)), (condition, a, b)
+        assert why and ('?' in why or a is not None and b is not None or got is None), why
+
+
+def test_a_field_that_fails_decides_a_group_with_an_empty_one():
+    rule = detection.convert("title: t\nlogsource: {product: wazuh, service: alerts}\ndetection:\n  a: {rule.id: '5710', User: root}\n  condition: a")
+    assert rule.check(dict(rule_id='1'))[0] is False                 # 사용자가 무엇이든 안 맞는다
+    assert rule.check(dict(rule_id='5710')) == (None, 'user')         # 사용자에 달렸다: 모름
+
+
 def test_same_alert_id_and_time_cannot_transfer_rule(lab):
     c,add=lab
     detection.activate(c,detection.DEFAULT,'admin',0)

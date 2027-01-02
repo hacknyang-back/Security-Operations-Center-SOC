@@ -15,6 +15,9 @@
 </nav>
 {% if demo %}<p class="flash">{{ t("강사 시연 · 학생 기록과 분리됩니다. 진급에 반영되지 않습니다.","Demo · Separate from student progress. No credit.") }}</p>{% endif %}
 <p class="hint">{{ t("교육 전용 예시 · 현재 관측 자료와 분리됩니다. 실명, 원본 로그, 비밀값을 입력하지 마세요.","Teaching examples only · Separate from live observations. Never enter names, logs or secrets.") }}</p>
+{% if restored=='all' %}<p class="flash" role="status">{{ t("내 진도 파일을 복원했습니다. 합격, 강사 평가, 마지막 위치를 확인하세요.","Your progress file was restored. Check your passes, grade and last position.") }}</p>
+{% elif restored=='study' %}<p class="flash" role="status">{{ t("예전 진도 파일이라 지금 기록에 없는 단원과, 비어 있던 마지막 위치만 더했습니다. 합격과 강사 평가는 복원하지 않았습니다.","This is an older progress file: only units you did not have yet and, if you had none, the last position were added. Passes and the instructor’s grade were not.") }}</p>
+{% elif restored=='none' %}<p class="flash" role="status">{{ t("예전 진도 파일에서 새로 더할 것이 없었습니다. 지금 기록은 그대로입니다.","Nothing new to add from this older progress file. Your record is unchanged.") }}</p>{% endif %}
 <div id="ac-error" role="alert" class="err" hidden></div>
 {% if project %}
 <h1>{{ t("종합 관제 프로젝트","Capstone investigation") }}</h1>
@@ -106,7 +109,8 @@
 <p><a class="btn" href="{{ home }}&project=1">{{ t("6개 사례 · 관찰지와 발표","Six cases · Worksheet and briefing") }} {{ '✓' if progress.project }}</a> <a href="/lab">{{ _("실습 랩") }}</a> <a href="/trust">{{ t("기존 검증 기록","Recorded verification") }}</a></p>
 {% if not demo %}
 <section class="panel"><h2>{{ t("익명 진도","Anonymous progress") }}</h2>
-<p>{{ t("이 SOC에서 발급한 파일만 복원합니다. 관찰지와 계정, 운영 자료는 제외합니다. 기존 취득 기록은 유지합니다.","Restore files issued by this SOC. Excludes worksheets, accounts and operations data. Earned credit is retained.") }}</p>
+<p>{{ t("이 SOC에서 내가 내보낸 파일만 복원합니다. 단원 합격, 강사 평가, 마지막 위치가 돌아옵니다. 관찰지 글은 파일에 없어 돌아오지 않습니다. 지금 가진 취득 기록은 그대로 둡니다.","Restores only a file you exported from this SOC: passed units, the instructor’s grade and your last position. Worksheet text is not in the file. Credit you already have is kept.") }}</p>
+<p class="hint">{{ t("v1.5.0까지 내보낸 파일에는 주인 표시가 없습니다. 공부한 단원과 마지막 위치만 돌아오고, 합격과 강사 평가는 돌아오지 않습니다. 단원은 다시 풀고, 프로젝트는 강사에게 다시 평가받으세요.","Files exported up to v1.5.0 do not say whose they are. Only studied units and the last position return, not passes or the instructor’s grade. Take the units again and ask the instructor to grade the project again.") }}</p>
 <a href="/learn/academy/export">{{ t("진도 내보내기","Export progress") }}</a>
 <form class="row"><input type="file" required accept=".json" aria-label="JSON"><button data-op="restore">{{ t("복원","Restore") }}</button></form></section>
 {% if can('admin') %}<form class="row" method="get"><label>{{ t("강사 채점 · 다른 학습자의 제출 코드","Instructor assessment · Another learner’s code") }} <input name="code" pattern="[a-f0-9]{16}" required></label><button>{{ t("제출본 열기","Open submission") }}</button></form>{% endif %}

@@ -42,6 +42,18 @@ def verified(c, envelope):
     return envelope['data']
 
 
+def owner(ctx):
+    """이 계정만의 표시. 이름이나 번호가 드러나지 않게 서버의 열쇠로 섞는다. 지운 계정의 번호를 새 계정이 다시 써도 만든 시각이 달라 다른 사람이다."""
+    created = ctx.db.execute('SELECT created FROM users WHERE id=?', (ctx.user['id'],)).fetchone()[0]
+    return sign(ctx.db, ['academy-owner', ctx.user['id'], created])
+
+
+def portable(ctx):
+    """내려받는 진도 파일. 주인 표시를 함께 봉인해 다른 사람의 진도가 되지 않게 한다."""
+    state = read(ctx, False)
+    return sealed(ctx.db, dict({k: state[k] for k in ('units', 'last', 'project')}, owner=owner(ctx)))
+
+
 def key(ctx, demo):
     return f"academy.{'demo' if demo else 'student'}.{ctx.user['id']}"
 
@@ -67,12 +79,20 @@ def update(ctx, demo, form):
         state = read(ctx, demo)
         if form.get('rev') != state['rev']:
             raise HTTPException(409, "다른 탭에서 저장했습니다. 새로고침하세요.")
-        op = form['op']
-        owner = ctx.user['id']
+        op, out = form['op'], {}
         if op == 'restore' and not demo:
             restored = verified(c, form['backup'])
-            if 'rev' in restored or set(restored) != {'units','last','project'}:
+            if set(restored) - {'owner'} != {'units','last','project'}:
                 raise ValueError
+            out['restored'] = 'all'
+            if 'owner' not in restored:
+                # v1.5.0까지의 파일에는 주인이 없다. 누구의 것인지 알 수 없으므로 합격과 강사 평가는 옮기지 않고, 내게 없는 단원만 더한다
+                restored['project'] = False
+                restored['units'] = {k: dict(r, passed=False, phase='review' if r['phase']=='passed' else r['phase'])
+                                     for k, r in restored['units'].items() if k not in state['units']}
+                out['restored'] = 'study' if restored['units'] or restored['last'] and not state['last'] else 'none'
+            elif not hmac.compare_digest(restored['owner'], owner(ctx)):
+                raise HTTPException(422, "다른 계정의 진도 파일입니다. 아무것도 바꾸지 않았습니다.")
             for k, r in restored['units'].items():
                 current = state['units'].get(k)
                 if not current or current['attempt'] < r['attempt']:
@@ -91,7 +111,7 @@ def update(ctx, demo, form):
                 raise HTTPException(400, "민감한 값을 제외하세요.")
             c.execute("""INSERT INTO academy_work VALUES(?,?,1,?,NULL) ON CONFLICT(owner) DO UPDATE SET
                          revision=revision+1,body=excluded.body,scores=NULL""",
-                      (owner, secrets.token_hex(8), json.dumps(fields)))
+                      (ctx.user['id'], secrets.token_hex(8), json.dumps(fields)))
         else:
             unit = form['unit']
             if type(unit) is not int or not 1 <= unit <= 24:
@@ -112,7 +132,7 @@ def update(ctx, demo, form):
         state['rev'] += 1
         auth.set_setting(c, key(ctx, demo), sealed(c, state))
         c.execute('COMMIT')
-        return {'rev':state['rev']}
+        return {'rev':state['rev'], **out}
     except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
         raise HTTPException(400, "형식 또는 검사값 오류")
     except sqlite3.OperationalError:

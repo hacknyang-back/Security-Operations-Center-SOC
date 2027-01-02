@@ -88,9 +88,9 @@ Requester with another approver available|Self-approval restricted|Check indepen
 Another analyst without responder|Insufficient permission|Check responder designation|The analyst responder flag|A role name alone cannot establish response authority
 {a} reviews, {b} approvers verified. How many unverified?
 
-Success, failure and unknown outcomes|A request received a reply. Separate transport from effect.|Explicit rejection is failure. A lost reply after sending leaves uncertainty. Success needs effect evidence.|Run ID, node and matching application record|HTTP success proves a block.|Unsafe retries or neglect follow.|Which record changes the assessment?
+Success, failure and unknown outcomes|A request received a reply. Separate transport from effect.|Explicit rejection is failure. A lost reply after sending leaves uncertainty. Alert 651 records that the agent received the command. Confirm the block with the firewall rule and a real connection.|Run ID, node, command record and firewall rule|HTTP success proves a block.|Unsafe retries or neglect follow.|Which record changes the assessment?
 Timeout after sending, no target record|Outcome unknown|Hold retries and inspect target evidence|Timeout after dispatch and an observation gap|Consider duplicate application before retrying
-Matching application alert 651 on the target|Application evidence observed|Check expiry and verification history|Application alert matching target and time|Removal needs its own evidence even after confirmed application
+Matching alert 651 on the target, firewall rule not checked yet|Command received, block not confirmed|Check the firewall rule on the target and a real connection|A record that the agent received the block command|Receiving a command is not the same as blocking
 {a} requests, {b} effects observed. How many effects unconfirmed?
 
 Recovery and closure|A block expired. Check whether normal work resumed.|Removal and service health require separate evidence. Closure needs classification and reason.|Removal, availability and residual risk|Elapsed time proves recovery.|An outage remains after handover.|What if removal succeeds but service stays down?

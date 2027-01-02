@@ -93,7 +93,7 @@ PyYAML(`yaml.safe_load`)은 YAML 1.1 규칙대로 따옴표 없는 `on`을 불�
 | `enrich.search` | incident | 사건에 증거 스냅샷 추가(읽기 위주) | auto | 해당 없음(조회·기록) | `soc/related.py`가 `events.db`에서 노드·시간·주소로 고름 → `evidence` 스냅샷 | 증거 건수 증가 확인(5초) | - |
 | `notify.note` | incident | 사건 타임라인에 메모 기록 | auto | 해당 없음 | `timeline` 기록 | 없음 | - |
 | `incident.update` | incident | 사건 상태를 investigating/contained로 변경 | auto | 수동으로 되돌릴 수 있음 | `incidents` 상태 전이 | 없음 | - |
-| `wazuh.ar.firewall_drop` | agent | 대상 에이전트의 호스트 방화벽에서 `src_ip`를 DROP. timeout 뒤 에이전트(execd)가 자동 해제 | **approval** | 가역(timeout 자동 해제) | Wazuh Server API `PUT /active-response`(대응 전용 RBAC 계정) | 대상 에이전트의 규칙 651 경보 관측(90초) | timeout 만료 시 자동 해제 → 규칙 652 경보로 확인(`wazuh.ar.await_unblock`) |
+| `wazuh.ar.firewall_drop` | agent | 대상 에이전트의 호스트 방화벽에서 `src_ip`를 DROP. timeout 뒤 에이전트(execd)가 자동 해제 | **approval** | 가역(timeout 자동 해제) | Wazuh Server API `PUT /active-response`(대응 전용 RBAC 계정) | 대상 에이전트의 규칙 651 경보 관측(90초). 명령을 받은 기록이고 방화벽의 결과는 아니다 | timeout 만료 시 자동 해제 → 규칙 652 경보로 확인(`wazuh.ar.await_unblock`) |
 | `wazuh.ar.await_unblock` | agent | 변경 없음(관측만) | auto | 해당 없음 | `events.db`에서 규칙 652 경보 대기 | 규칙 652 경보 관측(300초) | - |
 
 입력 스키마(`check_params`): 스키마에 없는 키는 거부하고 기본값을 채운다.
@@ -153,7 +153,7 @@ pending → running → waiting_approval → running → verifying → running �
 | `pending` | 실행 요청이 기록된 직후 |
 | `running` | 실행기가 단계를 처리하는 중. 승인 뒤, 검증 성공 뒤에도 이 상태로 돌아온다 |
 | `waiting_approval` | `type: approval` 단계에 도달해 멈춘 상태 |
-| `verifying` | 검증 함수가 있는 Action을 실행한 뒤 효과를 확인하는 중 |
+| `verifying` | 검증 함수가 있는 Action을 실행한 뒤 독립 기록을 확인하는 중(차단은 대상이 명령을 받은 기록) |
 | `succeeded` | 모든 단계가 `succeeded` 또는 `skipped`로 끝남 |
 | `failed` | 입력 검사 실패, Action 예외(재시도 소진), 검증 시간 초과, 승인 없는 승인 필요 Action, 무결성 검사 실패, 실행기 자체 오류 |
 | `cancelled` | 사용자 중지 또는 승인 거부 |
@@ -172,7 +172,7 @@ pending → running → waiting_approval → running → verifying → running �
 7. Action을 실행한다. 단계에 `retries`가 있으면 예외가 났을 때 2초 뒤 재시도한다(최대 2회, 기본 0회). "서버 측 차단" 오류와, 요청을 보낸 뒤 응답을 받지 못한 경우(대상에서 실행됐을 수 있음)는 재시도하지 않는다.
 8. 검증 함수가 있으면 `verifying`으로 바꾸고 2초마다 확인한다. 제한 시간 안에 확인되면 `succeeded`, 아니면 단계와 실행이 `failed`다.
 
-**API 성공은 대응 성공이 아니다.** 검증 함수가 독립 관측으로 효과를 확인한 경우에만 단계가 `succeeded`가 된다.
+**API 성공은 대응 성공이 아니다.** 검증 함수가 독립 관측을 찾은 경우에만 단계가 `succeeded`가 된다. 차단의 독립 관측은 규칙 651(Windows는 657) 경보이고, 에이전트가 명령을 받았다는 기록이다. Wazuh 4.14의 `firewall-drop`은 받은 명령을 먼저 적고 그다음 `iptables`를 부르므로, 실제로 막혔는지는 대상에서 `sudo iptables -S INPUT`과 접속으로 확인한다.
 
 실행이 `succeeded`가 아닌 상태로 끝났는데 차단 요청이 이미 나갔다면, 타임라인에 "이미 요청된 차단은 timeout 만료 전까지 대상에 남아 있을 수 있음"을 덧붙인다(`_finish`). 응답을 받지 못했거나 저장하지 못한 요청, 확인하는 중에 중지한 요청도 여기에 든다.
 
@@ -254,10 +254,10 @@ pending → running → waiting_approval → running → verifying → running �
 |---|---|---|---|
 | `enrich` | `enrich.search` | 앞뒤 15분, `by: [ip]`, 30건까지 | 승인자가 볼 증거 보강 |
 | `approval` | (승인) | - | `waiting_approval`에서 멈춘다. responder가 해시가 같은 내용을 승인해야 진행 |
-| `block` | `wazuh.ar.firewall_drop` | `target.agent_id`, `target.src_ip` | Active Response 요청 → 규칙 651 경보로 적용 확인(90초) |
+| `block` | `wazuh.ar.firewall_drop` | `target.agent_id`, `target.src_ip` | Active Response 요청 → 규칙 651 경보로 명령 수신 확인(90초). 실제 차단은 대상의 방화벽 규칙과 접속으로 확인 |
 | `contained` | `incident.update` | `status: contained` | 사건 상태 변경 |
-| `await-unblock` | `wazuh.ar.await_unblock` | 같은 대상 | timeout 만료 뒤 규칙 652 경보로 해제 확인(300초) |
-| `notify` | `notify.note` | 차단 적용과 해제 확인 문장 | 타임라인에 메모 |
+| `await-unblock` | `wazuh.ar.await_unblock` | 같은 대상 | timeout 만료 뒤 규칙 652 경보로 해제 명령 수신 확인(300초) |
+| `notify` | `notify.note` | 차단·해제 명령을 받은 기록을 확인했다는 문장 | 타임라인에 메모 |
 
 승인 전 단계에서 실패하거나 거부되면 차단 요청은 나가지 않는다. `block` 검증이 90초 안에 되지 않으면 실행은 `failed`다. 요청이 이미 나갔다면 차단은 대상에 남아 있을 수 있다는 문구가 타임라인에 붙는다. 이 플레이북의 `block` 이후 단계는 **BLOCKED** 상태다(Scenario 01B).
 

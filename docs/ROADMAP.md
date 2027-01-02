@@ -13,7 +13,7 @@ STEP	단계	상태
 06	Stable Baseline Release	✅ 완료 (2026-12-15, docs/STEP06_REPORT.md. 게시할 기준선은 v1.1.0이고 v1.0.0은 게시하지 않음)
 07	GitHub 공개 & README 꾸미기	✅ 완료 (2026-12-14, 06보다 먼저 수행)
 08	HackNyang 제품군 연동	진행 중 (v1.5.0에서 FAC·LAC·KSC 수동·자동 파일 반입과 사건 비교 구현, 실제 장비 미검증)
-09	Detection Engineering	v1.5.0에서 탐지·재생 및 편집기 구현 · 실장비 확인 대기
+09	Detection Engineering	v1.5.0에서 탐지·재생 및 편집기 구현, v1.5.1에서 진짜 SSH 경보 순서로 두 규칙 수리 · 실장비 확인 대기
 10	AI Agent Boarding (+10-A AI 보안 회귀)	예정
 11	Soak & Scale (운영 내구성)	예정
 12	Red Team / Blue Team 통합 실증	예정

@@ -60,7 +60,7 @@ Scenario 03의 시험 이벤트(로그온 실패 8회, 임시 계정 생성 → 
 하나 만들고, `-Cleanup`으로 지운다.
 
 차단 대응: Windows 에이전트에는 `firewall-drop`이 없어 플레이북 `pb-block-ip`가 `netsh`(Windows 방화벽 인바운드 차단 규칙)를 요청한다.
-Windows 방화벽이 꺼져 있으면 효과가 없다. 적용·해제는 규칙 657 경보로 확인한다(winuser에서 실제 차단·180초 뒤 해제 확인).
+Windows 방화벽이 꺼져 있으면 효과가 없다. 차단·해제 명령을 받은 것은 규칙 657 경보로 확인한다(winuser에서 실제 차단·180초 뒤 해제 확인).
 화면에서 끝까지 실행하는 점검: `scripts/capture/run.sh actions.js ops <출력 폴더> win`(SMB 로그온 실패는 `scripts/capture/smb_fail.py`).
 
 Sysmon은 **선택 사양**이고 기본은 설치하지 않는다. winuser에서 잰 부담(기본 설정, 쉬는 데스크톱 3분): 내려받기 3.65 MB, 설치 41초,

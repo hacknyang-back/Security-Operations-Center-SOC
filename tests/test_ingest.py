@@ -203,7 +203,7 @@ def test_syslog_device_is_named_as_the_asset_and_windows_sentences():
     assert humanize.say({**grp, "message": "A member was removed from a security-enabled local group."}) == "PC1의 Administrators 그룹에서 구성원이 제거됐습니다"
     assert humanize.say({**grp, "message": "Un membre..."}) == humanize.say({**grp, "message": "x 추가"}, group=True) == "PC1의 Administrators 그룹의 구성원이 바뀌었습니다"
     ar = {"rule_id": "657", "rule_desc": "Active response: active-response/bin/netsh.exe - add", "agent_name": "PC1", "src_ip": "10.0.0.9"}
-    assert humanize.say(ar) == "PC1에서 출발지 10.0.0.9 차단이 적용됐습니다 (Active Response)"
+    assert humanize.say(ar) == "PC1의 에이전트가 출발지 10.0.0.9 차단 명령을 받았습니다 (Active Response)"
 
 
 def test_windows_evidence_yields_entities_from_the_shared_mapping(tmp_path):

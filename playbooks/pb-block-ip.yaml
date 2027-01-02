@@ -1,7 +1,7 @@
-# 대응 플레이북: 승인 후 Wazuh Active Response로 출발지 IP를 시간 제한 차단하고, 적용과 만료(복구)를 각각 검증한다.
+# 대응 플레이북: 승인 후 Wazuh Active Response로 출발지 IP를 시간 제한 차단하고, 차단과 해제 명령이 대상에 갔는지 각각 확인한다.
 id: pb-block-ip
 name: 출발지 IP 시간 제한 차단 (Wazuh Active Response)
-description: 사람의 승인 → 대상 에이전트에서 firewall-drop → 적용 검증(규칙 651) → timeout 만료·해제 검증(규칙 652) → 사건 상태 갱신.
+description: 사람의 승인 → 대상 에이전트에서 firewall-drop → 차단 명령을 받은 기록 확인(규칙 651) → timeout 만료·해제 명령을 받은 기록 확인(규칙 652) → 사건 상태 갱신.
 trigger: {on: manual}
 target: [agent_id, src_ip]       # 실행 요청 시 사람이 지정하는 대상
 steps:
@@ -21,4 +21,4 @@ steps:
     params: {agent_id: "{{ target.agent_id }}", src_ip: "{{ target.src_ip }}"}
   - id: notify
     action: notify.note
-    params: {message: "{{ target.src_ip }} 차단이 에이전트 {{ target.agent_id }}에 적용되었다가 timeout으로 해제됨을 확인."}
+    params: {message: "에이전트 {{ target.agent_id }}가 {{ target.src_ip }} 차단 명령과 해제 명령을 받은 기록을 확인. 실제 차단은 대상의 방화벽 규칙과 접속으로 확인."}

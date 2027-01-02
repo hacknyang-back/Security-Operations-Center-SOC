@@ -606,7 +606,7 @@ class World:
         for w in self.walls:
             said = [t[0] for t in c.execute("SELECT body FROM timeline WHERE ref=? ORDER BY id", (f"run:{w['run']}",))]
             run = c.execute("SELECT status FROM playbook_runs WHERE id=?", (w["run"],)).fetchone()
-            free = run["status"] == "succeeded" or any("해제를 확인했습니다" in t for t in said) or bool(c.execute(
+            free = run["status"] == "succeeded" or any("해제 기록을 확인했습니다" in t for t in said) or bool(c.execute(
                 "SELECT 1 FROM run_steps WHERE run_id=? AND action='wazuh.ar.await_unblock' AND status='succeeded'", (w["run"],)).fetchone())
             warned = any("해제를 확인하지 못했습니다" in t for t in said)
             if free and w["released"] is None:

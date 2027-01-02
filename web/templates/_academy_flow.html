@@ -11,7 +11,7 @@
 (t("위험 점수","Risk"),"10 × 4 + 5 × log₂(4) = 50"),
 (t("분류","Triage"),t("승인 범위 일치 → 정상 가능 · 위협 근거 반박 → 오탐 · 자료 부족 → 보류","Matches change → possibly routine · Threat disproved → false positive · Missing context → defer")),
 (t("승인","Approval"),"waiting_approval → running → verifying"),
-(t("효과","Effect"),"HTTP 200 ≠ 651 · 651 → "+t("적용 근거","application evidence")),
+(t("효과","Effect"),"HTTP 200 ≠ 651 · 651 = "+t("명령 수신 기록 → 방화벽 규칙 + 접속 확인","command received → check firewall rule + connection")),
 (t("복구","Recovery"),"652 + "+t("서비스 확인 → 종료 검토","service check → consider closure")),
 (t("지표","Metrics"),"09:00 → 09:05 → 09:07 → 09:20 · MTTD 5 / MTTA 2 / MTTR 15 min"),
 (t("수집 공백","Gap"),t("active + 최근 반입 없음 → 현재 상태 확인 불가","active + no recent data → current state unknown"))

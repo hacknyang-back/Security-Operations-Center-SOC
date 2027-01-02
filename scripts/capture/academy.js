@@ -104,8 +104,11 @@ await p.waitForSelector('#ac-error:not([hidden])');
 await p.reload();
 assert((await p.innerText('#academy')).includes('LV1'));
 await p.setInputFiles('input[type=file]',{name:'records.json',mimeType:'application/json',buffer:backup});
-await click('restore');
-assert((await p.innerText('#academy')).includes('LV7'));
+await p.click('[data-op=restore]');
+await p.waitForSelector('#ac-error:not([hidden])');
+assert(/다른 계정|another account/.test(await p.innerText('#ac-error')));
+await p.reload();
+assert((await p.innerText('#academy')).includes('LV1'));
 console.log('SUCCESS',engine,times.sort((a,b)=>a-b)[24],times[45]);
 } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
