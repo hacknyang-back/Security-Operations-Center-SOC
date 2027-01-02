@@ -253,21 +253,50 @@ def assess(rows):
         return 'hold'
     if len(sources)!=1:
         return 'clear'
-    if any(not r.get('user') or r.get('ts') is None for r in rows):
+    if any(r.get('ts') is None for r in rows):
         return 'hold'
     return 'investigate' if sparse(rows) else 'hold'
 
 
+ATTEMPT_MS = 120000      # sshd의 LoginGraceTime 기본값. 한 연결은 이 안에 로그인을 끝내야 한다
+
+
+def attempts(rows):
+    """실패 경보를 한 번의 시도로 묶는다. 비밀번호를 한 번 틀려도 Wazuh 경보는 여러 건이다(없는 계정은 5710 · 5503 · 5710, 있는 계정은 5503 · 5760).
+    한 시도 = 한 출발지가 한 계정 이름으로, 첫 경보부터 2분 안에 낸 실패 전부. 이름은 대소문자를 가리지 않는다.
+    이름이 없는 경보(PAM 등)는 같은 출발지의 그 2분 안의 시도에 넣고, 넣을 곳이 없는 sshd의 PAM 경보는 이름 없는 시도로 센다.
+    SSH 시도에 넣을 수 없는 다른 실패가 섞이면 None이다. 반환: [{ts, user, rules, rows, src_ip}] (시각 순)"""
+    out, recent = [], {}
+    for r in sorted(rows, key=lambda r: r['ts']):
+        name = r['user'].strip().casefold() if r.get('user') else '' if r['rule_id'] == '5710' else None
+        near = recent[r['src_ip']] = [t for t in recent.get(r['src_ip'], ()) if r['ts'] - t['ts'] <= ATTEMPT_MS]
+        for t in reversed(near):
+            if name is None or t['user'] is None or t['user'] == name:
+                break
+        else:
+            t = dict(ts=r['ts'], user=None, rules=set(), rows=[], src_ip=r['src_ip'], pam=False)
+            out.append(t)
+            near.append(t)
+        t['user'] = name if t['user'] is None else t['user']
+        t['rules'].add(r['rule_id'])
+        t['rows'].append(r)
+        t['pam'] |= r['rule_id'] == '5503' and r.get('program') == 'sshd'
+    if any(not t['rules'] & set(SSH_FAILURES) and not t['pam'] for t in out):
+        return None
+    return [dict(t, user=t['user'] or '') for t in out]
+
+
 def sparse(rows):
     """A review signal, never proof of compromise. The caller isolates one asset and source."""
-    if not 3<=len(rows)<=24 or any(r['rule_id'] not in SSH_FAILURES or not r['user'] for r in rows):
+    tries = attempts(rows)
+    if tries is None or not 3<=len(tries)<=24:
         return False
     # Count unknown accounts only for the threshold, but measure spacing on the
     # entire failure sequence. Otherwise a subset of a scheduled job looks irregular.
-    unknown = {r['user'] for r in rows if r['rule_id']=='5710'}
+    unknown = {t['user'] for t in tries if t['user'] and '5710' in t['rules']}
     if len(unknown)<3:
         return False
-    stamps=sorted(r['ts'] for r in rows)
+    stamps=[t['ts'] for t in tries]
     gaps=[b-a for a,b in zip(stamps,stamps[1:])]
     span = stamps[-1]-stamps[0]
     jitter = max(gaps)-min(gaps)

@@ -1,0 +1,663 @@
+{
+ "about": "Real order of Wazuh alerts for one SSH connection. OpenSSH_9.6p1 Ubuntu-3ubuntu13.20 with PAM in a container without network (sshd-order.sh); the lines were read by wazuh-logtest of the official image wazuh/wazuh-manager:4.14.11 on 2027-01-03. Level 0 results are left out: Wazuh writes no alert for them.",
+ "cases": {
+  "unknown_one": {
+   "ip": "127.0.0.11",
+   "user": "ghost",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.11",
+      "srcport": "55411",
+      "srcuser": "ghost"
+     },
+     "log": "2027-01-02T17:02:05.530127+00:00 lab sshd[21]: Invalid user ghost from 127.0.0.11 port 55411"
+    },
+    {
+     "ms": 31,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.11",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:05.561625+00:00 lab sshd[21]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.11 "
+    },
+    {
+     "ms": 1673,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.11",
+      "srcuser": "ghost"
+     },
+     "log": "2027-01-02T17:02:07.203495+00:00 lab sshd[21]: Failed password for invalid user ghost from 127.0.0.11 port 55411 ssh2"
+    }
+   ]
+  },
+  "known_one": {
+   "ip": "127.0.0.12",
+   "user": "student",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.12",
+      "dstuser": "student",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:09.432745+00:00 lab sshd[27]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.12  user=student"
+    },
+    {
+     "ms": 1858,
+     "rule": "5760",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.12",
+      "srcport": "42633",
+      "dstuser": "student"
+     },
+     "log": "2027-01-02T17:02:11.290282+00:00 lab sshd[27]: Failed password for student from 127.0.0.12 port 42633 ssh2"
+    }
+   ]
+  },
+  "upper_one": {
+   "ip": "127.0.0.13",
+   "user": "Root",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.13",
+      "srcport": "58439",
+      "srcuser": "Root"
+     },
+     "log": "2027-01-02T17:02:12.804625+00:00 lab sshd[33]: Invalid user Root from 127.0.0.13 port 58439"
+    },
+    {
+     "ms": 4,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.13",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:12.808866+00:00 lab sshd[33]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.13 "
+    },
+    {
+     "ms": 1608,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.13",
+      "srcuser": "Root"
+     },
+     "log": "2027-01-02T17:02:14.412197+00:00 lab sshd[33]: Failed password for invalid user Root from 127.0.0.13 port 58439 ssh2"
+    }
+   ]
+  },
+  "root_one": {
+   "ip": "127.0.0.14",
+   "user": "root",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.14",
+      "dstuser": "root",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:16.445652+00:00 lab sshd[39]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.14  user=root"
+    },
+    {
+     "ms": 1486,
+     "rule": "5760",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.14",
+      "srcport": "40047",
+      "dstuser": "root"
+     },
+     "log": "2027-01-02T17:02:17.931210+00:00 lab sshd[39]: Failed password for root from 127.0.0.14 port 40047 ssh2"
+    }
+   ]
+  },
+  "empty_one": {
+   "ip": "127.0.0.15",
+   "user": "",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcport": "35223"
+     },
+     "log": "2027-01-02T17:02:19.885931+00:00 lab sshd[45]: Invalid user  from 127.0.0.15 port 35223"
+    },
+    {
+     "ms": 4,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.15",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:19.890214+00:00 lab sshd[45]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.15 "
+    },
+    {
+     "ms": 1901,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {},
+     "log": "2027-01-02T17:02:21.787365+00:00 lab sshd[45]: Failed password for invalid user  from 127.0.0.15 port 35223 ssh2"
+    }
+   ]
+  },
+  "success": {
+   "ip": "127.0.0.16",
+   "user": "student",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5715",
+     "level": 3,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_success"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.16",
+      "srcport": "42301",
+      "dstuser": "student"
+     },
+     "log": "2027-01-02T17:02:24.328485+00:00 lab sshd[51]: Accepted password for student from 127.0.0.16 port 42301 ssh2"
+    },
+    {
+     "ms": 6,
+     "rule": "5501",
+     "level": 3,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_success"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcuser": "student",
+      "dstuser": "student",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:24.334130+00:00 lab sshd[51]: pam_unix(sshd:session): session opened for user student(uid=1001) by student(uid=0)"
+    },
+    {
+     "ms": 163,
+     "rule": "5502",
+     "level": 3,
+     "groups": [
+      "pam",
+      "syslog"
+     ],
+     "decoder": "pam",
+     "data": {
+      "dstuser": "student"
+     },
+     "log": "2027-01-02T17:02:24.491439+00:00 lab sshd[51]: pam_unix(sshd:session): session closed for user student"
+    }
+   ]
+  },
+  "unknown_three": {
+   "ip": "127.0.0.21",
+   "user": "ghost2",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.21",
+      "srcport": "40933",
+      "srcuser": "ghost2"
+     },
+     "log": "2027-01-02T17:02:25.919479+00:00 lab sshd[69]: Invalid user ghost2 from 127.0.0.21 port 40933"
+    },
+    {
+     "ms": 6,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.21",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:25.925442+00:00 lab sshd[69]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.21 "
+    },
+    {
+     "ms": 2395,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.21",
+      "srcuser": "ghost2"
+     },
+     "log": "2027-01-02T17:02:28.314496+00:00 lab sshd[69]: Failed password for invalid user ghost2 from 127.0.0.21 port 40933 ssh2"
+    },
+    {
+     "ms": 5167,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.21",
+      "srcuser": "ghost2"
+     },
+     "log": "2027-01-02T17:02:31.086642+00:00 lab sshd[69]: Failed password for invalid user ghost2 from 127.0.0.21 port 40933 ssh2"
+    },
+    {
+     "ms": 8802,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.21",
+      "srcuser": "ghost2"
+     },
+     "log": "2027-01-02T17:02:34.721306+00:00 lab sshd[69]: Failed password for invalid user ghost2 from 127.0.0.21 port 40933 ssh2"
+    },
+    {
+     "ms": 9684,
+     "rule": "2502",
+     "level": 10,
+     "groups": [
+      "syslog",
+      "access_control",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {},
+     "log": "2027-01-02T17:02:35.603158+00:00 lab sshd[69]: PAM 2 more authentication failures; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.21 "
+    }
+   ]
+  },
+  "known_three": {
+   "ip": "127.0.0.22",
+   "user": "student",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.22",
+      "dstuser": "student",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:37.137127+00:00 lab sshd[75]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.22  user=student"
+    },
+    {
+     "ms": 2368,
+     "rule": "5760",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.22",
+      "srcport": "42091",
+      "dstuser": "student"
+     },
+     "log": "2027-01-02T17:02:39.505015+00:00 lab sshd[75]: Failed password for student from 127.0.0.22 port 42091 ssh2"
+    },
+    {
+     "ms": 8090,
+     "rule": "5760",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {},
+     "log": "2027-01-02T17:02:45.227328+00:00 lab sshd[75]: message repeated 2 times: [ Failed password for student from 127.0.0.22 port 42091 ssh2]"
+    },
+    {
+     "ms": 8213,
+     "rule": "2502",
+     "level": 10,
+     "groups": [
+      "syslog",
+      "access_control",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.22",
+      "dstuser": "student"
+     },
+     "log": "2027-01-02T17:02:45.350413+00:00 lab sshd[75]: PAM 2 more authentication failures; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.22  user=student"
+    }
+   ]
+  },
+  "unknown_six": {
+   "ip": "127.0.0.23",
+   "user": "ghost3",
+   "alerts": [
+    {
+     "ms": 0,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcport": "48509",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:02:46.753382+00:00 lab sshd[81]: Invalid user ghost3 from 127.0.0.23 port 48509"
+    },
+    {
+     "ms": 6,
+     "rule": "5503",
+     "level": 5,
+     "groups": [
+      "pam",
+      "syslog",
+      "authentication_failed"
+     ],
+     "decoder": "pam",
+     "data": {
+      "srcip": "127.0.0.23",
+      "uid": "0"
+     },
+     "log": "2027-01-02T17:02:46.759227+00:00 lab sshd[81]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.23 "
+    },
+    {
+     "ms": 1607,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:02:48.360352+00:00 lab sshd[81]: Failed password for invalid user ghost3 from 127.0.0.23 port 48509 ssh2"
+    },
+    {
+     "ms": 3831,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:02:50.584367+00:00 lab sshd[81]: Failed password for invalid user ghost3 from 127.0.0.23 port 48509 ssh2"
+    },
+    {
+     "ms": 7470,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:02:54.223144+00:00 lab sshd[81]: Failed password for invalid user ghost3 from 127.0.0.23 port 48509 ssh2"
+    },
+    {
+     "ms": 9774,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:02:56.527193+00:00 lab sshd[81]: Failed password for invalid user ghost3 from 127.0.0.23 port 48509 ssh2"
+    },
+    {
+     "ms": 12888,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:02:59.641301+00:00 lab sshd[81]: Failed password for invalid user ghost3 from 127.0.0.23 port 48509 ssh2"
+    },
+    {
+     "ms": 14638,
+     "rule": "5710",
+     "level": 5,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed",
+      "invalid_login"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:03:01.391110+00:00 lab sshd[81]: Failed password for invalid user ghost3 from 127.0.0.23 port 48509 ssh2"
+    },
+    {
+     "ms": 16144,
+     "rule": "5758",
+     "level": 8,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {},
+     "log": "2027-01-02T17:03:02.897299+00:00 lab sshd[81]: error: maximum authentication attempts exceeded for invalid user ghost3 from 127.0.0.23 port 48509 ssh2 [preauth]"
+    },
+    {
+     "ms": 16144,
+     "rule": "5712",
+     "level": 10,
+     "groups": [
+      "syslog",
+      "sshd",
+      "authentication_failures"
+     ],
+     "decoder": "sshd",
+     "data": {
+      "srcip": "127.0.0.23",
+      "srcport": "48509",
+      "srcuser": "ghost3"
+     },
+     "log": "2027-01-02T17:03:02.897350+00:00 lab sshd[81]: Disconnecting invalid user ghost3 127.0.0.23 port 48509: Too many authentication failures [preauth]"
+    },
+    {
+     "ms": 16145,
+     "rule": "2502",
+     "level": 10,
+     "groups": [
+      "syslog",
+      "access_control",
+      "authentication_failed"
+     ],
+     "decoder": "sshd",
+     "data": {},
+     "log": "2027-01-02T17:03:02.898374+00:00 lab sshd[81]: PAM 5 more authentication failures; logname= uid=0 euid=0 tty=ssh ruser= rhost=127.0.0.23 "
+    }
+   ]
+  }
+ }
+}
